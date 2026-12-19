@@ -20,6 +20,9 @@
 //! the notices left from before for items that no longer wait are taken away. Each post and each
 //! answer goes to notify.log.
 //! A presence-stub build logs each notice to notify-stub.log instead and never asks.
+//!
+//! The companion's one notice of its own asks for the six digits a waiting browser shows: a text
+//! field, and Not me. What is typed goes to connectd and nowhere else, never to a log.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -40,16 +43,38 @@ static ANSWERED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 /// Items whose notice did not reach the person, such as a failed post or an answer that did not land, to post again while they wait.
 static LOST: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// What the person pressed in a notice: its body, or one of its buttons.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Pressed { Body, Open, Allow, Always, Deny }
+/// What the person pressed in a notice: its body, one of its buttons, or the text they typed in it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Pressed { Body, Open, Allow, Always, Deny, NotMe, Typed(String) }
 
 impl Pressed {
     /// The press a notice's action names. An action Connect does not know opens the item.
     pub fn of(action: &str) -> Self {
-        match action { "allow" => Self::Allow, "always" => Self::Always, "deny" => Self::Deny, "open" => Self::Open, _ => Self::Body }
+        match action { "allow" => Self::Allow, "always" => Self::Always, "deny" => Self::Deny, "open" => Self::Open, "not-me" => Self::NotMe, _ => Self::Body }
     }
 }
+
+/// Never the typed text: it is a pairing code.
+impl std::fmt::Debug for Pressed {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(match self { Self::Body => "Body", Self::Open => "Open", Self::Allow => "Allow", Self::Always => "Always", Self::Deny => "Deny", Self::NotMe => "NotMe", Self::Typed(_) => "Typed" })
+    }
+}
+
+/// The companion's notice for a browser that waits for its code.
+const PHONE_CODE: &str = "phone-code";
+
+/// Asks for the six digits the waiting browser shows. False when it could not be posted.
+pub(crate) fn post_phone_code(name: &str, again: bool) -> bool {
+    let name: String = plain(name).chars().take(40).collect();
+    let body = if again { "That code did not match. Type the six digits your browser shows.".to_string() } else { format!("{name} waits. Type the six digits your browser shows. If you did not start this, press Not me.") };
+    mac::post(PHONE_CODE, "Link Enclavis to this Mac", &body, &["code", "not-me"])
+}
+
+pub(crate) fn remove_phone_code() { mac::remove(PHONE_CODE); }
+
+/// Whether the person turned notices off, so the window asks for the code.
+pub(crate) fn phone_code_refused() -> bool { mac::refused() }
 
 /// The item the last opened notice points at, until the window takes it.
 #[derive(Default)]
@@ -86,6 +111,15 @@ fn changed<R: Runtime>(app: &AppHandle<R>) {
 
 fn pressed<R: Runtime>(app: &AppHandle<R>, id: String, press: Pressed) {
     if !fits(&id) { return; }
+    if id == PHONE_CODE {
+        log(&format!("pressed {id}: {press:?}"));
+        match press {
+            Pressed::Typed(code) => { let _ = std::thread::Builder::new().name("connect-phone-code".into()).spawn(move || crate::companion::typed(code)); }
+            Pressed::NotMe => { let _ = std::thread::Builder::new().name("connect-phone-code".into()).spawn(crate::companion::not_me); }
+            _ => crate::companion::sheet(app),
+        }
+        return;
+    }
     log(&format!("pressed {id}: {press:?}"));
     match press {
         Pressed::Body | Pressed::Open => open(app, id),
@@ -271,20 +305,25 @@ pub fn connect_take_notification(pending: tauri::State<'_, PendingNotice>) -> Op
 /// The kind of notice for these buttons, and the buttons in the order macOS shows them, with the
 /// words on the card. None for a notice with no buttons.
 fn kind_of(actions: &[&str]) -> Option<&'static str> {
-    if actions.contains(&"always") { Some("connect-approval-always") }
+    if actions.contains(&"code") { Some("connect-phone-code") }
+    else if actions.contains(&"always") { Some("connect-approval-always") }
     else if actions.contains(&"allow") { Some("connect-approval") }
     else if actions.contains(&"deny") { Some("connect-open-deny") }
     else if actions.contains(&"open") { Some("connect-open") }
     else { None }
 }
 
-/// Each kind of notice and its buttons, each as its action id and the words on the card.
-const KINDS: [(&str, &[(&str, &str)]); 4] = [
+/// Each kind of notice and its buttons, each as its action id and the words on the card. The
+/// action "code" is a text field.
+const KINDS: [(&str, &[(&str, &str)]); 5] = [
     ("connect-open-deny", &[("open", "Open"), ("deny", "Deny")]),
     ("connect-approval", &[("allow", "Allow once"), ("deny", "Deny")]),
     ("connect-approval-always", &[("allow", "Allow once"), ("always", "Always allow"), ("deny", "Deny")]),
     ("connect-open", &[("open", "Open")]),
+    ("connect-phone-code", &[("code", "Type the six digits"), ("not-me", "Not me")]),
 ];
+/// The text field's button and the hint inside it.
+const CODE_FIELD: (&str, &str) = ("Link", "Six digits");
 
 /// Dev builds only: each notice is a line in notify-stub.log, so a scratch run never asks macOS.
 /// A scratch run presses a notice's button by writing "ID ACTION" lines to notify-stub-press in
@@ -297,7 +336,7 @@ mod mac {
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(crate::data_dir().unwrap_or_default().join("notify-stub.log")) { let _ = writeln!(file, "{line}"); }
     }
     fn words(kind: &str) -> String {
-        super::KINDS.iter().find(|(each, _)| *each == kind).map(|(_, actions)| actions.iter().map(|(_, words)| *words).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+        super::KINDS.iter().find(|(each, _)| *each == kind).map(|(_, actions)| actions.iter().map(|(id, words)| if *id == "code" { format!("{words} (text field: {}, {})", super::CODE_FIELD.0, super::CODE_FIELD.1) } else { words.to_string() }).collect::<Vec<_>>().join(", ")).unwrap_or_default()
     }
     pub fn listen(on_press: Box<dyn Fn(String, Pressed) + Send + Sync>) {
         for (kind, _) in super::KINDS { log(&format!("category {kind}: {}", words(kind))); }
@@ -305,7 +344,12 @@ mod mac {
             let path = crate::data_dir().unwrap_or_default().join("notify-stub-press");
             if let Ok(text) = std::fs::read_to_string(&path) {
                 let _ = std::fs::remove_file(&path);
-                for (id, action) in text.lines().filter_map(|line| line.split_once(' ')) { log(&format!("response {id} {action}")); on_press(id.to_string(), Pressed::of(action)); }
+                // "ID code DIGITS" types in the text field; the digits are not logged.
+                for (id, action) in text.lines().filter_map(|line| line.split_once(' ')) {
+                    let press = match action.split_once(' ') { Some(("code", typed)) => Pressed::Typed(typed.to_string()), _ => Pressed::of(action) };
+                    log(&format!("response {id} {}", if matches!(press, Pressed::Typed(_)) { "code" } else { action }));
+                    on_press(id.to_string(), press);
+                }
             }
             std::thread::sleep(std::time::Duration::from_millis(300));
         });
@@ -387,8 +431,11 @@ mod mac {
                     request.and_then(|request| msg_send![&*request, identifier])
                 };
                 let action: Option<Retained<NSString>> = unsafe { msg_send![response, actionIdentifier] };
+                let action = action.map(|action| action.to_string()).unwrap_or_default();
+                // The text field answers with a UNTextInputNotificationResponse, which carries what was typed.
+                let typed: Option<Retained<NSString>> = if action == "code" && AnyClass::get(c"UNTextInputNotificationResponse").is_some_and(|class| unsafe { msg_send![response, isKindOfClass: class] }) { unsafe { msg_send![response, userText] } } else { None };
                 // The body's own press comes as UNNotificationDefaultActionIdentifier, which opens the item.
-                let press = Pressed::of(&action.map(|action| action.to_string()).unwrap_or_default());
+                let press = match typed { Some(text) => Pressed::Typed(text.to_string()), None => Pressed::of(&action) };
                 if let (Some(id), Some(on_press)) = (id, ON_PRESS.get()) { on_press(id.to_string(), press); }
                 done.call(());
             }
@@ -412,6 +459,11 @@ mod mac {
     }
 
     fn action(id: &str, title: &str, options: usize) -> Option<Retained<AnyObject>> {
+        if id == "code" {
+            let class = AnyClass::get(c"UNTextInputNotificationAction")?;
+            let (button, hint) = super::CODE_FIELD;
+            return unsafe { msg_send![class, actionWithIdentifier: &*NSString::from_str(id), title: &*NSString::from_str(title), options: options, textInputButtonTitle: &*NSString::from_str(button), textInputPlaceholder: &*NSString::from_str(hint)] };
+        }
         let class = AnyClass::get(c"UNNotificationAction")?;
         unsafe { msg_send![class, actionWithIdentifier: &*NSString::from_str(id), title: &*NSString::from_str(title), options: options] }
     }
@@ -425,7 +477,7 @@ mod mac {
         for (kind, actions) in super::KINDS {
             let mut buttons: Retained<AnyObject> = unsafe { msg_send![array, array] };
             for (id, words) in actions {
-                let options = match *id { "deny" => DESTRUCTIVE, "open" => FOREGROUND, _ => 0 };
+                let options = match *id { "deny" | "not-me" => DESTRUCTIVE, "open" => FOREGROUND, _ => 0 };
                 let button = action(id, words, options)?;
                 buttons = unsafe { msg_send![&*buttons, arrayByAddingObject: &*button] };
             }

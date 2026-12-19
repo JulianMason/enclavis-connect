@@ -2,6 +2,7 @@
 const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test feature must never be enabled in a shipping or non-debug build";
 
 mod authorization;
+mod companion;
 mod control_client;
 mod deep_link;
 mod health_watch;
@@ -489,8 +490,9 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 pub fn run() {
     configure_c0_arguments();
     let builder = tauri::Builder::default();
-    // A second launch, by hand or by a link, only brings the running window forward.
-    #[cfg(desktop)]
+    // A second launch, by hand or by a link, only brings the running window forward. A presence-stub
+    // build skips it: the lock is one socket for all builds, so a scratch run would wake the installed Connect.
+    #[cfg(all(desktop, not(feature = "presence-stub")))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| deep_link::show(app)));
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(target_os = "linux")]
@@ -513,8 +515,13 @@ pub fn run() {
             if let Err(error) = tray::install(app.handle()) { eprintln!("Connect could not add its menu bar item: {error}"); }
             let c0_action = C0_LIFECYCLE_ACTION.get();
             if c0_action.is_some_and(|action| lifecycle_args(action).is_none()) { return Err(std::io::Error::other("unsupported C0 lifecycle action").into()); }
-            window.show().map_err(std::io::Error::other)?;
-            window.set_focus().map_err(std::io::Error::other)?;
+            #[cfg(feature = "presence-stub")]
+            companion::stub_presses(app.handle());
+            // The companion stays in the menu bar; its window opens only from Open Connect.
+            if companion::on() { companion::start(app); } else {
+                window.show().map_err(std::io::Error::other)?;
+                window.set_focus().map_err(std::io::Error::other)?;
+            }
             // The service starts behind the window, which says it is starting until it answers.
             let handle = app.handle().clone();
             let starts = sidecar_path(&handle).map(|path| path.exists()).unwrap_or(false);
@@ -532,6 +539,10 @@ pub fn run() {
         // The web view does not always say when its window is looked at again,
         // so the shell tells it, and the window reads Connect's state afresh.
         .on_window_event(|window, event| {
+            // Closing the companion's window only hides it, so the app keeps its seat.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if companion::on() { api.prevent_close(); let _ = window.hide(); }
+            }
             if let tauri::WindowEvent::Focused(true) = event {
                 if let Some(view) = window.app_handle().get_webview_window(window.label()) {
                     let _ = view.eval("window.dispatchEvent(new Event('connect-shown'))");

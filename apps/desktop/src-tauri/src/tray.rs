@@ -1,13 +1,21 @@
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Wry};
+use tauri::{AppHandle, Runtime, Wry};
 
 use super::control_client::{post_request, request_within};
 
 const PAUSE: &str = "connect-pause";
 const OPEN: &str = "connect-open";
+const LINK: &str = "companion-link";
+const PHONE: &str = "companion-phone";
+const ENCLAVIS: &str = "companion-enclavis";
+
+/// The companion menu's rows that change: who it is linked as, the computer, Link, Pause and Open Enclavis.
+struct Rows { linked: MenuItem<Wry>, computer: MenuItem<Wry>, link: MenuItem<Wry>, phone: MenuItem<Wry>, enclavis: MenuItem<Wry> }
+static ROWS: OnceLock<Mutex<Rows>> = OnceLock::new();
 
 fn action(action_id: &str, operation: &str, input: serde_json::Value) -> Result<serde_json::Value, String> {
     let body = serde_json::json!({ "schema": "connect.control.v1", "actionId": action_id, "operation": operation, "input": input }).to_string();
@@ -26,8 +34,63 @@ fn show(status: &MenuItem<Wry>, item: &MenuItem<Wry>, paused: Option<bool>) {
     let _ = item.set_enabled(paused.is_some());
 }
 
+/// Reads the companion rows again from connectd: the first linked browser or phone, whether the
+/// computer's runner answers, whether Enclavis is set up here, and whether the phone remote is on.
+pub(crate) fn refresh() {
+    let Some(rows) = ROWS.get() else { return };
+    let read = super::companion::action("devices.read", "query", serde_json::json!({})).ok();
+    let runner = super::companion::action("devices.runner", "query", serde_json::json!({})).ok();
+    let rows = rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let linked = read.as_ref().and_then(|read| read.get("devices")?.as_array()?.iter().find(|device| device.get("kind").and_then(serde_json::Value::as_str) == Some("phone") && device.get("removedAt").is_none_or(serde_json::Value::is_null))?.get("name")?.as_str().map(str::to_string));
+    let set_up = super::companion::web_origin().is_some();
+    let phone = read.as_ref().and_then(|read| read.get("phone")?.as_bool());
+    let texts = [
+        linked.map_or_else(|| "Not linked yet".to_string(), |name| format!("Linked as {name}")),
+        match (read.is_some(), runner.as_ref().and_then(|runner| runner.get("state")?.as_str())) { (false, _) => "Connect is not answering", (_, Some("ready")) => "Computer ready", _ => "Computer not ready" }.to_string(),
+        if set_up { "Link to Enclavis" } else { "Enclavis not set up" }.to_string(),
+        if phone == Some(false) { "Resume phone remote" } else { "Pause phone remote" }.to_string(),
+        "Open Enclavis".to_string(),
+    ];
+    for (row, text) in [&rows.linked, &rows.computer, &rows.link, &rows.phone, &rows.enclavis].into_iter().zip(&texts) { let _ = row.set_text(text); }
+    let _ = rows.link.set_enabled(set_up);
+    let _ = rows.phone.set_enabled(phone.is_some());
+    let _ = rows.enclavis.set_enabled(set_up);
+    #[cfg(feature = "presence-stub")]
+    super::companion::log(&format!("menu: {} | Open Connect", texts.join(" | ")));
+}
+
+/// A press on a companion item, or on Open Connect. Work that waits on connectd runs off the menu's thread.
+pub(crate) fn pressed<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    match id {
+        OPEN => super::deep_link::show(app),
+        LINK => { std::thread::spawn(super::companion::link); }
+        ENCLAVIS => { std::thread::spawn(super::companion::open_enclavis); }
+        PHONE => { std::thread::spawn(|| super::companion::phone(action("devices.read", "query", serde_json::json!({})).ok().and_then(|read| read.get("phone")?.as_bool()) == Some(false))); }
+        _ => {}
+    }
+}
+
+/// The companion's menu bar: who the Enclavis web is linked as, the computer, Link to Enclavis,
+/// Pause phone remote, Open Enclavis, then Open Connect for the full window. No Pause Connect.
+fn install_companion(app: &AppHandle) -> tauri::Result<()> {
+    let row = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
+    let rows = Rows { linked: row("companion-linked", "Not linked yet", false)?, computer: row("companion-computer", "Computer", false)?, link: row(LINK, "Link to Enclavis", false)?, phone: row(PHONE, "Pause phone remote", false)?, enclavis: row(ENCLAVIS, "Open Enclavis", false)? };
+    let open = row(OPEN, "Open Connect", true)?;
+    let menu = Menu::with_items(app, &[&rows.linked, &rows.computer, &PredefinedMenuItem::separator(app)?, &rows.link, &rows.phone, &rows.enclavis, &PredefinedMenuItem::separator(app)?, &open])?;
+    let _ = ROWS.set(Mutex::new(rows));
+    let tray = TrayIconBuilder::with_id("connect")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .tooltip("Enclavis Connect")
+        .on_menu_event(|app, event| pressed(app, event.id().as_ref()))
+        .on_tray_icon_event(|_tray, event| { if let TrayIconEvent::Enter { .. } = event { std::thread::spawn(refresh); } });
+    tray.icon(tauri::include_image!("icons/tray.png")).icon_as_template(true).build(app)?;
+    Ok(())
+}
+
 /// The menu bar: where Connect stands, Pause Connect (Resume while paused, one click, no confirm), and the way to the window.
 pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
+    if super::companion::on() { return install_companion(app); }
     let status = MenuItem::with_id(app, "connect-status", "Connect", false, None::<&str>)?;
     let item = MenuItem::with_id(app, PAUSE, "Pause Connect", true, None::<&str>)?;
     let open = MenuItem::with_id(app, OPEN, "Open Connect", true, None::<&str>)?;

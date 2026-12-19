@@ -24,6 +24,8 @@ const routes: Record<string, { readonly operation: string; readonly path: ReachA
   "devices.reach": { operation: "commit", path: "/devices/reach", valid: (input) => keys(input, ["deviceId", "reach"]) && text(input.deviceId, 64) && (input.reach === "reads" || input.reach === "full") },
   "devices.rotate": { operation: "commit", path: "/devices/rotate", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
   "devices.phone": { operation: "commit", path: "/devices/phone", valid: (input) => keys(input, ["op", "code", "name"], ["op"]) && ["on", "off", "pair", "confirm", "cancel", "awake-on", "awake-off"].includes(String(input.op)) && (input.op === "confirm" ? isWireText(input.code) && /^\d{6}$/.test(input.code) : input.code === undefined) && (input.name === undefined || input.op === "pair" && name(input.name)) },
+  "devices.runner": { operation: "query", path: "/devices/runner", valid: (input) => keys(input, []) },
+  "devices.runner_repair": { operation: "commit", path: "/devices/runner-repair", valid: (input) => keys(input, []) },
   "sets.rotate_owner": { operation: "commit", path: "/sets/rotate-owner", valid: (input) => keys(input, []) },
   "devices.relay": { operation: "commit", path: "/devices/relay", valid: (input) => keys(input, ["url"]) && (input.url === null || text(input.url, 2048) && (input.url as string).startsWith("wss://")) },
   "team.read": { operation: "query", path: "/team/read", valid: (input) => keys(input, ["action", "input"], ["action"]) && (TEAM_READS as readonly WireValue[]).includes(input.action!) && (input.input === undefined || isWireObject(input.input)) },
@@ -36,6 +38,7 @@ const routes: Record<string, { readonly operation: string; readonly path: ReachA
   "sets.import": { operation: "commit", path: "/sets/import", valid: (input) => keys(input, ["bundle", "planDigest", "keys"], ["bundle", "planDigest"]) && isWireObject(input.bundle) && isWireText(input.planDigest) && /^[0-9a-f]{64}$/.test(input.planDigest) && signIns(input.keys) },
 };
 export const REACH_ACTIONS = Object.keys(routes);
+export const isReachQuery = (actionId: string): boolean => routes[actionId]?.operation === "query";
 
 export const parseReachAction = (actionId: string, operation: string, value: WireValue | undefined): ReachActionV1 | undefined => {
   const route = routes[actionId];
@@ -72,6 +75,8 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
     if (path === "/devices/reach") return reach.link.setReach(String(input.deviceId), input.reach === "full" ? "full" : "reads") ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/rotate") { const code = await reach.link.rotate(String(input.deviceId)); return code === undefined ? gone() : answer({ schema: "PairingCodeV1", ...code }); }
     if (path === "/devices/phone") return answer(await phone(reach.link, input));
+    if (path === "/devices/runner") return answer({ schema: "RunnerStateV1", state: await reach.runner?.state() ?? "missing" });
+    if (path === "/devices/runner-repair") return answer({ schema: "RunnerStateV1", state: await reach.runner?.installOnce() ?? "missing" });
     if (path === "/sets/rotate-owner") return answer({ schema: "SharedSetOwnerV1", ...await reach.sets.rotateOwner() });
     if (path === "/devices/relay") { await reach.link.setRelay(input.url === null ? undefined : String(input.url)); return answer({ schema: "PairedDevicesV1", ...reach.link.status() }); }
     if (path === "/team/read" || path === "/team/change") return answer(await reach.team.act(undefined, String(input.action), (input.input ?? {}) as WireObject));

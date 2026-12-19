@@ -39,7 +39,13 @@ export interface RunnerBridge {
   end(): void;
   /** As end, for Connect's stop: no runner WebSocket after it, and the revoke waits a few seconds at most. */
   close(): Promise<void>;
+  /** Whether this Mac's runner answers: ready, installed but not answering, or no command at all. */
+  state(): Promise<RunnerState>;
+  /** Runs the runner's service install once for each time it is not ready, then gives the state. */
+  installOnce(): Promise<RunnerState>;
 }
+
+export type RunnerState = "ready" | "not_ready" | "missing";
 
 /**
  * The home an installed enclavis command runs in. The runner's install writes the command as a
@@ -57,7 +63,7 @@ const homeOf = async (command: string): Promise<string | undefined> => {
 };
 
 /**
- * The enclavis command on Connect's search path, which holds ~/.local/bin and the usual command folders,
+ * The enclavis command on Connect's PATH, else in ~/.local/bin (the runner installer's folder, which launchd's PATH lacks) or the other usual folders,
  * and its home: the one the command names, else the runner's default (cli/install.ts and os-jank.ts in the runner).
  */
 const installedRunner = async (): Promise<RunnerPlace | undefined> => {
@@ -142,6 +148,15 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
   // After Connect's stop began, no device reaches the runner again.
   let closed = false;
   const off = (): boolean => closed || options.paused();
+  // Set by an install while the runner is not ready; a ready state clears it, so each episode tries once.
+  let installTried = false;
+  const state = async (): Promise<RunnerState> => {
+    const place = await findRunner();
+    if (place === undefined) return "missing";
+    if (await running(place) === undefined) return "not_ready";
+    installTried = false;
+    return "ready";
+  };
 
   /** The session's token, made again when it is near its end, when the runner moved, or when the runner refused stale. */
   const session = (place: RunnerPlace, stale?: string): Promise<string | undefined> => serial(async () => {
@@ -198,6 +213,16 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       return at === undefined ? { status: 502, body: notRunning } : { status: 200, body: at.described };
     },
     end: () => void end(),
+    state,
+    installOnce: async () => {
+      const now = await state();
+      if (now !== "not_ready" || installTried) return now;
+      installTried = true;
+      const place = await findRunner();
+      if (place === undefined) return state();
+      log({ event: "runner_install", outcome: await runner(place, ["service", "install"]) === undefined ? "failed" : "ok" });
+      return state();
+    },
     close: async () => {
       closed = true;
       let timer: NodeJS.Timeout | undefined;

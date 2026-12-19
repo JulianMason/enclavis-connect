@@ -478,6 +478,12 @@
                     "$ref": "#/components/schemas/devices.phone.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.runner.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/devices.runner_repair.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/sets.rotate_owner.commit"
                   },
                   {
@@ -10232,6 +10238,70 @@
         "x-connect-owner": "Reach",
         "x-connect-window-only": "For on, pair and confirm, or --confirm on a headless Connect. Off and cancel work from any caller on this Mac."
       },
+      "devices.runner.query": {
+        "type": "object",
+        "title": "devices.runner query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "devices.runner"
+          },
+          "input": {
+            "type": "object",
+            "title": "ReachActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Reach"
+      },
+      "devices.runner_repair.commit": {
+        "type": "object",
+        "title": "devices.runner_repair commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.runner_repair"
+          },
+          "input": {
+            "type": "object",
+            "title": "ReachActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
       "sets.rotate_owner.commit": {
         "type": "object",
         "title": "sets.rotate_owner commit",
@@ -11848,6 +11918,8 @@
               "devices.reach",
               "devices.rotate",
               "devices.phone",
+              "devices.runner",
+              "devices.runner_repair",
               "sets.rotate_owner",
               "devices.relay",
               "team.read",

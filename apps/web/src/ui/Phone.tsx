@@ -44,8 +44,9 @@ const left = (until: number, now: number): string => {
  * Pairing a phone in one sheet: the QR code of a one time link, how long it works, then the six digits the
  * phone shows, typed here. Opening the sheet sets the relay if none is set and turns the remote on.
  * The link itself never shows as text; Copy link is there for a phone that cannot scan.
+ * For a browser that already waits, as the companion's Link to Enclavis makes, the sheet takes the six digits only.
  */
-export function PairPhone({ onClose, onPaired }: { onClose: () => void; onPaired: () => void }) {
+export function PairPhone({ onClose, onPaired, waiting = false }: { onClose: () => void; onPaired: () => void; waiting?: boolean }) {
   const holds = useHolds();
   const [pairing, setPairing] = useState<{ readonly link: string; readonly until: number }>();
   const [digits, setDigits] = useState("");
@@ -64,7 +65,7 @@ export function PairPhone({ onClose, onPaired }: { onClose: () => void; onPaired
       if (answer.link && answer.expiresAt) { setPairing({ link: answer.link, until: Date.parse(answer.expiresAt) }); setNow(Date.now()); }
     } catch (error) { setRefused(said(error)); }
   };
-  useEffect(() => { once(start); }, []);
+  useEffect(() => { if (!waiting) once(start); }, []);
   useEffect(() => { const tick = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(tick); }, []);
   const confirm = async () => {
     if (!holds) return;
@@ -72,7 +73,7 @@ export function PairPhone({ onClose, onPaired }: { onClose: () => void; onPaired
     try { await holds.changePhone({ op: "confirm", code: digits }); setPaired(true); onPaired(); }
     catch (error) { setRefused(said(error)); }
   };
-  const close = () => { if (holds && pairing && !paired) void holds.changePhone({ op: "cancel" }).catch(() => undefined); onClose(); };
+  const close = () => { if (holds && (pairing || waiting) && !paired) void holds.changePhone({ op: "cancel" }).catch(() => undefined); onClose(); };
   const expired = pairing !== undefined && pairing.until <= now;
   // Over the whole window, not inside the page that opened it, so the code always shows in full.
   return createPortal(
@@ -86,20 +87,22 @@ export function PairPhone({ onClose, onPaired }: { onClose: () => void; onPaired
           </>
         ) : (
           <form onSubmit={(event) => { event.preventDefault(); once(confirm); }}>
-            <p className="acct-say">Scan this code with your iPhone camera, then open the link in Safari.</p>
-            <div className="phone-qr-seat">
-              {pairing ? <Qr text={pairing.link} /> : <span className="phone-qr phone-qr-wait" aria-label="Making the code" />}
-              <small className="phone-left" aria-live="polite">{pairing === undefined ? "Making the code" : expired ? "This code has expired." : `Works for ${left(pairing.until, now)}`}</small>
-            </div>
+            {waiting ? <p className="acct-say">Your browser waits to link to {THIS_MAC}. If you did not start this, close this sheet.</p> : <>
+              <p className="acct-say">Scan this code with your iPhone camera, then open the link in Safari.</p>
+              <div className="phone-qr-seat">
+                {pairing ? <Qr text={pairing.link} /> : <span className="phone-qr phone-qr-wait" aria-label="Making the code" />}
+                <small className="phone-left" aria-live="polite">{pairing === undefined ? "Making the code" : expired ? "This code has expired." : `Works for ${left(pairing.until, now)}`}</small>
+              </div>
+            </>}
             {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
             <div className="field">
-              <label htmlFor="phone-digits">Type the six digits your phone shows</label>
+              <label htmlFor="phone-digits">{waiting ? "Type the six digits your browser shows" : "Type the six digits your phone shows"}</label>
               <input id="phone-digits" className="phone-digits" value={digits} inputMode="numeric" autoComplete="one-time-code" maxLength={6} spellCheck={false}
                 onChange={(event) => { setDigits(event.target.value.replace(/\D/g, "").slice(0, 6)); setRefused(undefined); }} />
             </div>
             <div className="note-acts">
-              <button type="submit" className="cta" disabled={working || digits.length !== 6 || pairing === undefined}>{working ? "Working" : "Confirm"}</button>
-              {expired || pairing === undefined ? <button type="button" className="pill" disabled={working} onClick={() => once(start)}>Show a new code</button>
+              <button type="submit" className="cta" disabled={working || digits.length !== 6 || pairing === undefined && !waiting}>{working ? "Working" : "Confirm"}</button>
+              {waiting ? null : expired || pairing === undefined ? <button type="button" className="pill" disabled={working} onClick={() => once(start)}>Show a new code</button>
                 : <CopyName name={pairing.link} label="Copy link" className="pill" />}
             </div>
           </form>
@@ -160,4 +163,11 @@ export function PhoneEntry() {
       {open ? <PairPhone onClose={() => { setOpen(false); reread(); }} onPaired={reread} /> : null}
     </>
   );
+}
+
+/** The companion asks here for the six digits of a waiting browser when notices are off. */
+export function PhoneCodeAsk() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => { const ask = () => setOpen(true); window.addEventListener("connect-phone-code", ask); return () => window.removeEventListener("connect-phone-code", ask); }, []);
+  return open ? <PairPhone waiting onClose={() => setOpen(false)} onPaired={() => undefined} /> : null;
 }

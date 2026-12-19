@@ -29,6 +29,7 @@ import type { Flow, Option, PickStep, Running, Values } from "../flows/types";
 import { SECTION_KEYS } from "../data/types";
 import type { Attend, Rule, SectionKey, Spot, Thing, Turn, World } from "../data/types";
 import { AccountDoor } from "./AccountDoor";
+import { PhoneCodeAsk } from "./Phone";
 import { useDesktopLink } from "./account-live";
 import { accountWorry, moodOf, signedOf, type AccountMood } from "../data/enclavis";
 import { AgentList } from "./AgentList";
@@ -741,6 +742,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
           ) : null}
         </Sheet>
       ) : null}
+      <PhoneCodeAsk />
     </div>
   );
 }

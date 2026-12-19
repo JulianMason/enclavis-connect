@@ -13,6 +13,8 @@
 # ENCLAVIS_CONNECT_INSTALL_DIR   where the app goes (Mac: /Applications, else ~/Applications;
 #                                Linux: ~/Applications)
 # ENCLAVIS_CONNECT_NO_OPEN=1     install only, do not open the app
+# ENCLAVIS_CONNECT_COMPANION=1   Mac: open Connect in the menu bar only, for the Enclavis web
+# ENCLAVIS_CONNECT_COMPANION_WEB_ORIGIN  the Enclavis web the menu bar links to; companion needs it
 RELEASE_BASE="${ENCLAVIS_CONNECT_RELEASE_BASE:-https://github.com/JulianMason/enclavis-connect/releases/latest/download}"
 # The public half of the key that signs SHA256SUMS (docs/release/ci.md).
 RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEftDXfSI8mKXrJzOmr/zk64NjjyjlYPRpgsRdjY33TA"
@@ -149,6 +151,7 @@ install_mac() {
 
   if [ "${ENCLAVIS_CONNECT_NO_OPEN:-}" = 1 ]; then say "Done. Open Enclavis Connect from $dir."
   elif pgrep -f "$app/Contents/MacOS/" >/dev/null 2>&1; then say "Done. Quit Enclavis Connect from its menu bar item and open it again to use $version."
+  elif [ "${ENCLAVIS_CONNECT_COMPANION:-}" = 1 ]; then say "Done. Enclavis Connect is in your menu bar."; open "$app" --args --companion "$ENCLAVIS_CONNECT_COMPANION_WEB_ORIGIN"
   else say "Done. Opening Enclavis Connect."; open "$app"
   fi
 }
@@ -203,6 +206,7 @@ install_linux() {
 
 main() {
   command -v curl >/dev/null 2>&1 || fail "This needs curl. Install curl, then run this again."
+  if [ "${ENCLAVIS_CONNECT_COMPANION:-}" = 1 ] && [ -z "${ENCLAVIS_CONNECT_COMPANION_WEB_ORIGIN:-}" ]; then fail "Set ENCLAVIS_CONNECT_COMPANION_WEB_ORIGIN to the Enclavis web address, then run this again."; fi
   work="$(mktemp -d "${TMPDIR:-/tmp}/enclavis-connect-install.XXXXXX")" || fail "Could not make a temporary folder."
   trap cleanup EXIT
   trap 'exit 130' INT TERM
