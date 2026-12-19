@@ -108,5 +108,9 @@ export const handleGovernance = async (path: string, raw: string, database: Data
 const agentApprovals = (database: DatabaseSync) => ({
   schema: "AgentApprovalsV1",
   about: "The model behind these Toolkits may approve its own plain changes. It can be told to by anything it reads, so this is the same as not asking for those changes. Deletes, your own ask rules, Enclavis chat and paired devices still ask you.",
-  toolkits: database.prepare("SELECT toolkit_id AS toolkitId, turned_on_at AS turnedOnAt FROM toolkit_agent_approvals ORDER BY turned_on_at, toolkit_id").all(),
+  // A Toolkit's label is its current generation's, while that one is active. A deleted Toolkit has none.
+  toolkits: (database.prepare(`SELECT a.toolkit_id AS toolkitId, g.label, a.turned_on_at AS turnedOnAt FROM toolkit_agent_approvals a
+    LEFT JOIN toolkit_generations g ON g.toolkit_id = a.toolkit_id AND g.lifecycle_state = 'active' AND g.generation = (SELECT MAX(generation) FROM toolkit_generations WHERE toolkit_id = a.toolkit_id)
+    ORDER BY a.turned_on_at, a.toolkit_id`).all() as { toolkitId: string; label: string | null; turnedOnAt: string }[])
+    .map(({ toolkitId, label, turnedOnAt }) => ({ toolkitId, ...label === null ? {} : { label }, turnedOnAt })),
 });

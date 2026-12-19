@@ -1,9 +1,19 @@
 import { allowedBy, type Asks } from "./lan-dashboard.js";
 
 const always: Asks = () => true;
+const only = (input: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean => Object.keys(input).every((key) => keys.includes(key));
+/** The settings changes a paired device may ask for. Each becomes an ask the owner answers on the Mac; none runs from the device. */
+const CHANGES: Readonly<Record<string, Asks>> = {
+  // Only the model a connection uses. Every other connection change carries or touches a credential.
+  "connections.select_model": (operation, input) => operation === "prepare" && only(input, ["kind", "connectionId", "modelKey"]) && input.kind === "select_model" && typeof input.connectionId === "string" && typeof input.modelKey === "string",
+  "models.set_enabled": (operation) => operation === "commit",
+  "trust.change": (operation) => operation === "commit",
+  "agent_approvals.change": (operation) => operation === "commit",
+};
 /**
- * The only Connect actions a paired phone may ask for: read the calls and notices, and answer or
- * stop a call that waits. Anything not named here stays in the Connect window on the Mac.
+ * The only Connect actions a paired phone may ask for: read the calls, notices and settings, answer or
+ * stop a call that waits, and ask the owner for a settings change. Anything not named here stays in
+ * the Connect window on the Mac.
  */
 const phoneActions: Readonly<Record<string, Asks>> = {
   "invocations.tool_calls": always,
@@ -12,10 +22,20 @@ const phoneActions: Readonly<Record<string, Asks>> = {
   "invocations.resume": (_operation, input) => input.remember === undefined,
   "invocations.cancel": always,
   "notices.read": always,
+  "connections.snapshot": always,
+  "catalogue.search": (_operation, input) => input.resourceKind === "model" && only(input, ["resourceKind", "cursor"]),
+  "trust.read": always,
+  "trust.preview": always,
+  "agent_approvals.read": always,
+  "remote_change.read": (operation, input) => operation === "query" && only(input, ["askId"]) && typeof input.askId === "string",
+  ...CHANGES,
 };
 
 /** Whether a paired phone may send this control envelope. The action then runs with its usual checks, as from the browser page. */
 export const phoneAllows = (raw: string): boolean => allowedBy(phoneActions, raw);
+
+/** Whether this allowed envelope is a settings change, which goes to the owner as an ask. */
+export const phoneAsksChange = (raw: string): boolean => allowedBy(CHANGES, raw);
 
 /**
  * Whether this envelope answers exactly one waiting call: approve or deny, never remembered, never as

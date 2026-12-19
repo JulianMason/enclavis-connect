@@ -78,10 +78,10 @@ export type ProgramSetup<P extends ProgramPlan = ProgramPlan, A = boolean> = {
 };
 type ProgramAsk = Ask & { readonly run: (by: string) => Promise<unknown>; readonly declined: (by: string) => void; outcome?: "running" | "done" | "changed"; result?: unknown };
 const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
-/** Writes one change a program asked for to Activity, with who answered it: `by` is "in the app" or on which phone. */
-export const noteProgramChange = (database: DatabaseSync, label: string, words: string, by: string, at = new Date().toISOString(), answer: "approved" | "declined" = "approved"): void => {
+/** Writes one change a program or a paired device (`who`) asked for to Activity, with who answered it: `by` is "in the app" or on which phone. */
+export const noteProgramChange = (database: DatabaseSync, label: string, words: string, by: string, at = new Date().toISOString(), answer: "approved" | "declined" = "approved", who = `a program on ${HERE}`): void => {
   database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('program', 'browser_change', ?, 'person', ?, ?)")
-    .run(JSON.stringify(label), `${words.slice(0, 200)}. Asked by a program on ${HERE}, ${answer} by you ${by}`, at);
+    .run(JSON.stringify(label), `${words.slice(0, 200)}. Asked by ${who}, ${answer} by you ${by}`, at);
 };
 type Plan = { readonly planDigest: string; readonly lines: readonly string[] };
 const linked = new Map<string, number>();
@@ -223,7 +223,7 @@ const programAnswer = (askId: unknown, now: number): CommandResponse => {
  * The ask waits while the window holds its seat or a paired phone can answer, so an owner away from the Mac answers on the phone.
  * With neither, a headless Connect leaves it to the owner's --confirm, and a desktop one asks for its window.
  */
-const programAsk = async <P extends ProgramPlan, A>(setup: ProgramSetup<P, A> | undefined, asked: A, now: number, what: "Setup" | "Delegation"): Promise<CommandResponse> => {
+const programAsk = async <P extends ProgramPlan, A>(setup: ProgramSetup<P, A> | undefined, asked: A, now: number, what: "Setup" | "Delegation" | "Change", who?: string): Promise<CommandResponse> => {
   if (setup === undefined) return json(409, { error: "nothing_to_ask" });
   if (!windowOpen() && !phoneOn()) return json(409, { error: connectEnvironment.headless() ? "nothing_to_ask" : "app_closed" });
   if (naming || program !== undefined && (live(program, now) || program.outcome === "running")) return json(409, { error: "ask_open" });
@@ -232,10 +232,29 @@ const programAsk = async <P extends ProgramPlan, A>(setup: ProgramSetup<P, A> | 
     const plan = await setup.name(asked);
     if (typeof plan === "string") return json(409, { error: plan });
     if ("refused" in plan) return json(409, { error: "ask_refused", message: plan.refused });
-    program = { actionId: what.toLowerCase(), digest: plan.digest, lines: plan.lines, run: (by) => setup.run(plan, by), declined: (by) => setup.declined(plan, by), askId: randomBytes(12).toString("base64url"), asker: "program", at: Date.now(), state: "waiting" };
-    console.log(`${what} ask: a program on this computer asks for ${plan.lines.length} ${plan.lines.length === 1 ? "change" : "changes"}`);
+    program = { actionId: what.toLowerCase(), digest: plan.digest, lines: plan.lines, run: (by) => setup.run(plan, by), declined: (by) => setup.declined(plan, by), askId: randomBytes(12).toString("base64url"), asker: "program", ...who === undefined ? {} : { who }, at: Date.now(), state: "waiting" };
+    console.log(`${what} ask: ${who ?? "a program on this computer"} asks for ${plan.lines.length} ${plan.lines.length === 1 ? "change" : "changes"}`);
     return json(200, { schema: "BrowserAccessV1", asked: "waiting", askId: program.askId, window: windowOpen(), ...phoneOn() ? { phone: true } : {} });
   } finally { naming = false; }
+};
+
+/*
+ * A paired device asks the owner for one settings change. It never waits on a closed window: with no
+ * seat and no phone that can answer, it is declined at once and nothing is written.
+ */
+export const deviceAsk = async <P extends ProgramPlan, A extends { readonly who: string }>(setup: ProgramSetup<P, A> | undefined, asked: A): Promise<CommandResponse> => {
+  if (!windowOpen() && !phoneOn()) return json(200, { state: "declined", reason: "no_local_seat" });
+  const answer = await programAsk(setup, asked, Date.now(), "Change", asked.who);
+  return answer.status === 200 ? json(200, { state: "waiting", askId: (JSON.parse(answer.body) as { askId: string }).askId }) : answer;
+};
+
+/** Where a paired device's change ask stands. A settled answer is read once, then the ask is gone. Only a change ask is read here. */
+export const remoteChangeAnswer = (askId: unknown, now = Date.now()): CommandResponse => {
+  if (program?.actionId !== "change") return json(404, { error: "not_found" });
+  const read = programAnswer(askId, now);
+  if (read.status !== 200) return read;
+  const { asked, result } = JSON.parse(read.body) as { asked: string; result?: unknown };
+  return json(200, asked === "waiting" || asked === "running" ? { state: "waiting" } : asked === "done" ? { state: "approved", result } : asked === "changed" ? { state: "declined", reason: "plan_changed" } : { state: asked });
 };
 
 /* On Approve Connect commits the plan it showed, by itself, while the program waits for the answer. */

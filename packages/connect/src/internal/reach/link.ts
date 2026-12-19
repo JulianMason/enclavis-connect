@@ -110,7 +110,8 @@ export const inbox = (socket: WebSocket) => {
  * protocols }) and is Accepted ({ protocol }) or refused with ResponseHead, ResponseBody and
  * ResponseEnd. Each Message frame is one byte, 0x80 on the last part of a message plus 1 for
  * text or 2 for binary, then at most CHUNK bytes of the message. Close is a two byte code and the
- * reason, or nothing for no code.
+ * reason, or nothing for no code. Close on stream 0 says why the Mac ends the whole link, as a code
+ * in UTF-8, such as phone_remote_off. A device that does not know it drops it.
  */
 export const Frame = { RequestHead: 1, RequestBody: 2, RequestEnd: 3, ResponseHead: 4, ResponseBody: 5, ResponseEnd: 6, Reset: 7, Ping: 8, Pong: 9, Hello: 10, Removed: 11, Upgrade: 12, Accepted: 13, Message: 14, Close: 15 } as const;
 export type Frame = (typeof Frame)[keyof typeof Frame];

@@ -17,7 +17,7 @@ import { PhoneRefusal, type PhoneDriver, type WireItem } from "./phone-wire.js";
 const prefix = "ses_prog";
 const requestPrefix = "per_prog";
 const zero = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
-const titles: Readonly<Record<string, string>> = { delegation: "Delegate your models", setup: "Set up Connect" };
+const titles: Readonly<Record<string, string>> = { change: "Change a Connect setting", delegation: "Delegate your models", setup: "Set up Connect" };
 const refused = (): never => { throw new PhoneRefusal(403, "phone_not_allowed", "Answer this ask with Approve or Decline."); };
 
 type Asked = NonNullable<ReturnType<typeof programWaiting>>;

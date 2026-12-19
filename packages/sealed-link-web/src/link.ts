@@ -29,6 +29,8 @@ export const relayOf = (host: string): string => `wss://${host}/relay`;
 const relayAllowed = (url: string): boolean => url.startsWith("wss://") || /^ws:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//.test(url);
 
 export class RelayRefused extends Error { constructor(readonly code: number) { super(`The relay closed the link (${code}).`); } }
+/** The Mac ended the link and said why, such as phone_remote_off. Requests on it, and until the next link, fail with this. */
+export class LinkEnded extends Error { constructor(readonly code: string) { super(code === "phone_remote_off" ? "The phone remote is off on this Mac." : `Connect on your Mac ended the link (${code}).`); } }
 
 /** One relay socket that dialled a route and was joined to the Mac. Binary messages queue until something takes them. */
 export interface Pipe {
@@ -129,6 +131,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   let link: Sealed | undefined;
   let linking: Promise<Sealed> | undefined;
   let removed = false;
+  let endedFor: string | undefined;
   let stopped = false;
   let offline = globalThis.navigator?.onLine === false;
   let waitMs = firstBackoffMs;
@@ -177,6 +180,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     }
   };
 
+  const lost = (): Error => removed ? new Error(removedText) : endedFor === undefined ? new Error(unreachable) : new LinkEnded(endedFor);
   const dropped = (): void => {
     link = undefined;
     clearTimeout(wake);
@@ -186,7 +190,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     clearInterval(ping);
     reads.clear();
     for (const pending of [decisions, ordinary, streams]) {
-      for (const open of pending.values()) open.fail(new Error(removed ? removedText : unreachable));
+      for (const open of pending.values()) open.fail(lost());
       pending.clear();
     }
     onState(removed ? "removed" : "offline");
@@ -197,6 +201,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   const onFrame = (type: number, stream: number, payload: Bytes): void => {
     if (type === Frame.Pong) { lastPong = Date.now(); return; }
     if (type === Frame.Removed) { removed = true; link?.end(); return; }
+    if (type === Frame.Close && stream === 0) { endedFor = fromUtf8(payload); link?.end(); return; }
     const open = streams.get(stream);
     if (open === undefined) return;
     if (type === Frame.ResponseHead) {
@@ -221,6 +226,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       if (removed) { opened.end(); throw new Error(removedText); }
       if (opened.ended) throw new Error(unreachable);
       link = opened;
+      endedFor = undefined;
       waitMs = firstBackoffMs;
       lastPong = Date.now();
       ping = setInterval(() => {
@@ -278,7 +284,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     const read = method === "GET" || method === "HEAD";
     const current = read ? await connect() : link;
     signal?.throwIfAborted();
-    if (!current || current.ended || current !== link) throw new Error(unreachable);
+    if (!current || current.ended || current !== link) throw lost();
     const limited = read && !/^\/api\/event(?:\?|$)/.test(path);
     const queue = /^\/api\/(?:session\/[^/]+\/)?(?:permission|form)(?:[/?]|$)/.test(path) ? decisions : ordinary;
     let stream: number | undefined;
@@ -366,6 +372,11 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     return () => { over = true; followers.delete(follow); cancel?.(); };
   };
 
+  /** A link the Mac ended for a reason answers as the phone door would: 409 with that code. Any other loss throws. */
+  const refusal = async (error: Error): Promise<Response> => {
+    if (!(error instanceof LinkEnded)) throw error;
+    return Response.json({ error: { code: error.code, message: error.message }, message: error.message }, { status: 409 });
+  };
   /**
    * fetch over the link, for the OpenCode app's /api calls. The body streams as the Mac sends it, so
    * an event stream reads as it would from a server. Aborting the request resets its stream. Only the
@@ -380,7 +391,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     const started = link;
     const body = read ? undefined : new Uint8Array(await asked.arrayBuffer());
     // A write belongs to the link on which the person acted. Never queue it behind a reconnect.
-    if (!read && (!started || started.ended || started !== link)) throw new Error(unreachable);
+    if (!read && (!started || started.ended || started !== link)) return refusal(lost());
     const headers: Record<string, string> = {};
     for (const name of ["content-type", "x-enclavis-presence"]) { const value = asked.headers.get(name); if (value !== null) headers[name] = value; }
     const aborted = (): DOMException => new DOMException("The request was stopped.", "AbortError");
@@ -392,7 +403,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       let done = false;
       const fail = (error: Error): void => {
         asked.signal.removeEventListener("abort", abort);
-        if (!done) { done = true; reject(error); } else flow?.error(error);
+        if (!done) { done = true; refusal(error).then(resolve, reject); } else flow?.error(error);
       };
       const abort = (): void => { stop?.(); fail(aborted()); };
       asked.signal.addEventListener("abort", abort, { once: true });
@@ -441,3 +452,14 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   };
 };
 export type SealedLink = ReturnType<typeof createLink>;
+
+/**
+ * Runs one Connect control action over the link: POST /phone/control with a connect.control.v1
+ * envelope. The body is the answer's JSON, or undefined when it is not JSON. It throws only when the
+ * link fails: with LinkEnded and its code when the Mac said why, as phone_remote_off when the phone
+ * remote turns off. A settings change answers {state:"waiting",askId} and is read with remote_change.read.
+ */
+export const controlAction = async (link: SealedLink, action: { readonly actionId: string; readonly operation: string; readonly input: Json }): Promise<{ readonly status: number; readonly body: Json | undefined }> => {
+  const answer = await link.request("POST", "/phone/control", { schema: "connect.control.v1", ...action });
+  return { status: answer.status, body: parseJson(fromUtf8(answer.body)) };
+};

@@ -22,9 +22,10 @@ import { handleWorkspaces } from "./workspace-commands.js";
 import { handleReach, type Reach } from "./reach-commands.js";
 import { handleGovernance } from "./governance-commands.js";
 import { handleLogins } from "./logins-commands.js";
-import { handleBrowserAccess } from "./browser-access.js";
+import { deviceAsk, handleBrowserAccess } from "./browser-access.js";
 import { createSetupAsk } from "./setup-ask.js";
 import { createDelegationAsk } from "./delegation-ask.js";
+import { createRemoteChangeAsk } from "./remote-change-ask.js";
 import { handleReports } from "./report-commands.js";
 import { handleHarnessUpdates } from "../agents/harness-updates.js";
 import { rememberHarnessAsk } from "../agents/harness-tool-gate.js";
@@ -150,6 +151,8 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     return JSON.parse(answer.body) as unknown;
   }, attachSkills?.skillsFor ?? (async () => []));
   const delegationAsk = database === undefined ? undefined : createDelegationAsk(database);
+  /* A paired device's settings change is named and, on the person's yes, run as the window. */
+  const remoteAsk = database === undefined ? undefined : createRemoteChangeAsk(database, (actionId, operation, input) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", actionId, operation, input }), "desktop-window", { kind: "local-control", window: true }));
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   /* Every account answer says what Enclavis adds to this Mac, as the status does, so no reader sees those counts drop. Read first, as the status reads it, and without waiting on Enclavis. */
   const accountAnswer = async (adapter: EnclavisAuthorityAdapter, reviewBranch?: string, review?: string): Promise<CommandResponse> => {
@@ -368,5 +371,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
         return { diagnostics: [{ code: "owner_validation_unavailable", message: "The owner has no read-only validation query" }], prerequisites: [{ owner, status: "unavailable", reason: "owner_validation_unavailable" }] };
       }, catalogue, presentation === undefined ? undefined : (action, context) => presentation.present(action, context), caller ?? { kind: "local-control" });
   };
-  return { execute, executeEnvelope };
+  /** A settings change from a paired device: never run, only asked of the person. */
+  const askRemoteChange = (raw: string, who: string): Promise<CommandResponse> => deviceAsk(remoteAsk, { ...(JSON.parse(raw) as { actionId: string; operation: string; input: Readonly<Record<string, unknown>> }), who });
+  return { execute, executeEnvelope, askRemoteChange };
 };

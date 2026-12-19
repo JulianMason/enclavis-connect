@@ -38,8 +38,8 @@ export interface PhoneDoorOptions {
   readonly serve: OpenCodeServe;
   /** Where the harnesses Connect runs for the phone are written down. */
   readonly dataDirectory: string;
-  /** A Connect control envelope from a phone, checked against the phone's own list. */
-  readonly control: (raw: string) => Promise<{ readonly status: number; readonly body: string }>;
+  /** A Connect control envelope from a phone, checked against the phone's own list, with the paired device that sent it. */
+  readonly control: (deviceId: string, raw: string) => Promise<{ readonly status: number; readonly body: string }>;
   /** The owner's re-check, a fresh passkey assertion, for a yes the window would ask Touch ID for. */
   readonly presence: PhonePresence;
 }
@@ -72,7 +72,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
     }
     try {
       // The assertion is for the door only: the control action gets the envelope without it.
-      const answer = await options.control(JSON.stringify({ ...sent, presence: undefined }));
+      const answer = await options.control(deviceId, JSON.stringify({ ...sent, presence: undefined }));
       recordPhoneAction(database, action, "answered", answer.status);
       return answer;
     } catch { return answered(500, { error: { code: "control_failed", message: "Connect could not do that." } }); }

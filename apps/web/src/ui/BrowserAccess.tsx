@@ -130,7 +130,7 @@ export function BrowserAccess({ on }: { on: boolean }) {
         const next = shown === undefined ? [...asks ?? []].filter((ask) => ask.lines.length > 0 && !answered.has(ask.askId)).sort((left, right) => Date.parse(left.expiresAt) - Date.parse(right.expiresAt))[0] : undefined;
         if (next !== undefined) {
           shown = { askId: next.askId, expiresAt: Date.parse(next.expiresAt) };
-          const where = next.asker === "room" ? `${next.who ?? "Someone"} in Enclavis` : `${next.asker === "program" ? "A program" : "A browser tab"} on ${THIS_MAC}`;
+          const where = next.asker === "room" ? `${next.who ?? "Someone"} in Enclavis` : next.who ?? `${next.asker === "program" ? "A program" : "A browser tab"} on ${THIS_MAC}`;
           // A press meant for what was there before lands on Approve of a new ask, so Approve waits a moment first.
           const from = Date.now();
           toast(asking(where, next.lines, (op) => { if (op === "decline" || Date.now() - from >= ARMED_MS) answer(next.askId, next.asker, op); }), { id: next.askId, duration: Infinity, dismissible: false });

@@ -58,7 +58,7 @@ export interface MacLink {
   setRelay(url: string | undefined): Promise<void>;
   /** A new one time code. It replaces any code still open. A role makes the device a team member with that role. */
   pair(name: string | undefined, role?: TeamRole, kind?: DeviceKind): Promise<{ readonly code: string; readonly expiresAt: string }>;
-  /** Turns the phone remote on or off. Off ends every phone link at once. */
+  /** Turns the phone remote on or off. Off ends every phone link at once, saying phone_remote_off first. */
   setPhone(on: boolean): void;
   /** Keeps this Mac awake on power for a paired phone while the remote is on, or lets it sleep as usual. */
   setPhoneAwake(on: boolean): void;
@@ -669,7 +669,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       if (on) return;
       if (pairing?.kind === "phone") endPairing();
       dropWaiting();
-      for (const device of listPairedDevices(database)) if (device.kind === "phone") for (const link of sessions.get(device.deviceId) ?? []) link.end();
+      for (const device of listPairedDevices(database)) if (device.kind === "phone") for (const link of sessions.get(device.deviceId) ?? []) { link.send(Frame.Close, 0, Buffer.from("phone_remote_off")); link.end(); }
     },
     setPhoneAwake: (on) => {
       if (options.phone === undefined) throw new Error("This Connect has no phone remote.");

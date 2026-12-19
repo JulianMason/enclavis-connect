@@ -1,0 +1,80 @@
+/*
+ * A settings change a paired device, such as the Enclavis web, asks the owner for (browser-access.ts
+ * deviceAsk). Connect names the change in its own words from what the device sent, and the window
+ * shows who asked. Nothing runs before the owner's yes. On Approve Connect runs exactly that change as
+ * the window, once; choosing a model is a prepare and then its commit. Activity says which device asked
+ * and who approved or declined it: the window, or a paired phone.
+ */
+import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { projectionChanged } from "../persistence/projection-changes.js";
+import { noteProgramChange, type ProgramPlan, type ProgramSetup } from "./browser-access.js";
+import type { CommandResponse } from "./connection-commands.js";
+
+type Input = Readonly<Record<string, unknown>>;
+export type RemoteChangeV1 = { readonly actionId: string; readonly operation: string; readonly input: Input; readonly who: string };
+type Named = ProgramPlan & { readonly asked: RemoteChangeV1; readonly label: string };
+/** Runs one control action as the Connect window. */
+type AsWindow = (actionId: string, operation: string, input: unknown) => Promise<CommandResponse>;
+
+const LABELS: Readonly<Record<string, string>> = {
+  "connections.select_model": "Choose a model",
+  "models.set_enabled": "Turn a model on or off",
+  "trust.change": "Change a trust setting",
+  "agent_approvals.change": "Change agent approvals",
+};
+const body = (answer: CommandResponse): Record<string, unknown> => { try { return JSON.parse(answer.body) as Record<string, unknown>; } catch { return {}; } };
+
+export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow): ProgramSetup<Named, RemoteChangeV1> => {
+  const connectionLabel = async (connectionId: unknown): Promise<string | undefined> => {
+    const models = body(await asWindow("connections.snapshot", "query", {})).models as readonly { connectionId: string; label: string }[] | undefined;
+    return models?.find((model) => model.connectionId === connectionId)?.label;
+  };
+  /** Connect's own words for the change, or why it cannot be asked. */
+  const words = async ({ actionId, input }: RemoteChangeV1): Promise<string | { readonly refused: string }> => {
+    if (actionId === "connections.select_model" || actionId === "models.set_enabled") {
+      const label = await connectionLabel(input.connectionId);
+      if (label === undefined) return { refused: "That connection is not on this Mac." };
+      if (actionId === "connections.select_model") return `Use ${String(input.modelKey)} for ${label}`;
+      return typeof input.enabled === "boolean" ? `Turn ${label} ${input.enabled ? "on" : "off"}` : { refused: "Say whether to turn it on or off." };
+    }
+    if (actionId === "trust.change") {
+      const preview = await asWindow("trust.preview", "query", input);
+      const label = body(preview).label;
+      if (preview.status !== 200 || typeof label !== "string") return { refused: "Connect has no such trust setting." };
+      const where = typeof input.scope === "string" && input.scope !== "home" ? ` for ${input.scope}` : "";
+      return "preset" in input ? `Use ${label}` : typeof input.value === "boolean" ? `Turn ${input.value ? "on" : "off"} “${label}”${where}` : `Set “${label}” to ${JSON.stringify(input.value)}${where}`;
+    }
+    if (typeof input.toolkitId !== "string" || typeof input.on !== "boolean") return { refused: "Name a Toolkit and say on or off." };
+    return `${input.on ? "Let" : "Stop letting"} the model behind ${input.toolkitId} approve its own plain changes`;
+  };
+  /** The change's final answer. A failed change throws, so the device reads its error and Activity keeps nothing. */
+  const settled = (answer: CommandResponse): Record<string, unknown> => {
+    if (answer.status !== 200) throw new Error(String(body(answer).error ?? `connectd returned HTTP ${answer.status}`));
+    return body(answer);
+  };
+  return {
+    name: async (asked) => {
+      const line = await words(asked);
+      if (typeof line !== "string") return line;
+      return { digest: createHash("sha256").update(JSON.stringify([asked.actionId, asked.operation, asked.input])).digest("hex"), lines: [line], asked, label: LABELS[asked.actionId] ?? asked.actionId };
+    },
+    async run(plan, by) {
+      const { actionId, operation, input, who } = plan.asked;
+      let result = settled(await asWindow(actionId, operation, input));
+      if (actionId === "connections.select_model") {
+        // A plan Connect cannot make, or a commit it rejects, is the answer: nothing changed.
+        if (result.status !== "ready") return result;
+        result = settled(await asWindow(actionId, "commit", { planId: result.planId, planDigest: result.planDigest, decision: "approve" }));
+        if (result.status === "rejected") return result;
+      }
+      noteProgramChange(database, plan.label, plan.lines[0]!, by, undefined, "approved", who);
+      projectionChanged(database);
+      return result;
+    },
+    declined(plan, by) {
+      noteProgramChange(database, plan.label, plan.lines[0]!, by, undefined, "declined", plan.asked.who);
+      projectionChanged(database);
+    },
+  };
+};
