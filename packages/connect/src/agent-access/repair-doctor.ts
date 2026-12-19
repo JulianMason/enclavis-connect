@@ -30,7 +30,7 @@ export const doctorBundle = (repair: FailedRepair, name: string, version: string
     result !== undefined && "canaryDetail" in result ? result.canaryDetail?.model : undefined,
     result !== undefined && "canaryDetail" in result ? result.canaryDetail?.tool : undefined,
     cause,
-  ].filter((line): line is string => line !== undefined && line !== ""))];
+  ].flatMap((text) => text?.split("\n") ?? []).filter((line) => line.trim() !== ""))];
   // ponytail: the diff is cut at 120 lines; a model that needs more is not asked with more.
   const diff = files.flatMap((file) => [`file ${file.path}`, ...file.lines.map((line) => `${line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "} ${line.text}`)]).slice(0, 120);
   return [

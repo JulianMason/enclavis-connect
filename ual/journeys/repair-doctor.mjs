@@ -80,7 +80,8 @@ const grepBundle = (ctx, state) => {
   if (Object.values(found).some(Boolean)) fail("The doctor request still holds a planted value, a home folder path or a Connect pass.", path, saved);
   if (!control["the planted key"] || !control["the planted email"] || !control["the scratch home path"]) fail("The grep did not find the planted values in what Connect read, so it proves nothing.", saved);
   if (marks.length < 3) fail("The bundle lacks a mark for the key, the email or the path, so a planted value never reached it.", path, saved);
-  for (const part of ["HARNESS: OpenCode", "CANARIES:", ...live ? ["model: done", "tool: done", "check: failed"] : ["tool: failed"], "SETTINGS_DIFF:", "ERRORS:"]) if (!bundle.includes(part)) fail(`The doctor bundle has no "${part}".`, path);
+  for (const part of ["HARNESS: OpenCode", "CANARIES:", ...live ? [] : ["tool: failed"], "SETTINGS_DIFF:", "ERRORS:"]) if (!bundle.includes(part)) fail(`The doctor bundle has no "${part}".`, path);
+  if (live && !/^(?:copy|write|start|model|tool|check): failed$/m.test(bundle)) fail("The doctor bundle names no failed step.", path);
   return [path, saved];
 };
 
@@ -227,7 +228,8 @@ const relay = (target) => new Promise((resolve) => {
   server.listen(0, "127.0.0.1", () => resolve({ calls, answers, origin: `http://127.0.0.1:${server.address().port}`, stop: () => new Promise((done) => server.close(done)) }));
 });
 
-const doctorEnded = /Your model proposes a fix\.|Your model did not propose a fix|Your model found no fix|Your model did not answer|Connect could not ask your model|Connect has no model/;
+/* The doctor's work ends when the window stops saying it is asking the model. Its answer is free text, so no fixed words. */
+const doctorEnded = /^(?![\s\S]*Connect is asking your model)[\s\S]*Stopped at step \d\./;
 
 const delegated = [
   {
@@ -255,7 +257,7 @@ const delegated = [
   },
   {
     user: "Types enclavis-connect link, opens the link, skips the setup guide, opens Harnesses, clicks Repair, then Repair OpenCode. While the tests run, the owner's hand edit lands in the settings again.",
-    see: "\"Stopped at step 6.\": the owner's model passed the model and tool tests, and the file changed during them. Then the doctor's answer from the owner's model: a fix from the list, or no fix.",
+    see: "\"Stopped at step N.\" for whichever test the hand edit broke, for real. Then the doctor's answer from the owner's model: a fix from the list, or no fix.",
     run: async (ctx, state) => {
       const link = await openWindow(ctx, state, { welcome: true });
       await state.browser.click("Harnesses");
@@ -270,17 +272,21 @@ const delegated = [
       }, 100);
       try {
         await state.browser.click("Repair OpenCode");
-        await state.browser.see("Stopped at step 6.", { timeoutMs: 300_000, name: "not-stopped" });
+        state.stopped = /Stopped at step \d\./.exec(await state.browser.see(/Stopped at step \d\.|Repaired\./, { timeoutMs: 300_000, name: "not-stopped" }))?.[0];
       } finally { clearInterval(watch); }
       if (edited === undefined || edited === "pending") fail("The hand edit never landed during the tests.");
-      const shown = await state.browser.see(doctorEnded, { timeoutMs: 180_000, name: "no-doctor-answer" });
+      if (state.stopped === undefined) fail("The repair passed although the hand edit landed during the tests.", edited);
+      const answered = () => state.model.calls.slice(before).filter(isDoctor).some((sent) => { try { return Boolean(JSON.parse(state.model.answers.get(sent))); } catch { return false; } });
+      for (const until = Date.now() + 180_000; !answered() && Date.now() < until;) await pause(500);
+      const shown = await state.browser.see(doctorEnded, { timeoutMs: 30_000, name: "no-doctor-answer" });
       const shot = await state.browser.shot("doctor-answers");
       const asked = doctorCalls(state).at(-1);
       let said = "";
       try { said = JSON.parse(state.model.answers.get(asked) ?? "").choices?.[0]?.message?.content ?? ""; } catch { said = state.model.answers.get(asked) ?? ""; }
       state.fix = shown.includes("Your model proposes a fix.") ? (shown.includes("Give OpenCode a new pass") ? "new_pass" : "repair") : "no_fix";
-      const line = shown.split("\n").find((each) => doctorEnded.test(each)) ?? "";
-      const answer = ctx.save("doctor-answer.txt", `model: ${delegatedModel}\nmodel calls during the repair: ${state.model.calls.length - before}\nhand edit during the tests: ${edited}\nfix chosen: ${state.fix}\nthe model said: ${said}\nthe window says: ${line}\n`);
+      const lines = shown.split("\n").map((each) => each.trim()).filter(Boolean);
+      const line = lines[lines.findIndex((each) => /^Stopped at step \d\./.test(each)) - 1] ?? "";
+      const answer = ctx.save("doctor-answer.txt", `model: ${delegatedModel}\nmodel calls during the repair: ${state.model.calls.length - before}\nhand edit during the tests: ${edited}\nthe repair: ${state.stopped}\nfix chosen: ${state.fix}\nthe model said: ${said}\nthe window says: ${line}\n`);
       if (Object.values(grep(ctx, said)).some(Boolean)) fail("The model's answer holds a planted value, a home folder path or a Connect pass.", answer);
       if (/did not answer|could not ask|has no model/.test(line)) fail("The owner's model gave the doctor no answer.", shot, answer);
       if (said === "") fail("The relay saw no answer to the doctor request.", answer);
@@ -289,7 +295,7 @@ const delegated = [
   },
   {
     user: "Reads what Connect sent to the model.",
-    see: "The bundle holds the harness, the canaries with the model and tool tests done and the check failed, the settings diff and the errors, with a mark where each planted value was. A grep of the whole request finds no planted key, no email, no home path and no Connect pass. The same grep finds all three in the drifted file and its path.",
+    see: "The bundle holds the harness, the canaries with the failed step, the settings diff and the errors, with a mark where each planted value was. A grep of the whole request finds no planted key, no email, no home path and no Connect pass. The same grep finds all three in the drifted file and its path.",
     run: async (ctx, state) => grepBundle(ctx, state),
   },
   {
