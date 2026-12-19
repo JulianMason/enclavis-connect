@@ -21,8 +21,25 @@ export const HARNESS_HOLD_MS = 45_000;
  * minutes on one it shares; OpenCode 1 waits 60 seconds from the last progress
  * message, which Connect sends every KEEPALIVE_MS while it holds the call.
  */
-export const OPENCODE_HOLD_MS = 9 * 60_000;
+export const LONG_HOLD_MS = 9 * 60_000;
 export const KEEPALIVE_MS = 20_000;
+
+/**
+ * How long a harness waits on one quiet tool call to Connect, where its own
+ * code says so. Codex: DEFAULT_TOOL_TIMEOUT in codex-rs/codex-mcp/src/rmcp_client.rs,
+ * and Connect writes no tool_timeout_sec. Grok: the tool_timeout_sec Connect writes.
+ * Pi: Node fetch's headersTimeout in Connect's Pi extension.
+ * Claude Code stops an HTTP tool call at 60 seconds, so it keeps HARNESS_HOLD_MS.
+ */
+const QUIET_CALL_MS: Readonly<Record<string, number>> = { codex: 300_000, "grok-build": 6_000_000, pi: 300_000 };
+
+/**
+ * How long one request holds a call that waits for the owner: as long as its
+ * harness keeps waiting, less a margin, and never past the request's own time,
+ * where the wait would be refused instead of handed back.
+ */
+export const holdMs = (agentId: string | undefined, keepsWaitingOnProgress: boolean, budgetMs: number): number =>
+  Math.max(HARNESS_HOLD_MS, Math.min(LONG_HOLD_MS, budgetMs - 5_000, keepsWaitingOnProgress ? LONG_HOLD_MS : (QUIET_CALL_MS[agentId ?? ""] ?? 0) - 30_000));
 
 /**
  * Holds a call that waits for the owner until they answer its card in

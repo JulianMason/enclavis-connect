@@ -17,6 +17,7 @@ export const steps = [
     name: "Pi", agentId: "pi", version, how: "with npm, under their own Node in their home",
     install: (ctx) => npmInstall(ctx, "pi", `@earendil-works/pi-coding-agent@${version}`, version),
     ask: (words) => `enclavis-connect run pi -p "${words}"`,
+    waitsLong: true,
   }),
   {
     user: "Reads what Connect told Pi when it called a tool its code mode keeps inside one program.",

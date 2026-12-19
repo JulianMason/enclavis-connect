@@ -104,10 +104,10 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | OpenCode's background service turns Connect's plugin off and keeps it off while the plugin file stays the same: chats get Connect's grant error, and Connect's status says OpenCode needs repair. With Connect's harness watch off, it does not say so | OpenCode 2.x service, owner terminal | opencode-fix | covered |
 | Claude Code's own tools seen in a live Claude Code run | Claude Code | none | missing (needs the owner) |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
-| Pi attached to Connect uses a tool | Pi 1.x | pi-tool-call | covered |
+| Pi attached to Connect uses a tool, with Pi on its one call while the owner takes two and a half minutes to allow it | Pi 1.x | pi-tool-call | covered |
 | Kimi Code attached to Connect uses a tool | Kimi Code 2.x | kimi-tool-call | covered |
 | Hermes attached to Connect uses a tool, on the gateway its checks started and on one the person started | Hermes 1.x | hermes-tool-call | covered |
-| Codex attached to Connect uses a tool, on a Mac user with no default keychain | Codex 0.177.x | codex-tool-call | covered |
+| Codex attached to Connect uses a tool, on a Mac user with no default keychain, with Codex on its one call while the owner takes two and a half minutes to allow it | Codex 0.177.x | codex-tool-call | covered |
 | Droid attached to Connect uses a tool. Connect hosts Droid with no --auto flag, so Droid asks before each of its own commands and changes, and Connect answers; Connect still holds its own change calls for the owner. The attach logs no failed check, and a model that skips the tool check fails the attach | Droid 1.x | droid-tool-call | covered |
 | A Droid command of a kind the owner's setting allows runs with no ask, and Activity says the setting allowed it | Droid 1.x | droid-asks | covered |
 | With that kind set to ask, Droid's ask waits for the person in Connect, and Deny blocks it | Droid 1.x, owner terminal | droid-asks | covered |
