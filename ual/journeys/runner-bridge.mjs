@@ -311,6 +311,33 @@ export const steps = [
     },
   },
   {
+    user: "Asks for the description with the phone remote on, then turns the phone remote off: enclavis-connect devices phone off --confirm. The link comes back, and the web app asks for the description and opens /ws. Then turns the remote on again.",
+    see: "With the remote on the description answers 200. With it off both get 409 phone_remote_off, as the phone door answers, not 502 runner_unavailable, and the runner sees nothing. On again, the description answers 200 and /ws answers.",
+    run: async (ctx, state) => {
+      const described = () => state.browser.evaluate(`Promise.race([raw("GET", "/.well-known/t3/environment"), new Promise((late) => setTimeout(() => late({ status: -2, body: "no answer in 3 seconds" }), 3000))])`);
+      const before = await described();
+      const from = state.record.seen.length;
+      const off = await ctx.check("remote-off", "enclavis-connect devices phone off --confirm");
+      let whileOff;
+      for (let tries = 0; tries < 40 && whileOff?.status !== 409; tries += 1) { await pause(250); whileOff = await described(); }
+      const socket = await probe(ctx, state, "remote-off-ws", "/ws?orchestrationProtocol=2");
+      const sawWhileOff = state.record.seen.slice(from);
+      const on = await ctx.check("remote-on", "enclavis-connect devices phone on --confirm");
+      let after;
+      for (let tries = 0; tries < 40 && after?.status !== 200; tries += 1) { await pause(250); after = await described(); }
+      const back = await probe(ctx, state, "remote-on-ws", "/ws?orchestrationProtocol=2");
+      const evidence = ctx.save("remote-off.json", JSON.stringify({ before: { status: before.status }, whileOff, socketWhileOff: socket.result, recorderSawWhileOff: sawWhileOff, after: { status: after?.status } }, null, 2));
+      if (before.status !== 200) fail("With the remote on the description did not answer 200, so the 409 below would prove nothing.", evidence);
+      let body;
+      try { body = JSON.parse(whileOff?.body ?? ""); } catch { body = undefined; }
+      if (whileOff?.status !== 409 || body?.error?.code !== "phone_remote_off" || body.message !== "The phone remote is off on this Mac.") fail("With the remote off the description did not get 409 phone_remote_off.", evidence, off.path);
+      if (!refusedWith(socket.result, 409, "phone_remote_off")) fail("With the remote off /ws did not get 409 phone_remote_off.", socket.path, evidence);
+      if (sawWhileOff.length !== 0) fail("Connect reached for the runner while the remote was off.", evidence);
+      if (after?.status !== 200 || !succeeded(back.result)) fail("With the remote on again the description or /ws did not answer.", evidence, back.path, on.path);
+      return [off.path, socket.path, on.path, back.path, evidence];
+    },
+  },
+  {
     user: "With a runner WebSocket open on the web app, pairs a second device by its code, then changes that device's key: enclavis-connect rotate-key device <device> --confirm.",
     see: "Pairing the device leaves the WebSocket open. The key change ends it at once, the runner no longer lists the session and its old pass gets 401. The web app, which nobody touched, still links, and its next /ws answers on a new session.",
     run: async (ctx, state) => {

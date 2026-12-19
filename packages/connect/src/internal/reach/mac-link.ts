@@ -50,6 +50,8 @@ const lastPart = 0x80;
 const binaryMessage = 2;
 const badSubprotocol = JSON.stringify({ error: { message: "That WebSocket asked for a subprotocol it cannot have.", code: "bad_subprotocol" } });
 const refusedText = JSON.stringify({ error: { message: "This needs the Connect window on your Mac. A paired device reaches tools and models only.", code: "connect_window_required" } });
+// As the phone door answers (phone-door.ts), so a device can tell the remote is off from a runner that does not answer.
+const remoteOffText = JSON.stringify({ error: { code: "phone_remote_off", message: "The phone remote is off on this Mac." }, message: "The phone remote is off on this Mac." });
 
 export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined }
 
@@ -288,7 +290,11 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const target = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
       const asked = typeof head.headers === "object" && head.headers !== null ? head.headers as Record<string, unknown> : {};
       if (method === "POST" && target?.pathname === "/device/forget") { forget(stream); return; }
-      if (method === "GET" && target !== undefined && runnerFor(target.pathname, options.runner?.gets)) { void options.runner!.get(target.pathname).then((answer) => answerWith(stream, answer.status, answer.body)); return; }
+      if (method === "GET" && target !== undefined && runnerFor(target.pathname, options.runner?.gets)) {
+        if (options.phone?.on() === true) void options.runner!.get(target.pathname).then((answer) => answerWith(stream, answer.status, answer.body));
+        else answerWith(stream, 409, remoteOffText);
+        return;
+      }
       if (device.kind === "phone") { phoneRequest(stream, method, target, typeof asked["x-enclavis-presence"] === "string" ? asked["x-enclavis-presence"] : undefined); return; }
       const keyed = typeof asked["x-connect-client-key"] === "string" ? asked["x-connect-client-key"] : undefined;
       if (target?.pathname === "/team/action" && method === "POST" && keyed === undefined && options.team !== undefined) { teamAction(stream); return; }
@@ -330,13 +336,13 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const path = device.kind !== "phone" || options.phone?.on() === true ? asked?.pathname : undefined;
       const target = path === undefined ? undefined : Object.values(options.webSockets ?? {}).find((each) => each.paths.includes(path));
       const protocols = Array.isArray(head.protocols) ? head.protocols.filter((each): each is string => typeof each === "string") : [];
-      if (asked !== undefined && path !== undefined && runnerFor(path, options.runner?.paths)) { toRunner(stream, asked, protocols); return; }
+      if (asked !== undefined && runnerFor(asked.pathname, options.runner?.paths)) { if (path === undefined) answerWith(stream, 409, remoteOffText); else toRunner(stream, asked, protocols); return; }
       if (target === undefined || asked === undefined) { answerWith(stream, 403, refusedText); return; }
       // ws refuses, before it dials, a subprotocol that is not a token or one asked twice.
       try { requests.set(stream, forwardWebSocket(link, stream, loopbackSocket(`ws://127.0.0.1:${target.port}${asked.pathname}${asked.search}`, protocols), () => requests.delete(stream))); }
       catch { answerWith(stream, 400, badSubprotocol); }
     };
-    const runnerFor = (path: string, paths: readonly string[] | undefined): boolean => paths?.includes(path) === true && device.kind === "phone" && options.phone?.on() === true;
+    const runnerFor = (path: string, paths: readonly string[] | undefined): boolean => paths?.includes(path) === true && device.kind === "phone";
     /** The runner WebSocket waits for Connect's own ticket. A Reset or the end of the link meanwhile drops it. */
     const toRunner = (stream: number, asked: URL, protocols: readonly string[]): void => {
       let dropped = false;
