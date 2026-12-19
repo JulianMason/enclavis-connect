@@ -69,6 +69,7 @@ const stubRunner = (state) => {
         response.end(request.method === "HEAD" ? undefined : asset.bytes.subarray(from, to + 1));
         return;
       }
+      if (asset.chunked) { chunked(response, entry, asset, common); return; }
       response.writeHead(200, { ...common, "content-type": asset.type, "content-length": String(asset.bytes.length) });
       response.end(request.method === "HEAD" ? undefined : asset.bytes);
       return;
@@ -79,27 +80,75 @@ const stubRunner = (state) => {
   return { seen, server };
 };
 
+/** An answer with no Content-Length, so it goes chunked, 1 MiB at a time. The entry notes what was written and whether it all went. */
+const chunked = (response, entry, asset, common) => {
+  response.writeHead(200, { ...common, "content-type": asset.type });
+  entry.wrote = 0;
+  response.on("close", () => { entry.finished = response.writableFinished; });
+  const next = () => {
+    while (entry.wrote < asset.bytes.length && !response.destroyed) {
+      const part = asset.bytes.subarray(entry.wrote, entry.wrote + 1024 * 1024);
+      entry.wrote += part.length;
+      if (!response.write(part)) { response.once("drain", next); return; }
+    }
+    if (!response.destroyed) response.end();
+  };
+  next();
+};
+
 // The page the web app runs: it pairs with the invite after #, links, and asks on that link.
 const pageScript = `
-import { createLink, newKeyPair, pairDevice, readInvite, relayOf, RUNNER_BYTES_CAP } from "@enclavis/sealed-link-web";
+import { createLink, createSealedWebSocket, Frame, newKeyPair, pairDevice, readInvite, relayOf, RUNNER_BYTES_CAP } from "@enclavis/sealed-link-web";
 
 const invite = readInvite(location.hash);
 const own = newKeyPair();
 const relay = relayOf(location.host);
 let link;
+let desk;
 window.cap = RUNNER_BYTES_CAP;
 window.paired = pairDevice(relay, invite, own, "Enclavis web", (code) => { window.code = code; }).then(({ deviceId }) => { window.deviceId = deviceId; return "paired"; }, (error) => "not paired: " + error.message);
 window.connect = () => { link = createLink({ relay, route: invite.route, macKey: invite.macKey, own }); return link.connect().then(() => "linked"); };
+/** A second device on the same page, paired with a code from enclavis-connect devices pair, so Connect keeps it as kind device. */
+window.pairDesk = (code) => {
+  const deskOwn = newKeyPair();
+  return pairDevice(relay, readInvite("#p=" + code + location.hash.slice(location.hash.indexOf("."))), deskOwn, "Desk device", () => undefined)
+    .then(({ deviceId }) => { window.deskId = deviceId; desk = createLink({ relay, route: invite.route, macKey: invite.macKey, own: deskOwn }); return desk.connect(); })
+    .then(() => "linked", (error) => "not linked: " + error.message);
+};
+/** A WebSocket on the link, closed as soon as it opens. A refusal says its status and body in the error. */
+window.socket = (from, path) => new Promise((resolve) => {
+  const socket = createSealedWebSocket(from === "desk" ? desk : link, path);
+  const seen = { opened: false, errors: [] };
+  const timer = setTimeout(() => resolve({ ...seen, timedOut: true }), 30000);
+  socket.onopen = () => { seen.opened = true; socket.close(1000); };
+  socket.addEventListener("error", (event) => seen.errors.push(event.message ?? "error"));
+  socket.addEventListener("close", (event) => { clearTimeout(timer); resolve({ ...seen, close: event.code }); });
+});
 const pattern = (size, seed) => { const bytes = new Uint8Array(size); for (let at = 0; at < size; at += 1) bytes[at] = (at * 31 + seed) & 0xff; return bytes; };
 const hex = (buffer) => Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
-/** One request on the link. body is { size, seed } for bytes, or JSON. The answer comes back as status, headers, size, hash and short text. */
-window.ask = async (method, path, { body, contentType, headers } = {}) => {
+/** The answer as its frames come, so a stream the Mac stops still says how many bytes came before the stop and why. */
+const streamed = (over, method, path) => new Promise((resolve) => {
+  const parts = [];
+  let status = 0;
+  const started = performance.now();
+  const done = async (outcome) => { const body = new Uint8Array(await new Blob(parts).arrayBuffer()); resolve({ status, size: body.length, sha256: hex(await crypto.subtle.digest("SHA-256", body)), ms: Math.round(performance.now() - started), ...outcome }); };
+  over.open(Frame.RequestHead, new TextEncoder().encode(JSON.stringify({ method, path, headers: {} })), {
+    head: (code) => { status = code; },
+    body: (chunk) => parts.push(chunk.slice()),
+    end: () => void done({ ended: true }),
+    fail: (error) => void done({ failed: error.message, code: error.code }),
+  }).then((stream) => stream.send(Frame.RequestEnd), (error) => resolve({ status: -1, error: error.message }));
+});
+/** One request on the link, or on the desk device's with from "desk". body is { size, seed } for bytes, or JSON. The answer comes back as status, headers, size, hash and short text. */
+window.ask = async (method, path, { body, contentType, headers, raw, from } = {}) => {
+  const over = from === "desk" ? desk : link;
+  if (raw) return streamed(over, method, path);
   const sent = body && typeof body.size === "number" ? pattern(body.size, body.seed) : body;
   const started = performance.now();
   try {
-    const answer = await link.request(method, path, sent, { contentType, headers });
+    const answer = await over.request(method, path, sent, { contentType, headers });
     return { status: answer.status, headers: answer.headers, size: answer.body.length, sha256: hex(await crypto.subtle.digest("SHA-256", answer.body)), text: answer.body.length <= 2000 ? new TextDecoder().decode(answer.body) : "", ms: Math.round(performance.now() - started) };
-  } catch (error) { return { status: -1, error: error.message }; }
+  } catch (error) { return { status: -1, error: error.message, code: error.code }; }
 };
 `;
 
@@ -162,6 +211,7 @@ export const steps = [
   },
   ...uploadSteps(),
   ...assetSteps(),
+  ...kindSteps(),
   ...gateSteps(),
 ];
 
@@ -282,6 +332,66 @@ function assetSteps() {
         if (atCap.status !== 200 || atCap.size !== cap || atCap.sha256 !== sha(state.assets["cap asset token"].bytes)) fail("An asset of exactly 25 MB did not come back whole.", evidence);
         if (over.status !== 502 || errorOf(over).code !== "too_large" || errorOf(over).limit !== cap) fail("An asset over 25 MB was not refused with too_large.", evidence);
         return evidence;
+      },
+    },
+    {
+      user: "The web app reads two assets the runner sends chunked, with no Content-Length: one of 6 MiB and 5 bytes, then one 3 MiB over 25 MB. It reads the larger one twice: frame by frame, and with link.request.",
+      see: "The 6 MiB asset comes back whole and byte exact. The larger one stops at 25 MB at most: the stream ends within a minute with too_large, and link.request fails with too_large too.",
+      run: async (ctx, state) => {
+        state.tokens["chunked asset token"] = token();
+        state.tokens["chunked over cap token"] = token();
+        state.assets["chunked asset token"] = { bytes: pattern(6 * 1024 * 1024 + 5, 19), type: "application/octet-stream", etag: "\"stub-chunked\"", chunked: true };
+        state.assets["chunked over cap token"] = { bytes: pattern(cap + 3 * 1024 * 1024, 23), type: "application/octet-stream", etag: "\"stub-chunked-over\"", chunked: true };
+        const from = state.runner.seen.length;
+        const under = await ask(state, "GET", "chunked asset token", asset("chunks.bin"), { raw: true });
+        const over = await ask(state, "GET", "chunked over cap token", asset("chunks.bin"), { raw: true });
+        const overRequest = await ask(state, "GET", "chunked over cap token", asset("chunks.bin"));
+        await pause(1_000);
+        const runnerSaw = since(state, from).map(({ route, token: label, wrote, finished }) => ({ route, token: label, wrote, finished }));
+        const evidence = ctx.save("asset-chunked.json", JSON.stringify({ cap, heldUnderSha256: sha(state.assets["chunked asset token"].bytes), under, over, overRequest, runnerSaw }, null, 2));
+        const held = state.assets["chunked asset token"].bytes;
+        if (under.status !== 200 || !under.ended || under.size !== held.length || under.sha256 !== sha(held)) fail("A chunked asset under 25 MB did not come back whole and byte exact.", evidence);
+        if (over.size > cap) fail("More than 25 MB of a chunked answer reached the web app.", evidence);
+        if (over.ended || over.code !== "too_large" || over.ms > 60_000) fail("A chunked answer over 25 MB did not end with too_large.", evidence);
+        if (overRequest.status !== -1 || overRequest.code !== "too_large") fail("link.request did not fail with too_large for a chunked answer over 25 MB.", evidence);
+        return evidence;
+      },
+    },
+  ];
+}
+
+const refusal = (answer) => { const said = /\((\d{3})\): (.*)$/s.exec(answer.errors?.[0] ?? ""); let code; try { code = JSON.parse(said?.[2] ?? "").error?.code; } catch { code = undefined; } return { opened: answer.opened, status: said ? Number(said[1]) : undefined, code }; };
+function kindSteps() {
+  return [
+    {
+      user: "Pairs a second device that is not a phone: enclavis-connect devices pair --name 'Desk device' --confirm, and the web app pairs a second key with that code. On its link it reads the asset, uploads 1,000 bytes, asks for the runner's description and opens /ws. The phone does the same four on its own link.",
+      see: "Connect lists the desk device as kind device. Each of its four requests is refused, with status and code noted, and the runner sees none. The phone's asset read and upload get 200, its description is the runner's, and its /ws reaches the runner bridge (502 runner_unavailable, as the stand in runner issues no session).",
+      run: async (ctx, state) => {
+        state.tokens["small upload token"] = token();
+        state.signed["small upload token"] = 1000;
+        const offered = await ctx.check("desk-pair", "enclavis-connect devices pair --name 'Desk device' --confirm", "Type this code on the other device");
+        const code = offered.out.match(/other device: ([0-9A-Z ]+)/)?.[1].replace(/ /g, "");
+        const linked = await state.browser.evaluate(`pairDesk(${JSON.stringify(code)})`);
+        const listed = await ctx.check("desk-list", "enclavis-connect devices list");
+        const deskId = await state.browser.evaluate("window.deskId");
+        const kind = JSON.parse(listed.out).devices.find((each) => each.deviceId === deskId)?.kind;
+        if (linked !== "linked" || kind !== "device") fail("The desk device did not pair as kind device and link.", offered.path, listed.path);
+        const four = async (from) => {
+          const read = await ask(state, "GET", "asset token", asset(), { from });
+          const sent = await ask(state, "POST", "small upload token", upload(), { body: { size: 1000, seed: 3 }, from });
+          const described = await ask(state, "GET", undefined, () => "/.well-known/t3/environment", { from });
+          const socket = refusal(await state.browser.evaluate(`socket(${JSON.stringify(from)}, "/ws")`));
+          return { read: { status: read.status, code: errorOf(read).code }, upload: { status: sent.status, code: errorOf(sent).code }, description: { status: described.status, code: errorOf(described).code, environmentId: described.status === 200 ? JSON.parse(described.text).environmentId : undefined }, ws: socket };
+        };
+        const from = state.runner.seen.length;
+        const desk = await four("desk");
+        const seenDesk = since(state, from);
+        const phone = await four("phone");
+        const evidence = ctx.save("device-kind.json", JSON.stringify({ deskKind: kind, desk, runnerSawForDesk: seenDesk, phone }, null, 2));
+        if (Object.values(desk).some((each) => each.opened || each.status < 400 || each.status === undefined || typeof each.code !== "string")) fail("A device that is not a phone was not refused with a status and a code.", evidence);
+        if (seenDesk.length !== 0) fail("The runner saw a request from a device that is not a phone.", evidence);
+        if (phone.read.status !== 200 || phone.upload.status !== 200 || phone.description.environmentId !== "stub-runner" || phone.ws.status !== 502 || phone.ws.code !== "runner_unavailable") fail("The phone did not reach the runner on the same routes, so the refusals prove nothing.", evidence);
+        return [offered.path, listed.path, evidence];
       },
     },
   ];
