@@ -3,7 +3,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryItemV1, MemoryModeV1, MemoryReadQueryV1, MemoryReadV1 } from "../../contracts/memory-types.js";
 import { cancelBackfill, pauseBackfill, resumeBackfill, startBackfill, startBackfillScan } from "../agents/memory-backfill-run.js";
 import { readBackfill } from "../agents/memory-backfill-view.js";
-import { projectLabelOf } from "../agents/memory-project.js";
+import { projectNameOf } from "../agents/memory-project.js";
 import { redactSecrets } from "../agents/memory-redact.js";
 import { fingerprints, forgottenEvidence, identifierKeys, locationKeys, markErased, scrubQueuedEvidence, type FingerprintRow } from "../agents/memory-quality.js";
 import { importSession } from "../agents/session-import.js";
@@ -56,7 +56,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
     .map(row => ({ ...row, text: redactSecrets(row.text), topic: redactSecrets(row.topic) }))
     .filter((row) => words === "" || fold(row.text).includes(words) || fold(row.topic).includes(words));
   const items = rows.map((row): MemoryItemV1 => ({
-    id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, projectLabel: row.project === null ? null : projectLabelOf(row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
+    id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, projectLabel: row.project === null ? null : projectNameOf(database, row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
     agents: (JSON.parse(row.agent_ids_json) as string[]).map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })), origin: row.origin,
   }));
   const added = counted(items.flatMap((item) => item.agents.map((agent) => agent.agentId)));

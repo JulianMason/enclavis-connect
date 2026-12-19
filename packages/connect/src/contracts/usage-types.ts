@@ -83,6 +83,8 @@ export interface UsageGroupV1 {
   readonly apiValueUsd: UsageAmountV1;
   /** Model calls with tokens but no reported cost and no known price. */
   readonly unpricedCalls: number;
+  /** Model calls with no reported cost and no estimate, by why: no_price is unpricedCalls; no_usage counts answers that reported no tokens. */
+  readonly unpricedByReason: { readonly no_price: number; readonly no_usage: number };
   /** What cache reads saved, less what cache writes cost over plain input, at the API price. */
   readonly cacheSavingsUsd: UsageAmountV1;
   /** Model attempts that did not succeed, by how each ended. */

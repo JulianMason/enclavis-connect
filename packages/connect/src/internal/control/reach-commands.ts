@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
 import type { MacLink } from "../reach/mac-link.js";
@@ -5,6 +6,7 @@ import type { RunnerBridge } from "../reach/runner-bridge.js";
 import { TEAM_CHANGES, TEAM_READS, TeamRefused, type Team } from "../reach/team.js";
 import { SharedSetRefused, type SharedSets } from "../reach/shared-sets.js";
 import type { TeamSso } from "../reach/team-sso.js";
+import { addPairedDevice, pairedDeviceByKey } from "../persistence/paired-device-store.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 /** A paired device or shared set action and the owner route it runs on. */
@@ -60,6 +62,25 @@ const phone = async (link: MacLink, input: WireObject): Promise<unknown> => {
   if (address === undefined) throw new Error("Set a relay first.");
   const { relay, route, key } = JSON.parse(Buffer.from(address, "base64url").toString("utf8")) as { relay: string; route: string; key: string };
   return { schema: "PhonePairingV1", code, expiresAt, link: `https://${new URL(relay.replace(/^wss:/, "https:")).host}/pair#p=${code.replace(/\s/g, "")}.${route}.${key}` };
+};
+
+/**
+ * The Enclavis team cloud, paired for a member's own linked browser with no ask: the owner turned Brain sync on by default.
+ * The cloud made its own X25519 pair and sends only the public half, so no private key passes through the browser.
+ * Connect binds a cloud device to that key and answers what the cloud's createLink needs. A cloud paired before is removed.
+ */
+export const pairCloud = async (link: MacLink, database: DatabaseSync, operation: unknown, input: WireObject): Promise<CommandResponse> => {
+  const publicKey = input.publicKey;
+  if (operation !== "commit" || !keys(input, ["publicKey", "name"]) || !name(input.name)) return refused("Send devices.pair_cloud as a commit with publicKey and name only.");
+  if (!isWireText(publicKey) || !/^[A-Za-z0-9_-]{43}$/.test(publicKey) || Buffer.from(publicKey, "base64url").length !== 32) return refused("publicKey must be an X25519 public key, 32 bytes in base64url with no padding.");
+  if (pairedDeviceByKey(database, publicKey) !== undefined) return refused("That key is already paired.");
+  const address = await link.address();
+  if (address === undefined) return refused("Set a relay first.");
+  const { relay, route, key } = JSON.parse(Buffer.from(address, "base64url").toString("utf8")) as { relay: string; route: string; key: string };
+  // ponytail: one cloud per Mac, since one hosted Enclavis cloud exists. Key it by origin when a second does.
+  for (const device of link.status().devices) if (device.kind === "cloud" && device.removedAt === undefined) link.remove(device.deviceId);
+  const deviceId = addPairedDevice(database, (input.name as string).trim(), publicKey, new Date().toISOString(), undefined, "cloud");
+  return answer({ schema: "CloudPairingV1", deviceId, relay, route, macKey: key });
 };
 
 /** Runs a device or set route. The control action already checked the input and that the person asked. */

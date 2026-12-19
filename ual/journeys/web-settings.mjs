@@ -59,7 +59,12 @@ const twoModels = (fixtures) => new Promise((resolve) => {
       const sent = Buffer.concat(parts);
       const answer = await fetch(`${fixtures.origin}${request.url}`, { method: request.method, headers: { "content-type": "application/json" }, ...sent.length ? { body: sent } : {} });
       response.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "application/json" });
-      response.end(Buffer.from(await answer.arrayBuffer()));
+      // echo-b answers without usage, as some providers do. A prompt that says "priced" gets the cost a provider reports.
+      const call = sent.length > 0 && answer.headers.get("content-type")?.includes("json") ? JSON.parse(sent.toString()) : undefined;
+      const priced = JSON.stringify(call?.messages ?? "").includes("priced");
+      if (call?.model !== "echo-b" && !priced) { response.end(Buffer.from(await answer.arrayBuffer())); return; }
+      const body = await answer.json();
+      response.end(JSON.stringify({ ...body, usage: call.model === "echo-b" ? undefined : { ...body.usage, cost: 0.0125 } }));
     });
   });
   server.listen(0, "127.0.0.1", () => resolve({ origin: `http://127.0.0.1:${server.address().port}`, stop: () => new Promise((done) => server.close(done)) }));
@@ -137,14 +142,14 @@ const readsAll = async (ctx, state, tag) => {
   if (approvals.status !== 200 || approvals.body?.schema !== "AgentApprovalsV1") fail("agent_approvals.read did not answer AgentApprovalsV1.", approvals.path);
   const notices = await web(ctx, state, `${tag}-notices`, "notices.read", "query", {});
   if (notices.status !== 200 || notices.body?.schema !== "NoticesReadV1") fail("notices.read did not answer NoticesReadV1.", notices.path);
-  const usage = await web(ctx, state, `${tag}-usage-refused`, "invocations.usage", "query", {});
-  if (usage.status !== 403 || usage.body?.error !== "connect_local_only") fail("invocations.usage was not refused with 403 connect_local_only.", usage.path);
+  const refused = await web(ctx, state, `${tag}-tokens-refused`, "tokens.read", "query", {});
+  if (refused.status !== 403 || refused.body?.error !== "connect_local_only") fail("tokens.read was not refused with 403 connect_local_only.", refused.path);
   const database = new DatabaseSync(join(ctx.data, "connect.sqlite"), { readOnly: true });
-  const record = database.prepare("SELECT stage, operation, status FROM phone_actions WHERE device_id = ? AND operation IN ('control:trust.read', 'control:invocations.usage') ORDER BY seq").all(state.deviceId);
+  const record = database.prepare("SELECT stage, operation, status FROM phone_actions WHERE device_id = ? AND operation IN ('control:trust.read', 'control:tokens.read') ORDER BY seq").all(state.deviceId);
   database.close();
   const kept = ctx.save(`${tag}-phone-record.json`, JSON.stringify(record, null, 2));
-  if (!record.some((row) => row.operation === "control:trust.read" && row.stage === "answered" && row.status === 200) || !record.some((row) => row.operation === "control:invocations.usage" && row.stage === "answered" && row.status === 403)) fail("Connect's phone record lacks the read or the refusal.", kept);
-  return [trust.path, connections.path, catalogue.path, preview.path, approvals.path, notices.path, usage.path, kept];
+  if (!record.some((row) => row.operation === "control:trust.read" && row.stage === "answered" && row.status === 200) || !record.some((row) => row.operation === "control:tokens.read" && row.stage === "answered" && row.status === 403)) fail("Connect's phone record lacks the read or the refusal.", kept);
+  return [trust.path, connections.path, catalogue.path, preview.path, approvals.path, notices.path, refused.path, kept];
 };
 
 export const steps = [
@@ -201,9 +206,41 @@ export const steps = [
     },
   },
   {
-    user: "Journey 1. The web reads Connect's settings: trust.read, connections.snapshot, catalogue.search for models, trust.preview, agent_approvals.read and notices.read. Then it sends invocations.usage, which is not on its list.",
-    see: "Each read answers 200 with its schema, and the model list holds echo-a and echo-b. invocations.usage is refused with 403 connect_local_only. Connect's phone record holds both, by the device.",
+    user: "Journey 1. The web reads Connect's settings: trust.read, connections.snapshot, catalogue.search for models, trust.preview, agent_approvals.read and notices.read. Then it sends tokens.read, which is not on its list.",
+    see: "Each read answers 200 with its schema, and the model list holds echo-a and echo-b. tokens.read is refused with 403 connect_local_only. Connect's phone record holds both, by the device.",
     run: (ctx, state) => readsAll(ctx, state, "j1"),
+  },
+  {
+    user: "The owner's laptop asks through a model delegation: echo-a twice, once reporting a cost of $0.0125 and once only tokens, and echo-b, which reports no usage. The web then reads today's usage with invocations.usage, by model with a day series, and by agent.",
+    see: "Both reads answer 200 UsageReportV1. The totals hold costUsd 0.0125 and count one unpriced answer with no price and one with no usage. By model, echo-a costs 0.0125 and echo-b has no cost; the day bucket has 3 calls and costUsd 0.0125, split the same way. By agent, Usage laptop (delegation) costs 0.0125.",
+    run: async (ctx, state) => {
+      const issued = await ctx.type(`enclavis-connect control tokens.change commit '${JSON.stringify({ op: "delegate", agentId: "delegation", name: "Usage laptop" })}' --confirm`);
+      const token = JSON.parse(issued.out).token;
+      const hidden = (text) => String(text).split(token).join("[delegation]");
+      const issuedPath = ctx.save("usage-delegation.txt", hidden(`exit ${issued.code}\n${issued.out}\n${issued.err}`));
+      if (issued.code !== 0 || typeof token !== "string") fail("The delegation was not issued.", issuedPath);
+      const door = `http://127.0.0.1:${ctx.env.ENCLAVIS_CONNECT_HARNESS_PORT}/v1`;
+      const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+      const ids = (await (await fetch(`${door}/models`, { headers })).json()).data?.map((model) => model.id) ?? [];
+      const answers = [];
+      for (const [name, words] of [["echo-a", "Reply with the single word ok, priced"], ["echo-a", "Reply with the single word ok"], ["echo-b", "Reply with the single word ok"]]) {
+        const model = ids.find((id) => id.endsWith(name));
+        const answer = await fetch(`${door}/chat/completions`, { method: "POST", headers, body: JSON.stringify({ model, messages: [{ role: "user", content: words }] }) });
+        answers.push(`${model}: ${answer.status} ${hidden(await answer.text())}`);
+        if (answer.status !== 200) fail(`${name} did not answer through the delegation.`, ctx.save("usage-asks.txt", answers.join("\n")));
+      }
+      const asksPath = ctx.save("usage-asks.txt", `models: ${ids.join(", ")}\n${answers.join("\n")}`);
+      const day = new Date(); day.setUTCHours(0, 0, 0, 0);
+      const from = day.toISOString(), to = new Date(day.getTime() + 86_400_000).toISOString();
+      const byModel = await web(ctx, state, "usage-by-model", "invocations.usage", "query", { from, to, groupBy: "model", series: { boundaries: [from, to], splitBy: "model" } });
+      const byAgent = await web(ctx, state, "usage-by-agent", "invocations.usage", "query", { from, to, groupBy: "harness" });
+      const report = byModel.body, bucket = report?.series?.buckets?.[0];
+      const cost = (group) => `${group?.key ?? "all"}=${group?.costUsd?.value}`;
+      if (byModel.status !== 200 || report.schema !== "UsageReportV1" || report.totals.costUsd.value !== 0.0125 || JSON.stringify(report.totals.unpricedByReason) !== JSON.stringify({ no_price: 1, no_usage: 1 })) fail("The usage totals do not hold the reported cost, one no_price and one no_usage answer.", byModel.path, asksPath);
+      if (report.groups.map(cost).sort().join(",") !== "echo-a=0.0125,echo-b=undefined" || bucket?.calls !== 3 || bucket.costUsd !== 0.0125 || bucket.splits?.map((split) => `${split.key}=${split.costUsd}`).sort().join(",") !== "echo-a=0.0125,echo-b=0") fail("The usage by model lacks the cost per model or per day.", byModel.path);
+      if (byAgent.status !== 200 || byAgent.body?.groups?.length !== 1 || byAgent.body.groups[0].label !== "Usage laptop (delegation)" || byAgent.body.groups[0].costUsd?.value !== 0.0125) fail("The usage by agent does not give the delegation its cost.", byAgent.path);
+      return [issuedPath, asksPath, byModel.path, byAgent.path];
+    },
   },
   {
     user: `Journey 2. The web asks to use the other model for Work models. The owner sees the ask in the Connect window and its notice, and presses Approve. The web reads the outcome before and after.`,

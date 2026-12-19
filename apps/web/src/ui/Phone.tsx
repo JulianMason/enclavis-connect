@@ -113,7 +113,11 @@ export function PairPhone({ onClose, onPaired, waiting = false }: { onClose: () 
   );
 }
 
-/** The Phone section of Settings: the phone remote switch, Pair your phone, and each paired phone with Remove. */
+const CLOUD = "Enclavis team cloud";
+/** A device's name here: the team cloud by what it is, whatever name it paired with. */
+const shown = (device: PhoneStatus["devices"][number]): string => device.kind === "cloud" ? CLOUD : device.name;
+
+/** The Phone section of Settings: the phone remote switch, Pair your phone, and each paired phone and the team cloud with Remove. */
 export function PhoneSettings() {
   const holds = useHolds();
   const [status, reread] = usePhones();
@@ -125,7 +129,7 @@ export function PhoneSettings() {
     try { await holds.changePhone(input); setRefused(undefined); } catch (error) { setRefused(said(error)); }
     setAsking(undefined); reread();
   };
-  const phones = status.devices.filter((device) => device.kind === "phone");
+  const listed = status.devices.filter((device) => device.kind === "phone" || device.kind === "cloud");
   const seen = (at: string) => `${dayName(Date.parse(at))} at ${clock(Date.parse(at))}`;
   return (
     <section className="act-col">
@@ -136,8 +140,8 @@ export function PhoneSettings() {
           <span className="changed quiet"><span className="grow">{refused ?? (status.phone ? `Paired phones reach ${THIS_MAC} through the Enclavis relay.` : "Off. Paired phones stay paired for next time.")}</span>
             <Switch aria-label="Phone remote" checked={status.phone} onCheckedChange={(on) => { if (on) void change({ op: "on" }); else setAsking("off"); }} />
           </span>
-          {phones.map((device) => (
-            <span key={device.deviceId} className="changed quiet"><span className="grow">{device.name}<small>Paired {seen(device.pairedAt)}.</small></span>
+          {listed.map((device) => (
+            <span key={device.deviceId} className="changed quiet"><span className="grow">{shown(device)}<small>{device.kind === "cloud" ? "Syncs Brain. " : ""}Paired {seen(device.pairedAt)}.</small></span>
               <span className="act-row"><button type="button" className="btn" onClick={() => setAsking(device)}>Remove</button></span>
             </span>
           ))}
@@ -145,7 +149,7 @@ export function PhoneSettings() {
       </div>
       {open ? <PairPhone onClose={() => { setOpen(false); reread(); }} onPaired={reread} /> : null}
       {asking === "off" ? <Confirm title="Turn off the phone remote?" say="Paired phones lose the remote at once. They stay paired for next time." act="Turn off" onConfirm={() => change({ op: "off" })} onClose={() => setAsking(undefined)} /> : null}
-      {asking !== undefined && asking !== "off" ? <Confirm title={`Remove ${asking.name}?`} say="It loses the phone remote at once. To use it again, pair it again." act="Remove" onConfirm={() => change({ op: "remove", deviceId: asking.deviceId })} onClose={() => setAsking(undefined)} /> : null}
+      {asking !== undefined && asking !== "off" ? <Confirm title={`Remove ${shown(asking)}?`} say={asking.kind === "cloud" ? "Brain stops syncing to it at once. To sync again, pair it again from Enclavis." : "It loses the phone remote at once. To use it again, pair it again."} act="Remove" onConfirm={() => change({ op: "remove", deviceId: asking.deviceId })} onClose={() => setAsking(undefined)} /> : null}
     </section>
   );
 }

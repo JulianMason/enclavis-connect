@@ -215,7 +215,7 @@ export const steps = [
       if (privateEntries.length !== 1 || privateEntries[0].op !== "forget" || "item" in privateEntries[0]) fail("secret-bot's note did not come as a forget with no text.", summary);
       if (JSON.stringify(all).includes(idOf(state.personalId)) || JSON.stringify(all).includes("walks the dog")) fail("The Personal note left the Mac.", summary);
       if (beta === undefined || beta.text.includes(SECRET) || !beta.text.includes("[secret]") || beta.text !== shownBeta?.text) fail("The Beta note's password was not hidden as Brain's page hides it.", summary);
-      if (beta.projectFolder !== state.beta.folder || beta.projectLabel !== "beta" || beta.project !== state.beta.key || beta.agents.join() !== "opencode") fail("The Beta note does not carry its project.", summary);
+      if (beta.projectFolder !== state.beta.folder || beta.projectLabel !== "Beta" || beta.project !== state.beta.key || beta.agents.join() !== "opencode") fail("The Beta note does not carry its project.", summary);
       const alphaOne = upserts.find((each) => each.item.itemId === idOf(state.alphaIds[0]))?.item;
       if (alphaOne?.projectFolder !== state.alpha.folder || alphaOne.text !== alphaTexts[0]) fail("An Alpha note does not carry its text and folder.", summary);
       if (first.body.modes.find((each) => each.agentId === "secret-bot")?.mode !== "private") fail("The modes do not say secret-bot is private.", summary);
@@ -319,7 +319,7 @@ export const steps = [
   },
   {
     user: "The owner pairs the Enclavis web as a phone (enclavis-connect devices phone pair, then the six digits). The web reads Brain, forgets an Alpha note, sets opencode to learn only, then asks to set opencode back to on. The owner approves in the window. The web picks Connect's default models.",
-    see: "The read answers 200. The forget and the tighter mode run at once with no ask. The looser mode waits: the window says Enclavis web asks to set Brain for opencode to On, and the mode stays learn only until the owner approves. The model pick answers 200.",
+    see: "The read answers 200 and names an Alpha note by its project's own name, Alpha. The forget and the tighter mode run at once with no ask. The looser mode waits: the window says Enclavis web asks to set Brain for OpenCode to On, and the mode stays learn only until the owner approves. The model pick answers 200.",
     run: async (ctx, state) => {
       const pair = await ctx.check("phone-pair", "enclavis-connect devices phone pair --confirm", `https://${relay}/pair#p=`);
       const link = pair.out.match(/https:\/\/\S+/)[0];
@@ -338,6 +338,8 @@ export const steps = [
       if (await browser.evaluate("window.paired") !== "paired" || await browser.evaluate("window.connect()") !== "linked") fail("The web did not pair and link.", confirmed.path);
       const read = await web(ctx, state, "web-memory-read", "memory.read", "query", {});
       if (read.status !== 200 || read.body?.schema !== "MemoryReadV1") fail("The web could not read Brain.", read.path);
+      const alphaItem = read.body.items.find((each) => each.project === state.alpha.key);
+      if (alphaItem?.projectLabel !== "Alpha") fail("memory.read does not name the Alpha note by its project's own name.", read.path);
       const target = state.alphaIds[5];
       const forgot = await web(ctx, state, "web-forget", "memory.change", "commit", { op: "forget", itemId: target });
       if (forgot.status !== 200 || forgot.body?.schema !== "MemoryChangedV1" || forgot.body.forgotten !== 1) fail("The web's forget did not run at once.", forgot.path);
@@ -346,7 +348,7 @@ export const steps = [
       const looser = await web(ctx, state, "web-on", "memory.change", "commit", { op: "mode", agentId: "opencode", mode: "on" });
       if (looser.status !== 200 || looser.body?.state !== "waiting" || typeof looser.body.askId !== "string") fail("The web's looser mode did not wait for the window.", looser.path);
       const shown = await programAskShown(ctx, state, "web-on");
-      if (shown.ask.who !== "Enclavis web" || shown.ask.lines.join("|") !== "Set Brain for opencode to On") fail("The window does not show Enclavis web asking to set Brain for opencode to On.", shown.path, looser.path);
+      if (shown.ask.who !== "Enclavis web" || shown.ask.lines.join("|") !== "Set Brain for OpenCode to On") fail("The window does not show Enclavis web asking to set Brain for OpenCode to On.", shown.path, looser.path);
       if (await modeOf(ctx, "web-on-before", "opencode") !== "learn_only") fail("The looser mode ran before the owner's yes.", looser.path);
       const pressed = await asWindow(ctx, state.seat, "browser_access.change", "commit", { op: "approve", askId: looser.body.askId });
       const pressPath = ctx.save("web-on-press.txt", `${pressed.status}\n${pressed.text}`);

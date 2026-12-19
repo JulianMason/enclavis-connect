@@ -5,7 +5,7 @@
  * private agent, or with no project (Personal), never leaves this Mac.
  */
 import type { DatabaseSync } from "node:sqlite";
-import { currentMemoryProject, projectLabelOf, registeredMemoryFolder, registeredMemoryKey } from "../agents/memory-project.js";
+import { currentMemoryProject, projectNameOf, registeredMemoryFolder, registeredMemoryKey } from "../agents/memory-project.js";
 import { forgottenEvidence, noteHash, remainingEvidence, retiredEvidence } from "../agents/memory-quality.js";
 import { redactSecrets } from "../agents/memory-redact.js";
 import { keepMemoryTurn, memoryLearningSince, sha256 } from "../persistence/memory-store.js";
@@ -50,7 +50,7 @@ const changes = (database: DatabaseSync, input: Input): CommandResponse => {
     if (row.state !== "active" || agents.some((agentId) => mode(agentId) === "private")) return forget;
     return [{ seq: row.seq, op: "upsert", item: {
       itemId: itemId(row.id), text: redactSecrets(row.text), topic: redactSecrets(row.topic), priority: row.priority, project: row.project,
-      projectFolder: registeredMemoryFolder(row.project) ?? null, projectLabel: projectLabelOf(row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, agents, origin: row.origin,
+      projectFolder: registeredMemoryFolder(row.project) ?? null, projectLabel: projectNameOf(database, row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, agents, origin: row.origin,
     } }];
   });
   const cursor = rows.at(-1)?.seq ?? start;

@@ -7,7 +7,9 @@
  */
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { EMPTY_AGENTS } from "../../contracts/empty.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
+import { agentLabelFor } from "../projection/agent-label.js";
 import { noteProgramChange, type ProgramPlan, type ProgramSetup } from "./browser-access.js";
 import type { CommandResponse } from "./connection-commands.js";
 import { toolkitLabel } from "./governance-commands.js";
@@ -49,7 +51,7 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
     }
     if (actionId === "memory.change") {
       const mode = ({ on: "On", learn_only: "Learn only" } as Readonly<Record<string, string>>)[String(input.mode)];
-      return input.op === "mode" && typeof input.agentId === "string" && mode !== undefined ? `Set Brain for ${input.agentId} to ${mode}` : { refused: "Name an agent and a looser Brain mode." };
+      return input.op === "mode" && typeof input.agentId === "string" && mode !== undefined ? `Set Brain for ${agentLabelFor(EMPTY_AGENTS, input.agentId)} to ${mode}` : { refused: "Name an agent and a looser Brain mode." };
     }
     if (typeof input.toolkitId !== "string" || typeof input.on !== "boolean") return { refused: "Name a Toolkit and say on or off." };
     const label = toolkitLabel(database, input.toolkitId);

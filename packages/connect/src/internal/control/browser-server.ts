@@ -24,12 +24,13 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceCallerV1, type SurfaceSessionAuthority } from "./surface-session-authority.js";
-import type { Reach } from "./reach-commands.js";
+import type { WireObject } from "../agents/wire-value.js";
+import { pairCloud, type Reach } from "./reach-commands.js";
 import { browserProof, linkRedeemed, notePlan, recordBrowserChange, refusedSetup, remoteChangeAnswer, sessionEnded } from "./browser-access.js";
-import { pairedDeviceKind, pairedDeviceName } from "../persistence/paired-device-store.js";
+import { noteCloudPaired, pairedDeviceKind, pairedDeviceName } from "../persistence/paired-device-store.js";
 import { brainSync } from "./brain-sync.js";
 import { loosensMemoryMode } from "./memory-commands.js";
-import { phoneAllows, phoneAnswersOneCall, phoneAsksChange } from "./phone-actions.js";
+import { phoneAllows, phoneAnswersOneCall, phoneAsksChange, phonePairsCloud } from "./phone-actions.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
@@ -366,7 +367,16 @@ export const startBrowserServer = async (projection: ProductProjection, database
     readMcpAppArtifact: readAppArtifact,
     phoneAction: async (raw, deviceId) => {
       // The Enclavis team cloud reaches only Brain sync, never the phone's list.
-      if (pairedDeviceKind(database.database, deviceId) === "cloud") return brainSync(database.database, raw);
+      const kind = pairedDeviceKind(database.database, deviceId);
+      if (kind === "cloud") return brainSync(database.database, raw);
+      // Only a phone kind link, confirmed with its six digits, pairs the team cloud.
+      if (phonePairsCloud(raw)) {
+        if (kind !== "phone" || reach === undefined) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
+        const { operation, input } = JSON.parse(raw) as { operation: unknown; input: WireObject };
+        const paired = await pairCloud(reach.link, database.database, operation, input);
+        if (paired.status === 200) noteCloudPaired(database.database, pairedDeviceName(database.database, deviceId) ?? "A phone");
+        return paired;
+      }
       if (!phoneAllows(raw)) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
       const sent = JSON.parse(raw) as { actionId: string; input: { askId?: unknown } & Readonly<Record<string, unknown>> };
       if (sent.actionId === "remote_change.read") return remoteChangeAnswer(sent.input.askId);

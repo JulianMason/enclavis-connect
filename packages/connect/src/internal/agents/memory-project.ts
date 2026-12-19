@@ -3,7 +3,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { insideProject, projectContaining, type ProjectV1 } from "../persistence/project-store.js";
+import { insideProject, projectById, projectContaining, type ProjectV1 } from "../persistence/project-store.js";
 
 /** A registration is narrower than a repository. Two folders can share a Git
  * origin, and removing and re-registering a folder must not revive its grants. */
@@ -101,6 +101,11 @@ export const projectKeyOf = (folder: string): string | null => {
 
 /** The name the owner knows a project by: the repository's or the folder's. */
 export const projectLabelOf = (key: string): string => basename(key.replace(/\/\.git$/i, "")).replace(/\.git$/i, "") || key;
+/** A Brain project's name for the screen: a registered project's own name, else its repository's or folder's. */
+export const projectNameOf = (db: DatabaseSync, key: string): string => {
+  const projectId = /^registered:([^:]+):/.exec(key)?.[1];
+  return (projectId === undefined ? undefined : projectById(db, projectId)?.name) ?? projectLabelOf(key);
+};
 
 // Old rows can contain either repository names or inert Brain keys. Neither
 // proves consent to this registration. Keep the old repository boundary too.

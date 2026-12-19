@@ -81,9 +81,13 @@ const inTransaction = <T>(db: DatabaseSync, work: () => T): T => {
 
 /** A new device reaches reads whatever its team role: the role governs team actions, the owner widens reach. */
 /** A phone paired, removed, or that removed itself is a row in Activity, named by the phone (trust-activity.ts). */
-const notePhone = (db: DatabaseSync, label: "Paired a phone" | "Removed a phone" | "Removed itself", name: string, at: string): void => {
+const notePhone = (db: DatabaseSync, label: "Paired a phone" | "Removed a phone" | "Removed itself" | typeof CLOUD_PAIRED, name: string, at: string): void => {
   db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('device', 'phone_change', ?, 'person', ?, ?)").run(JSON.stringify(label), name.slice(0, 300), at);
 };
+
+/** A phone that paired the Enclavis team cloud, as a row in Activity named by that phone. */
+export const CLOUD_PAIRED = "Paired Enclavis team cloud";
+export const noteCloudPaired = (db: DatabaseSync, phone: string): void => { notePhone(db, CLOUD_PAIRED, phone, new Date().toISOString()); projectionChanged(db); };
 
 export const addPairedDevice = (db: DatabaseSync, name: string, publicKey: string, at: string, role?: "owner" | "admin" | "member", kind: DeviceKind = "device"): string => {
   const deviceId = `device-${randomUUID()}`;

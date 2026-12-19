@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentSnapshotV1 } from "../../contracts/types.js";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
 import { durationWords, listTrustChanges, TRUST, type TrustKey, type TrustValue } from "../trust/trust-settings.js";
+import { CLOUD_PAIRED } from "../persistence/paired-device-store.js";
 import { agentLabelFor } from "./agent-label.js";
 
 const where = (scope: string, agents: AgentSnapshotV1, connections: ReadonlyMap<string, string>): string => {
@@ -39,11 +40,11 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
       if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !from.toLowerCase().includes(wanted)) return [];
       return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "browser_change", label }, account: { connectionId: change.scope === "program" ? "program" : "browser", label: from }, outcome: "succeeded", trust: { said: `${change.note ?? "From the browser"}.` } }];
     }
-    // A phone paired for the phone remote, removed, or that removed itself (paired-device-store.ts). The note is the phone's name.
+    // A phone paired for the phone remote, removed, that removed itself, or that paired the team cloud (paired-device-store.ts). The note is the phone's name.
     if (change.key === "phone_change") {
       const label = JSON.parse(change.value) as string;
       if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !(change.note ?? "").toLowerCase().includes(wanted)) return [];
-      return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: label === "Removed itself" ? { attachmentId: "phone", label: change.note ?? "A phone" } : { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "phone_change", label }, account: { connectionId: "phone", label: "Phone" }, outcome: "succeeded", trust: { said: `${change.note ?? "A phone"}.` } }];
+      return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: label === "Removed itself" || label === CLOUD_PAIRED ? { attachmentId: "phone", label: change.note ?? "A phone" } : { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "phone_change", label }, account: { connectionId: "phone", label: "Phone" }, outcome: "succeeded", trust: { said: `${change.note ?? "A phone"}.` } }];
     }
     const key = change.key as TrustKey;
     const label = TRUST[key].label;

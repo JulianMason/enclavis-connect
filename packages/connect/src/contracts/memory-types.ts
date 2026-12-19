@@ -9,7 +9,7 @@ export interface MemoryItemV1 {
   readonly priority: "high" | "medium" | "low";
   /** The project it belongs to, or null when it holds everywhere: a repository address, a shared git folder or a folder path. */
   readonly project: string | null;
-  /** The repository's or folder's name, for the screen; null when it holds everywhere. */
+  /** The registered project's own name, else the repository's or folder's name, for the screen; null when it holds everywhere. */
   readonly projectLabel: string | null;
   /** When it happened and when Brain learned it, as ISO times. */
   readonly happenedAt: string;

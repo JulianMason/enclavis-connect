@@ -22,6 +22,8 @@ const phoneActions: Readonly<Record<string, Asks>> = {
   "invocations.resume": (_operation, input) => input.remember === undefined,
   "invocations.cancel": always,
   "notices.read": always,
+  // The member's web Usage page: cost per day, agent and model, read only.
+  "invocations.usage": (operation) => operation === "query",
   "connections.snapshot": always,
   "catalogue.search": (_operation, input) => input.resourceKind === "model" && only(input, ["resourceKind", "cursor"]),
   "trust.read": always,
@@ -36,6 +38,9 @@ const phoneActions: Readonly<Record<string, Asks>> = {
 
 /** Whether a paired phone may send this control envelope. The action then runs with its usual checks, as from the browser page. */
 export const phoneAllows = (raw: string): boolean => allowedBy(phoneActions, raw);
+
+/** Whether a phone asks to pair the Enclavis team cloud. Only a phone kind link may: the caller checks the kind, pairCloud the input. */
+export const phonePairsCloud = (raw: string): boolean => allowedBy({ "devices.pair_cloud": always }, raw);
 
 /** Whether this allowed envelope is a settings change, which goes to the owner as an ask. */
 export const phoneAsksChange = (raw: string): boolean => allowedBy(CHANGES, raw);
