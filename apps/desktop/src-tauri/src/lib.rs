@@ -502,6 +502,7 @@ pub fn run() {
     #[cfg(all(debug_assertions, feature = "wdio"))]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     builder
+        .on_page_load(|view, payload| if payload.event() == tauri::webview::PageLoadEvent::Finished { companion::page_loaded(view) })
         .setup(|app| {
             desktop_executable().map_err(std::io::Error::other)?;
             C0_UI_BUILD_SHA256.set(UI_BUILD_SHA256.to_string()).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;

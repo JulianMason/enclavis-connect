@@ -29,7 +29,7 @@ import type { Flow, Option, PickStep, Running, Values } from "../flows/types";
 import { SECTION_KEYS } from "../data/types";
 import type { Attend, Rule, SectionKey, Spot, Thing, Turn, World } from "../data/types";
 import { AccountDoor } from "./AccountDoor";
-import { PhoneCodeAsk } from "./Phone";
+import { usePhoneCodeAsk } from "./Phone";
 import { useDesktopLink } from "./account-live";
 import { accountWorry, moodOf, signedOf, type AccountMood } from "../data/enclavis";
 import { AgentList } from "./AgentList";
@@ -81,6 +81,7 @@ const HEAD_ADD: Partial<Record<string, readonly [SectionKey, string]>> = {
 };
 export function Connect({ shadow, stage, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onPlanLimits, onUsageExport, onUsageShare, onToolCalls, builtTools, trust, memory, logins, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, onWatch }: ConnectProps) {
   const [open, setOpen] = useState<string | null>(null);
+  const codeAsk = usePhoneCodeAsk();
   const [finding, setFinding] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
   const [shop, setShop] = useState<Shop | null>(null);
@@ -513,7 +514,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         {flow && !sheet ? (
           <FlowPanel flow={flow} onSet={setFlow} onOut={outFlow} onShut={() => setFlow(null)} onQuit={quitFlow} onEnd={endFlow}
             onGo={(key) => start(addFlow(key as SectionKey))} shadow={shadow} />
-        ) : open === null ? (
+        ) : open === null ? codeAsk.asked ? null : (
           <Home
             world={world} stage={stage} wants={wants} still={still} onList={openList}
             account={accountSnapshot}
@@ -742,7 +743,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
           ) : null}
         </Sheet>
       ) : null}
-      <PhoneCodeAsk />
+      {codeAsk.sheet}
     </div>
   );
 }

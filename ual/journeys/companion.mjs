@@ -5,13 +5,16 @@
 // Enclavis web does. Journeys 1 to 7 hold the window seat with a stand in that passes Connect's peer
 // check. Journeys 8, 4 and 9 run the desktop presence-stub build, which never asks macOS: it logs to
 // companion.log and notify-stub.log, and takes presses from files. The fresh order step runs it on new
-// data folders of its own, to show Connect claims a folder the app wrote into first.
+// data folders of its own, to show Connect claims a folder the app wrote into first. The last six steps
+// run the install script's open step over a running app, ask for the code in a window that is still
+// loading and twice in a loaded one, set up the computer from the menu, count the linked devices, and
+// log a failed start on a data folder not made yet.
 // Build it first: cargo build --features presence-stub in apps/desktop/src-tauri.
-import { spawn } from "node:child_process";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { openBrowser } from "../lib/browser.mjs";
+import { openBrowser, openWindow } from "../lib/browser.mjs";
 import { csp, pause, relay } from "../lib/phone.mjs";
 import { fail, freePort, repo } from "../lib/scratch.mjs";
 import { asWindow, takeSeat } from "../lib/window-seat.mjs";
@@ -138,6 +141,35 @@ const appCopy = (ctx, name, withConnect) => {
   copyFileSync(desktop, join(folder, "enclavis-connect-desktop"));
   if (withConnect) { copyFileSync(ctx.env.ENCLAVIS_CONNECT_SIDECAR, join(folder, "connectd")); chmodSync(join(folder, "connectd"), 0o755); }
   return join(folder, "enclavis-connect-desktop");
+};
+
+// What the app runs in its window when it asks there for the code, at the ask and again as the page loads.
+const askScript = "window.connectPhoneCode = true; window.dispatchEvent(new Event('connect-phone-code'))";
+/** Link to Enclavis, a web client pairs from the link, and the notice is pressed open, so the app asks in its window. Resolves with the six digits. */
+const askInWindow = async (ctx, state, name) => {
+  const from = companionLog(ctx).length;
+  const notices = (noticeLog(ctx).match(/notify phone-code:/g) ?? []).length;
+  press(ctx, "companion-stub-press", "companion-link");
+  const opened = await until(() => companionLog(ctx).slice(from).match(/would open (\S+)/)?.[1]);
+  if (opened === undefined) fail("Link to Enclavis did not open the web link.", saveLog(ctx, `${name}-companion.log`, companionLog(ctx).slice(from)));
+  const code = await openPair(ctx, state, decodeURIComponent(opened.slice(`${origin}/settings/connections#connect-link=`.length)), name);
+  if (await until(() => (noticeLog(ctx).match(/notify phone-code:/g) ?? []).length > notices, 10_000) === undefined) fail("No notice asked for the code.", ctx.save(`${name}-notify.log`, noticeLog(ctx)));
+  press(ctx, "notify-stub-press", "phone-code open");
+  if (await until(() => companionLog(ctx).slice(from).includes("asked for the code in the window"), 10_000) === undefined) fail("The opened notice did not ask in the window.", saveLog(ctx, `${name}-companion.log`, companionLog(ctx).slice(from)));
+  return code;
+};
+const typeCode = async (browser, code) => {
+  await browser.click("Type the six digits your browser shows");
+  await browser.evaluate(`document.getElementById("phone-digits").select()`);
+  await browser.send("Input.insertText", { text: code });
+  await browser.click("Confirm");
+};
+const pairedText = "Your phone now shows your sessions";
+/** Closes a browser of the step's own and waits for all its processes, so none outlives the run. */
+const closeBrowser = async (browser, profile) => {
+  await browser.root.send("Browser.close");
+  const running = async () => (await new Promise((done) => execFile("/bin/ps", ["-U", String(process.getuid()), "-ww", "-o", "command="], (_, out) => done(out ?? "")))).includes(`--user-data-dir=${profile}`);
+  if (await until(async () => !await running(), 10_000) === undefined) fail(`The browser on ${profile} did not close.`);
 };
 
 export const beforeStart = (ctx, state) => {
@@ -446,6 +478,168 @@ export const steps = [
       if (!paused) fail("Pause phone remote did not turn the phone remote off.", log);
       await quit(state);
       return [log, notices, listed.path, ctx.save("j9.txt", `web link opened: ${opened.split("#")[0]}#...\nweb: ${paired}\n`)];
+    },
+  },
+  {
+    user: `Install over a running Connect. An app bundle of this run's own runs as ordinary Connect. The install script's open step runs with ENCLAVIS_CONNECT_COMPANION=1 and ${origin}; open is recorded, not run, and the journey then starts the app with the arguments open got.`,
+    see: "The app runs before the script (control). The script asks it to quit and it quits by its own quit: exit 0, no signal. Then the script opens it with --args --companion and the origin, and started so the app is the companion: the marker holds the origin. Before the fix the script only said to quit Connect, and never passed --companion.",
+    run: async (ctx) => {
+      const place = await freshPlace(ctx, "id");
+      mkdirSync(place.data, { mode: 0o700 });
+      const app = join(ctx.dir, "ia", "Enclavis Connect.app");
+      const exe = join(app, "Contents/MacOS/enclavis-connect-desktop");
+      mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+      copyFileSync(desktop, exe);
+      // A test bundle identifier, so nothing here can name the real app.
+      writeFileSync(join(app, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>enclavis-connect-desktop</string><key>CFBundleIdentifier</key><string>com.enclavis.connect.ual-install</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n`);
+      const c0 = [`--c0-data-dir=${place.data}`, `--c0-socket=${join(place.data, "connectd.sock")}`];
+      const placeLog = () => read(join(place.data, "companion.log"));
+      writeFileSync(join(place.data, "companion-stub-press"), "window\n");
+      const running = own(ctx, exe, c0, place.env, join(ctx.dir, "id-desktop.log"));
+      const up = await until(() => placeLog().includes("window visible: true"), 30_000);
+      const fake = join(ctx.dir, "ib");
+      mkdirSync(fake);
+      writeFileSync(join(fake, "open"), `#!/bin/sh\nfor arg in "$@"; do printf '%s\\n' "$arg"; done > ${JSON.stringify(join(fake, "open.log"))}\n`, { mode: 0o755 });
+      // The script up to its Linux part, then the Mac open step from install_mac as it stands in the script.
+      const text = read(join(repo, "scripts/install.sh"));
+      const step = text.match(/\n {2}if \[ "\$\{ENCLAVIS_CONNECT_NO_OPEN:-\}" = 1 \][^]*?\n {2}fi\n/)?.[0];
+      if (step === undefined) fail("install.sh has no Mac open step.");
+      const env = { PATH: `${fake}:/usr/bin:/bin:/usr/sbin`, HOME: place.env.HOME, ENCLAVIS_CONNECT_COMPANION: "1", ENCLAVIS_CONNECT_COMPANION_WEB_ORIGIN: origin, app, dir: join(ctx.dir, "ia"), version: "0.0.0-ual" };
+      const ran = await new Promise((done) => execFile("/bin/sh", ["-c", `${text.slice(0, text.indexOf("\ninstall_linux() {"))}\n${step}`], { env, timeout: 90_000 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, out: `${stdout}${stderr}` })));
+      const quit = await Promise.race([running.ended.then(() => true), pause(5_000).then(() => false)]);
+      const opened = read(join(fake, "open.log")).split("\n").filter(Boolean);
+      const facts = ctx.save("install-running.txt", `app ran before the script: ${Boolean(up)}\n--- script, exit ${ran.code}\n${ran.out}--- app quit: ${quit}, exit ${running.exitCode}, signal ${running.signalCode}\n--- open got\n${opened.join("\n")}\n`);
+      if (!up) fail("The app did not start before the script.", facts, join(ctx.dir, "id-desktop.log"));
+      if (!quit || running.exitCode !== 0 || running.signalCode !== null) fail("The script did not have the running app quit by its own quit.", facts);
+      if (ran.code !== 0 || opened.join(" ") !== `${app} --args --companion ${origin}`) fail("The script did not open the app with --companion and the web origin.", facts);
+      const from = placeLog().length;
+      const again = own(ctx, exe, [...c0, ...opened.slice(2)], place.env, join(ctx.dir, "id-desktop.log"));
+      const companion = await until(() => placeLog().slice(from).includes("login item registered"), 30_000);
+      const ended = await end(again);
+      const log = ctx.save("install-companion.log", placeLog());
+      if (!companion || read(join(place.data, "companion")) !== origin) fail("Started as the script opened it, the app is not the companion for the web origin.", facts, log);
+      return [facts, log, ctx.save("install-ended.txt", `companion app ended: ${ended}\n`)];
+    },
+  },
+  {
+    user: "Asked before the window loads. The app starts with no arguments. A browser holds the app's window: first opened on a fresh profile with nothing asked. Then the app asks for the code in the window, and the window loads while the ask arrives, before its page can draw a sheet. The person types the six digits and Confirm, then Done.",
+    see: "With nothing asked the window shows the first run, Skip for now (control). With the ask, the window shows Your browser waits to link straight away, with no first run, and the code links the web client. After Done the first run is back. Before the fix the ask was lost and the web client waited until its code ran out.",
+    run: async (ctx, state) => {
+      launch(ctx, state, []);
+      await seated(ctx, "Early ask");
+      const profile = join(ctx.dir, "mq");
+      const browser = await openBrowser(ctx, { profile, log: join(ctx.dir, "early-browser.log") });
+      const first = await ctx.check("early-link-1", "enclavis-connect link", "This link opens Connect once");
+      await browser.go(first.out.trim().split("\n").at(-1));
+      const plain = await browser.see("Skip for now", { name: "early-no-first-run" });
+      const code = await askInWindow(ctx, state, "Early one");
+      const second = await ctx.check("early-link-2", "enclavis-connect link", "This link opens Connect once");
+      // The ask reaches each page as it starts to load, before the app has drawn anything: the app asks again
+      // whenever its window finishes a load, and this stands in for that.
+      const { identifier } = await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: askScript });
+      await browser.go(second.out.trim().split("\n").at(-1));
+      const asked = await browser.see("Your browser waits to link", { name: "early-not-asked", timeoutMs: 30_000 });
+      await browser.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      const shot = await browser.shot("early-ask");
+      await typeCode(browser, code);
+      await browser.see(pairedText, { name: "early-not-paired" });
+      const paired = await state.browser.evaluate("settled(15000)");
+      await browser.click("Done");
+      const after = await browser.see("Skip for now", { name: "early-no-first-run-after" });
+      const seen = ctx.save("early.txt", `--- with nothing asked\n${plain}\n\n--- the ask\n${asked}\n\n--- web: ${paired}\n\n--- after Done\n${after}\n`);
+      if (/Skip for now|Looking at/.test(asked)) fail("The window showed the first run with the code ask.", seen, shot);
+      if (paired !== "paired") fail("The code typed in the window did not link the web client.", seen);
+      await closeBrowser(browser, profile);
+      return [first.path, second.path, seen, shot];
+    },
+  },
+  {
+    user: "Asked twice in the window. The app still runs. The Connect window is open in a browser, which holds the app's window here. The app asks for the code in the window; the person types the six digits and Confirm, and leaves the Paired sheet open, as a hidden window does. Then a second web client does the same.",
+    see: "Each ask shows Your browser waits to link and each code links its web client. Just before the second ask the first Paired sheet is still open (control); the ask takes its place. Before the fix the second ask never showed, and the web client waited until its code ran out.",
+    run: async (ctx, state) => {
+      const profile = join(ctx.dir, "mp");
+      const mac = { browser: await openBrowser(ctx, { profile, log: join(ctx.dir, "mac-browser.log") }) };
+      const evidence = [await openWindow(ctx, mac)];
+      for (const [round, name] of [[1, "Sheet one"], [2, "Sheet two"]]) {
+        const code = await askInWindow(ctx, state, name);
+        const before = await mac.browser.text();
+        await mac.browser.evaluate(askScript);
+        const asked = await mac.browser.see("Your browser waits to link", { name: `ask-${round}-not-shown`, timeoutMs: 10_000 });
+        evidence.push(await mac.browser.shot(`ask-${round}`));
+        await typeCode(mac.browser, code);
+        await mac.browser.see(pairedText, { name: `paired-${round}-not-shown` });
+        const paired = await state.browser.evaluate("settled(15000)");
+        evidence.push(ctx.save(`ask-${round}.txt`, `before the ask:\n${before}\n\n--- the ask:\n${asked}\n\n--- web: ${paired}\n`));
+        if (round === 2 && !before.includes(pairedText)) fail("The first Paired sheet was not open before the second ask.", ...evidence);
+        if (asked.includes(pairedText) || paired !== "paired") fail(`Ask ${round} did not take the six digits and link the web client.`, ...evidence);
+      }
+      const listed = await ctx.check("ask-devices", "enclavis-connect devices list");
+      const names = (JSON.parse(listed.out).devices ?? []).filter((device) => !device.removedAt).map((device) => device.name);
+      if (!names.includes("Sheet one") || !names.includes("Sheet two")) fail("The devices list lacks a web client linked from the window.", listed.path);
+      await closeBrowser(mac.browser, profile);
+      await quit(state);
+      return [...evidence, listed.path];
+    },
+  },
+  {
+    user: "Set up this computer. The runner stops and its command is taken away, then the app starts with no arguments. A stub press on the computer row. Then the command comes back and the row is pressed again.",
+    see: "The menu offers Set up this computer. With no command, the press says Enclavis runner not found and runs no install. With the command, the press runs one service install and the row says Computer ready. Before the fix the row said Computer not ready, and a press did nothing.",
+    run: async (ctx, state) => {
+      process.kill(JSON.parse(read(state.runtime)).pid);
+      rmSync(state.command);
+      const start = companionLog(ctx).length;
+      launch(ctx, state, []);
+      await seated(ctx, "Set up");
+      const menu = (from, words) => until(() => companionLog(ctx).slice(from).match(/menu: .*/g)?.find((line) => line.includes(words)), 40_000);
+      const offered = await menu(start, "| Open Connect");
+      const installed = installs(state);
+      let from = companionLog(ctx).length;
+      press(ctx, "companion-stub-press", "companion-computer");
+      const missing = await menu(from, "| Enclavis runner not found. Try again |");
+      const afterMissing = installs(state);
+      placeRunner(state);
+      from = companionLog(ctx).length;
+      press(ctx, "companion-stub-press", "companion-computer");
+      const ready = await menu(from, "| Computer ready |");
+      const log = saveLog(ctx, "set-up-companion.log", companionLog(ctx).slice(start));
+      const argv = ctx.save("set-up-argv.log", read(state.argv));
+      const counts = ctx.save("set-up-counts.txt", `installs before ${installed}, after the press with no runner ${afterMissing}, after the press with the runner ${installs(state)}\n`);
+      if (!offered?.includes("| Set up this computer |")) fail("With no runner the menu does not offer Set up this computer.", log);
+      if (missing === undefined || afterMissing !== installed) fail("With no runner the press did not say the runner is not found, or it ran an install.", log, counts);
+      if (ready === undefined || installs(state) !== installed + 1) fail("With the runner the press did not run one install and leave the computer ready.", log, counts, argv);
+      return [log, argv, counts];
+    },
+  },
+  {
+    user: "Linked count. The app from the last step still runs, with several web clients linked.",
+    see: "The menu's first row counts them, Linked: N devices, as enclavis-connect devices list does. Journey 8, with one, said Linked as Enclavis web (control). Before the fix the row named only the first, Linked as Enclavis web, with two linked: journey 9's menu on 202ef5e8f.",
+    run: async (ctx, state) => {
+      const listed = await ctx.check("linked-devices", "enclavis-connect devices list");
+      const count = (JSON.parse(listed.out).devices ?? []).filter((device) => device.kind === "phone" && !device.removedAt).length;
+      const last = companionLog(ctx).match(/menu: .*/g)?.at(-1) ?? "";
+      const log = ctx.save("linked-menu.txt", `${count} linked in devices list\n${last}\n`);
+      if (count < 2 || !last.startsWith(`menu: Linked: ${count} devices |`)) fail("The menu does not count the linked devices.", log, listed.path);
+      await quit(state);
+      return [log, listed.path];
+    },
+  },
+  {
+    user: "Start failed on a new Mac. Ordinary Connect, the app with a Connect beside it that refuses every start, starts on a data folder that is not there yet.",
+    see: "The data folder is not there before (control) and the refusing Connect ran its start (control). notify.log in the new folder, made for the owner only, says start failed with Connect's reason. Before the fix the line was lost: on 202ef5e8f the folder stayed unmade and nothing said why Connect did not start.",
+    run: async (ctx) => {
+      const place = await freshPlace(ctx, "nd");
+      const before = existsSync(place.data);
+      const exe = appCopy(ctx, "nw", false);
+      const ran = join(ctx.dir, "nw", "connectd-ran.log");
+      writeFileSync(join(ctx.dir, "nw", "connectd"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(ran)}\necho "this Connect refuses every start" >&2\nexit 1\n`, { mode: 0o755 });
+      const app = own(ctx, exe, [`--c0-data-dir=${place.data}`, `--c0-socket=${join(ctx.dir, "nd.sock")}`], place.env, join(ctx.dir, "nd-desktop.log"));
+      const line = await until(() => read(join(place.data, "notify.log")).match(/.*start failed: .*/)?.[0], 30_000);
+      const ended = await end(app);
+      const mode = existsSync(place.data) ? (statSync(place.data).mode & 0o777).toString(8) : "none";
+      const facts = ctx.save("start-failed.txt", `folder there before the app: ${before}\nConnect ran: ${read(ran).trim() || "no"}\nfolder mode: ${mode}\n--- folder\n${listing(place.data)}\n--- notify.log\n${read(join(place.data, "notify.log"))}--- app ended: ${ended}\n--- desktop log\n${read(join(ctx.dir, "nd-desktop.log")).slice(-3_000)}`);
+      if (before || !read(ran).includes("lifecycle start")) fail("The folder was there already, or the refusing Connect never ran its start.", facts);
+      if (!line?.includes("this Connect refuses every start") || mode !== "700") fail("notify.log in a new owner only folder does not say why Connect did not start.", facts);
+      return [facts];
     },
   },
 ];

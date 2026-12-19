@@ -105,6 +105,21 @@ mac_valid() {
     /usr/bin/codesign --verify --deep --strict "$1"
 }
 
+# A running app takes no new arguments from open, so the companion start first asks it to quit,
+# as its own Quit does, never by force, and waits until it has.
+quit_mac() {
+  exe="$app/Contents/MacOS/$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")"
+  for pid in $(pgrep -f "$exe" || true); do
+    /usr/bin/osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationWithProcessIdentifier($pid).terminate" >/dev/null 2>&1 || true
+  done
+  waited=0
+  while pgrep -f "$exe" >/dev/null 2>&1; do
+    [ "$waited" -lt 30 ] || fail "Enclavis Connect did not quit. Quit it from its menu bar item, then run this again."
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
 install_mac() {
   major="$(sw_vers -productVersion | cut -d . -f 1)"
   [ "$major" -ge 14 ] || fail "Connect needs macOS 14 or later. This Mac has macOS $(sw_vers -productVersion). Update macOS in System Settings, then run this again."
@@ -150,8 +165,8 @@ install_mac() {
   fi
 
   if [ "${ENCLAVIS_CONNECT_NO_OPEN:-}" = 1 ]; then say "Done. Open Enclavis Connect from $dir."
+  elif [ "${ENCLAVIS_CONNECT_COMPANION:-}" = 1 ]; then quit_mac; say "Done. Enclavis Connect is in your menu bar."; open "$app" --args --companion "$ENCLAVIS_CONNECT_COMPANION_WEB_ORIGIN"
   elif pgrep -f "$app/Contents/MacOS/" >/dev/null 2>&1; then say "Done. Quit Enclavis Connect from its menu bar item and open it again to use $version."
-  elif [ "${ENCLAVIS_CONNECT_COMPANION:-}" = 1 ]; then say "Done. Enclavis Connect is in your menu bar."; open "$app" --args --companion "$ENCLAVIS_CONNECT_COMPANION_WEB_ORIGIN"
   else say "Done. Opening Enclavis Connect."; open "$app"
   fi
 }

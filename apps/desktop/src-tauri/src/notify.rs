@@ -226,10 +226,17 @@ fn yes_from_notice() -> bool {
 /// One line in notify.log, so a notice that never showed can be traced.
 fn log(line: &str) { log_to("notify.log", line); }
 
-/// One line in a log beside connectd's own. The log starts again past its limit.
+/// One line in a log beside connectd's own. The log starts again past its limit. On a new Mac the data folder
+/// may not be there yet, as when Connect failed to start, so the log makes it as connectd does: for the owner only.
 pub(crate) fn log_to(name: &str, line: &str) {
     use std::io::Write;
-    let Ok(path) = crate::data_dir().map(|dir| dir.join(name)) else { return };
+    let Ok(dir) = crate::data_dir() else { return };
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    let _ = folder.create(&dir);
+    let path = dir.join(name);
     let fresh = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT);
     let file = std::fs::OpenOptions::new().create(true).write(true).append(!fresh).truncate(fresh).open(&path);
     if let Ok(mut file) = file { let _ = writeln!(file, "{} {line}", unix_seconds()); }

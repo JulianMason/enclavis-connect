@@ -146,6 +146,22 @@ pub(crate) fn open_enclavis() {
     }
 }
 
+/// Set up this computer in the menu: connectd's one runner install while it is not ready, then
+/// what it found, in plain words. The runner's service starts it after the install returns, so the
+/// runner may answer a little later.
+pub(crate) fn set_up() {
+    crate::tray::set_up_said(Some(crate::tray::SETTING_UP));
+    let runner = |id: &str, operation: &str| action(id, operation, serde_json::json!({})).map(|said| said.get("state").and_then(serde_json::Value::as_str).unwrap_or("unknown").to_string());
+    let mut state = runner("devices.runner_repair", "commit");
+    for _ in 0..20 {
+        if state.as_deref() != Ok("not_ready") { break; }
+        std::thread::sleep(Duration::from_secs(1));
+        state = runner("devices.runner", "query");
+    }
+    log(&format!("set up: {}", state.as_deref().unwrap_or_else(|error| error)));
+    crate::tray::set_up_said(match state.as_deref() { Ok("ready") => None, Ok("missing") => Some("Enclavis runner not found. Try again"), _ => Some("Computer not ready. Try again") });
+}
+
 /// Pause and Resume in the companion menu: the phone remote off and on.
 pub(crate) fn phone(on: bool) {
     if let Err(error) = action("devices.phone", "commit", serde_json::json!({ "op": if on { "on" } else { "off" } })) { log(&format!("phone remote not changed: {error}")); }
@@ -170,11 +186,23 @@ pub(crate) fn not_me() {
     }
 }
 
+/// The ask in the window. The mark stays for a page that mounts after the event, so a loading window still shows it.
+const ASK: &str = "window.connectPhoneCode = true; window.dispatchEvent(new Event('connect-phone-code'))";
+
 /// With notices turned off, the window's Pair your phone sheet takes the six digits.
 pub(crate) fn sheet<R: Runtime>(app: &AppHandle<R>) {
+    *ASKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Asked::Sheet;
     log("asked for the code in the window");
     crate::deep_link::show(app);
-    if let Some(view) = app.get_webview_window("main") { let _ = view.eval("window.dispatchEvent(new Event('connect-phone-code'))"); }
+    if let Some(view) = app.get_webview_window("main") { let _ = view.eval(ASK); }
+}
+
+/// A window page that loads while a browser still waits for its code asks again, so a page that was blank
+/// or reloaded at the ask still shows the sheet.
+pub(crate) fn page_loaded<R: Runtime>(view: &tauri::Webview<R>) {
+    if !on() || *ASKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) != Asked::Sheet { return; }
+    log("asked again as the window loaded");
+    let _ = view.eval(ASK);
 }
 
 /// How the person was asked for the waiting browser's code.
@@ -199,7 +227,7 @@ fn watch<R: Runtime>(app: &AppHandle<R>) {
             if let Some(pending) = pending {
                 let name = pending.get("name").and_then(serde_json::Value::as_str).unwrap_or("A browser");
                 if crate::notify::phone_code_refused() {
-                    if *asked != Asked::Sheet { *asked = Asked::Sheet; drop(asked); sheet(app); }
+                    if *asked != Asked::Sheet { drop(asked); sheet(app); }
                 } else if matches!(*asked, Asked::Not | Asked::Again) && crate::notify::post_phone_code(name, *asked == Asked::Again) {
                     *asked = Asked::Notice;
                 }

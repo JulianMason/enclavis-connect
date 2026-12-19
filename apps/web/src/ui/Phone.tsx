@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { encode } from "uqr";
 
@@ -165,9 +165,20 @@ export function PhoneEntry() {
   );
 }
 
-/** The companion asks here for the six digits of a waiting browser when notices are off. */
-export function PhoneCodeAsk() {
-  const [open, setOpen] = useState(false);
-  useEffect(() => { const ask = () => setOpen(true); window.addEventListener("connect-phone-code", ask); return () => window.removeEventListener("connect-phone-code", ask); }, []);
-  return open ? <PairPhone waiting onClose={() => setOpen(false)} onPaired={() => undefined} /> : null;
+/**
+ * The companion asks here for the six digits of a waiting browser when notices are off. Each ask is a new
+ * sheet, so one left open from an earlier link never hides it. The app also marks the window, so an ask
+ * sent while the page still loads is seen once it mounts. While asked, no first run shows behind the
+ * sheet; it comes back after Done.
+ */
+export function usePhoneCodeAsk(): { asked: boolean; sheet: ReactNode } {
+  const [ask, setAsk] = useState(0);
+  useEffect(() => {
+    const mark = window as { connectPhoneCode?: boolean };
+    const again = () => { mark.connectPhoneCode = false; setAsk((count) => count + 1); };
+    if (mark.connectPhoneCode) again();
+    window.addEventListener("connect-phone-code", again);
+    return () => window.removeEventListener("connect-phone-code", again);
+  }, []);
+  return { asked: ask > 0, sheet: ask ? <PairPhone key={ask} waiting onClose={() => setAsk(0)} onPaired={() => undefined} /> : null };
 }
