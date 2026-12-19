@@ -102,7 +102,7 @@ with `--confirm` as the headless stand in. Before, any local caller could open a
 A phone link carries HTTP shaped requests in sealed frames, as every paired device link does:
 `RequestHead` (1) with JSON `{"method", "path", "headers"}`, `RequestBody` (2), `RequestEnd` (3).
 The Mac answers with `ResponseHead` (4) JSON `{"status", "headers"}`, `ResponseBody` (5) chunks of
-at most 60 000 bytes, and `ResponseEnd` (6). `Reset` (7) on a stream stops it.
+at most 60 000 bytes, and `ResponseEnd` (6). `Reset` (7) on a stream stops it. A `Reset` from the Mac may carry the JSON error that says why, such as `too_large` for a runner answer that grew past 25 MB after its head went.
 
 A phone link reaches only `/api/` paths and `POST /phone/control`. Every other path gets `403`
 with code `connect_window_required`. A phone never reaches `/mcp`, `/v1/models` or any model path. A

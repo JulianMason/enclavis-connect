@@ -31,6 +31,8 @@ export const relayOf = (host: string): string => `wss://${host}/relay`;
 const relayAllowed = (url: string): boolean => url.startsWith("wss://") || /^ws:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//.test(url);
 
 export class RelayRefused extends Error { constructor(readonly code: number) { super(`The relay closed the link (${code}).`); } }
+/** The Mac stopped an answer it had begun and said why, such as too_large for an answer over RUNNER_BYTES_CAP. */
+export class AnswerStopped extends Error { constructor(readonly code: string, message: string) { super(message); } }
 /** The Mac ended the link and said why, such as phone_remote_off. Requests on it, and until the next link, fail with this. */
 export class LinkEnded extends Error { constructor(readonly code: string) { super(code === "phone_remote_off" ? "The phone remote is off on this Mac." : `Connect on your Mac ended the link (${code}).`); } }
 
@@ -126,6 +128,12 @@ const firstBackoffMs = 250;
 const lastBackoffMs = 15_000;
 const unreachable = "Your Mac is not reachable. Check that it is awake and that Connect is running on it.";
 const removedText = "This phone was removed from Connect on your Mac. Pair it again to use it.";
+/** A Reset from the Mac may carry the JSON error an answer would: { error: { code, message } }. */
+const stoppedBy = (payload: Bytes): AnswerStopped => {
+  const said = parseJson(fromUtf8(payload));
+  const error = isRecord(said) && isRecord(said.error) ? said.error : {};
+  return new AnswerStopped(isText(error.code) ? error.code : "stopped", isText(error.message) ? error.message : unreachable);
+};
 const visible = (): boolean => globalThis.document?.visibilityState !== "hidden";
 
 /** One sealed link to the Mac that comes back by itself while the page is in view, with requests as streams over it. */
@@ -212,7 +220,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       open.head(head.status, isRecord(head.headers) ? head.headers : {});
     } else if (type === Frame.ResponseBody) open.body(payload);
     else if (type === Frame.ResponseEnd) { finish(stream); open.end(); }
-    else if (type === Frame.Reset) { finish(stream); open.fail(new Error(unreachable)); }
+    else if (type === Frame.Reset) { finish(stream); open.fail(payload.length ? stoppedBy(payload) : new Error(unreachable)); }
     else open.frame?.(type, payload);
   };
 

@@ -482,11 +482,12 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         if (chunks.length) waitingBodies.add(sendBody);
         else if (finished) finish();
       };
-      const reset = (): void => {
+      /** Stops the answer. A reason is the JSON error the device gets for the stop. */
+      const reset = (reason?: string): void => {
         if (cancelled) return;
         cancel();
         requests.delete(stream);
-        link.send(Frame.Reset, stream);
+        link.send(Frame.Reset, stream, reason === undefined ? undefined : Buffer.from(reason));
       };
       const reply = {
         head: (status: number, headers: Record<string, string>) => { if (!cancelled) link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers }))); },

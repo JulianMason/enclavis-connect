@@ -45,8 +45,11 @@ const lengthRequired = JSON.stringify({ error: { message: "An upload says its si
 const lengthWrong = JSON.stringify({ error: { message: "The upload was not the size its Content-Length said.", code: "length_mismatch" } });
 const runnerFailed = JSON.stringify({ error: { message: "Enclavis on this Mac did not answer that.", code: "runner_unavailable" } });
 
-/** How a byte answer goes back to the device. sent runs once the chunk is on its way, so the next is read only then. */
-export interface BytesReply { head(status: number, headers: Record<string, string>): void; body(chunk: Buffer, sent: () => void): void; end(): void; reset(): void }
+/**
+ * How a byte answer goes back to the device. sent runs once the chunk is on its way, so the next is read only then.
+ * reset stops an answer already begun, with the JSON error that says why.
+ */
+export interface BytesReply { head(status: number, headers: Record<string, string>): void; body(chunk: Buffer, sent: () => void): void; end(): void; reset(reason: string): void }
 /** The device's body as it arrives, and the drop of the whole request. */
 export interface BytesRequest { write(chunk: Buffer): void; end(): void; destroy(): void }
 
@@ -263,7 +266,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       let received = 0;
       let ended = false;
       const stop = (): void => { done = true; out?.destroy(); };
-      const refuse = (status: number, body: string): void => { if (done) return; stop(); if (headed) reply.reset(); else json(status, body); };
+      const refuse = (status: number, body: string): void => { if (done) return; stop(); if (headed) reply.reset(body); else json(status, body); };
       void (async () => {
         const place = off() ? undefined : await findRunner();
         const at = place === undefined ? undefined : await running(place);
