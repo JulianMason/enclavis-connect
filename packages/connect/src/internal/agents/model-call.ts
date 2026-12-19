@@ -12,6 +12,7 @@ import { DialectRefusal, takesCacheMarks, type ModelConversionFailure } from "./
 import type { WireObject } from "./wire-value.js";
 import { GeminiDialectRefusal, geminiNativeUpstream, geminiTokenCount, type GeminiNativeCallV1 } from "./gemini-native.js";
 import { canonicalJson } from "../canonical-json.js";
+import { priceAttempt, type AttemptPriceV1 } from "../persistence/model-prices.js";
 import { ModelDispatchabilityError, plainWait, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1, type ModelUsageV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt, markConnectionCheck, settleModelInvocation } from "../persistence/invocation-store.js";
 import { answerTranslated } from "./model-endpoint-translated.js";
@@ -307,6 +308,8 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     };
     if (!counted) {
       let observedFailure: ModelConversionFailure | undefined;
+      // The one price an answer reported, which its attempt settles with when the usage is the same.
+      let priced: { readonly usage: ModelUsageV1 | undefined; readonly price: AttemptPriceV1 | null } | undefined;
       let refusedDialect: string | undefined;
       let closedSignIn: string | undefined;
       let credentialLate = false;
@@ -322,6 +325,8 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       if (linked) input.update(linked.key);
       if (idempotencyKey) input.update(JSON.stringify([projectId, memory?.project, memory?.sessionHash, memory?.mode, remembered?.notes]));
       let dispatched = false;
+      const carryPrice = (physical: ModelPhysicalResultV1): ModelPhysicalResultV1 =>
+        (physical.outcome === "completed" || physical.outcome === "effect_unknown") && priced !== undefined && JSON.stringify(priced.usage) === JSON.stringify(physical.usage) ? { ...physical, price: priced.price } : physical;
       const delivery: Parameters<ModelDeliveryOwnerV1["deliver"]>[0] = {
         identity: {
           invocationId,
@@ -348,9 +353,10 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
         affinityKey: affinityKey ?? session.key,
         allowsTarget: (target) => here(target) && (!linkedContext || target.upstreamModelId === model) && (pinned === undefined || target.connectionId === pinned),
-        transport: (lease, output) => withoutMemoryOnRefusal(database, memory, remembered !== undefined, response, async (withMemory): Promise<ModelPhysicalResultV1> => {
+        transport: async (lease, output) => carryPrice(await withoutMemoryOnRefusal(database, memory, remembered !== undefined, response, async (withMemory): Promise<ModelPhysicalResultV1> => {
           if (watchedStagingCredential) markConnectionCheck(database, invocationId);
           observedFailure = undefined;
+          priced = undefined;
           const targetConnection = connectedRow(lease.target.connectionId, lease.target.connectionGeneration);
           if (targetConnection === undefined) return { outcome: "proved_not_dispatched", reason: "target_stale_before_send" };
           const assertDispatchable = (): void => {
@@ -366,7 +372,12 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             dispatched = true;
           };
           const upstreamModelId = lease.target.upstreamModelId;
-          const cost = (usage: ModelUsageV1 | undefined): WireObject => answerCost(database, lease.target.connectionId, upstreamModelId, usage);
+          const cost = (usage: ModelUsageV1 | undefined): WireObject => {
+            let price: AttemptPriceV1 | undefined;
+            try { price = priceAttempt(database, lease.target.connectionId, upstreamModelId, usage); } catch { price = undefined; }
+            priced = { usage, price: price ?? null };
+            return answerCost(usage, price);
+          };
           // A route may mix Gemini and other connections: a Gemini connection takes the native call, any other takes it as Chat.
           const native = geminiCall === undefined || targetConnection.wireProfile === "gemini_api";
           let targetAsked = asked;
@@ -583,7 +594,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
           }
-        }),
+        })),
       };
       const held = { invocationId };
       inFlight.add(held);

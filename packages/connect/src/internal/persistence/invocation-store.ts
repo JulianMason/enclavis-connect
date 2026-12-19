@@ -83,7 +83,7 @@ export type ModelAdmissionResult =
   | Exclude<BeginInvocation, { readonly status: "accepted" }>
   | { readonly status: "accepted"; readonly invocationId: string; readonly route: ModelRouteGenerationRow; readonly target: ModelRouteTargetV1 }
   | { readonly status: "refused"; readonly reason: "stale_route" | "target_unavailable" };
-export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly providerStatus?: number; readonly providerRetryAfterMs?: number; readonly providerNoEffect?: ProviderNoEffectFactV1; readonly effectReason?: "provider_timeout" | "connection_lost" | "process_crash"; readonly failureMessage?: string; readonly failure?: ModelAttemptFailureV1 }
+export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly providerStatus?: number; readonly providerRetryAfterMs?: number; readonly providerNoEffect?: ProviderNoEffectFactV1; readonly effectReason?: "provider_timeout" | "connection_lost" | "process_crash"; readonly failureMessage?: string; readonly failure?: ModelAttemptFailureV1; readonly price?: AttemptPriceV1 | null }
 export type BeginInvocation = { readonly status: "accepted"; readonly invocationId: string } | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "conflict"; readonly invocationId: string };
 export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
@@ -360,14 +360,14 @@ export const billEarlierGoAttemptsAsPlan = (db: DatabaseSync): number => {
   if (goKeys.length === 0) return 0;
   return Number(db.prepare("UPDATE invocation_attempts SET billing = 'plan' WHERE billing = 'pay_per_token' AND connection_id IN (SELECT value FROM json_each(?))").run(JSON.stringify(goKeys)).changes);
 };
-const settleAttemptFact = (db: DatabaseSync, attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect" | "failure">): ModelAttemptFactV1 => {
+const settleAttemptFact = (db: DatabaseSync, attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect" | "failure" | "price">): ModelAttemptFactV1 => {
   const settled: MutableModelAttemptFact = { ...attempt, status: "settled", settledAt: at, terminalClass, outputStarted: attempt.outputStarted || settlement?.outputStarted === true };
   if (settled.outputStarted && settled.outputStartedAt === undefined) settled.outputStartedAt = at;
   if (settlement?.providerRequestId !== undefined) settled.providerRequestId = settlement.providerRequestId;
   if (settlement?.usage !== undefined) settled.usage = settlement.usage;
-  // A price that cannot be read never stops a call from settling.
+  // The price the answer already reported, null when it had none; otherwise priced here. A price that cannot be read never stops a call from settling.
   let price: AttemptPriceV1 | undefined;
-  try { price = priceAttempt(db, attempt.connectionId, attempt.upstreamModelId, settled.usage); } catch { price = undefined; }
+  try { price = settlement?.price === undefined ? priceAttempt(db, attempt.connectionId, attempt.upstreamModelId, settled.usage) : settlement.price ?? undefined; } catch { price = undefined; }
   if (price !== undefined) settled.price = price;
   if (settlement?.providerStatus !== undefined) settled.providerStatus = settlement.providerStatus;
   if (settlement?.providerRetryAfterMs !== undefined) settled.providerRetryAfterMs = settlement.providerRetryAfterMs;

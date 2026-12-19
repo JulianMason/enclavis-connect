@@ -4,6 +4,7 @@ import type { ModelDialectV1 } from "../internal/agents/model-contract.js";
 import type { InvocationArtifactOutputV1, InvocationOutcomeV1, ModelRouteTargetV1 } from "../contracts/types.js";
 import { admitModelInvocation, currentModelAttempt, markModelOutputStarted, retryModelInvocation, settleModelInvocation, type ModelAttemptSettlement, type ModelInvocationAdmissionInput, type ModelUsageV1 } from "../internal/persistence/invocation-store.js";
 import type { ModelTargetEligibilityOwnerV1 } from "../internal/persistence/model-connection-store.js";
+import type { AttemptPriceV1 } from "../internal/persistence/model-prices.js";
 import { canonicalJson as canonicalizeJson } from "../internal/canonical-json.js";
 import { withCall } from "../internal/upstream/call-trace.js";
 
@@ -57,6 +58,7 @@ interface PhysicalSettlementDraft {
   providerNoEffect?: ModelAttemptSettlement["providerNoEffect"];
   failureMessage?: string;
   failure?: ModelAttemptSettlement["failure"];
+  price?: AttemptPriceV1 | null;
 }
 interface EmittedModelOutput {
   started: boolean;
@@ -66,10 +68,10 @@ interface EmittedModelOutput {
   size: number;
 }
 export type ModelPhysicalResultV1 =
-  | { readonly outcome: "completed"; readonly completion: "json" | "stream"; readonly providerRequestId?: string; readonly usage?: ModelUsageV1 }
+  | { readonly outcome: "completed"; readonly completion: "json" | "stream"; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly price?: AttemptPriceV1 | null }
   | { readonly outcome: "provider_rejected"; readonly status: number; readonly message?: string; readonly retryAfterMs?: number; readonly noEffectEvidence?: ProviderNoEffectEvidenceV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly accountLimited?: boolean }
   | { readonly outcome: "proved_not_dispatched"; readonly reason: "cancelled_before_send" | "authority_changed_before_send" | "target_stale_before_send" | "credential_unavailable_before_send" | "unsafe_endpoint_before_send" | "unsupported_dialect_before_send" | "transport_not_sent" | "connection_busy_before_send"; readonly message?: string }
-  | { readonly outcome: "effect_unknown"; readonly reason: "provider_timeout" | "connection_lost" | "process_crash"; readonly outputStarted: boolean; readonly providerRequestId?: string; readonly usage?: ModelUsageV1 };
+  | { readonly outcome: "effect_unknown"; readonly reason: "provider_timeout" | "connection_lost" | "process_crash"; readonly outputStarted: boolean; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly price?: AttemptPriceV1 | null };
 export type ModelPhysicalTransportV1 = (lease: ModelDispatchLeaseV1, output: ModelOutputObserverV1) => Promise<ModelPhysicalResultV1>;
 
 export class ModelDispatchabilityError extends Error {
@@ -122,6 +124,7 @@ const resultFor = (value: ModelPhysicalResultV1, observedOutputStarted = false, 
   if (failure !== undefined) { result.failure = failure; result.failureMessage = failure.message; }
   if ("providerRequestId" in value && value.providerRequestId !== undefined) result.providerRequestId = value.providerRequestId;
   if ("usage" in value && value.usage !== undefined) result.usage = value.usage;
+  if ("price" in value && value.price !== undefined) result.price = value.price;
   if (value.outcome === "provider_rejected") {
     result.providerStatus = value.status;
     if (value.retryAfterMs !== undefined) result.providerRetryAfterMs = value.retryAfterMs;
@@ -214,6 +217,7 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
             if (emitted.json !== undefined) settlement.result = { canonicalJson: emitted.json, mediaType: "application/json" };
             if (physical.providerRequestId !== undefined) settlement.providerRequestId = physical.providerRequestId;
             if (physical.usage !== undefined) settlement.usage = physical.usage;
+            if (physical.price !== undefined) settlement.price = physical.price;
             const at = new Date().toISOString();
             if (emitted.stream === undefined || emitted.staged === undefined) return settleModelInvocation(database, admission.invocationId, attempt.attemptId, settlement, at, artifacts);
             // The staged answer and the settled call commit together, so a stored answer never outlives an unsettled call.
@@ -225,7 +229,7 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
               });
             } catch { settled = undefined; }
             if (settled !== undefined) return settled;
-            physical = { outcome: "effect_unknown", reason: "connection_lost", outputStarted, providerRequestId: physical.providerRequestId, usage: physical.usage };
+            physical = { outcome: "effect_unknown", reason: "connection_lost", outputStarted, providerRequestId: physical.providerRequestId, usage: physical.usage, price: physical.price };
           }
         }
         const failover = admission.route.policy.failover;

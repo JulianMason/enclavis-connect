@@ -1,6 +1,5 @@
-import type { DatabaseSync } from "node:sqlite";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
-import { priceAttempt, type AttemptPriceV1 } from "../persistence/model-prices.js";
+import type { AttemptPriceV1 } from "../persistence/model-prices.js";
 import { canonicalJson } from "../canonical-json.js";
 import type { ModelUsageV1, ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
 import { createIncrementalModelEventParser } from "./model-contract.js";
@@ -244,10 +243,8 @@ const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConv
  * reported, else Connect's estimate from priceAttempt, the price the ledger records the attempt at and
  * spend counts. An answer with no known price says null and why, never 0.
  */
-const answerCost = (database: DatabaseSync, connectionId: string, model: string, usage: ModelUsageV1 | undefined): WireObject => {
-  // ponytail: settling prices the same usage again; a price feed stored in between could differ. Keep this price on the attempt if that ever matters.
-  let price: AttemptPriceV1 | undefined;
-  try { price = priceAttempt(database, connectionId, model, usage); } catch { price = undefined; }
+/** What Connect charges for an answer, from the one price its attempt settles with. */
+const answerCost = (usage: ModelUsageV1 | undefined, price: AttemptPriceV1 | undefined): WireObject => {
   const cost = usage?.costUsd ?? price?.estimatedCostUsd;
   if (cost === undefined) return { cost_usd: null, priced_by: "connect", reason: usage === undefined ? "no_usage" : "no_price" };
   return { cost_usd: cost, priced_by: "connect", price_source: usage?.costUsd !== undefined ? "provider" : price!.source, ...(price === undefined ? {} : { price_revision: price.revision }) };

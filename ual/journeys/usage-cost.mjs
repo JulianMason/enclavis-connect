@@ -16,7 +16,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A scripted upstream on loopback: OpenAI Chat and Responses at /openai/v1, Anthropic Messages at
 // /anthropic/v1. Every answer says ok with the same token counts, so each price is known and not zero.
-const openaiModels = ["gpt-4o-mini", "ual-unpriced"];
+const openaiModels = ["gpt-4o-mini", "ual-unpriced", "ual-late"];
 const anthropicModels = ["claude-haiku-4-5"];
 const chatUsage = { prompt_tokens: 1200, completion_tokens: 340, total_tokens: 1540, prompt_tokens_details: { cached_tokens: 200 } };
 const responsesUsage = { input_tokens: 1200, input_tokens_details: { cached_tokens: 200 }, output_tokens: 340, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 1540 };
@@ -51,8 +51,9 @@ const messages = (sent) => {
     + sse("message_stop", {}) };
 };
 
+// A streamed ual-late answer stops after its usage chunk until the journey lets it end, or 20 seconds pass.
 const startUpstream = () => new Promise((resolve) => {
-  const calls = [];
+  const calls = []; const held = { release: () => {} };
   const server = createServer((request, response) => {
     let raw = "";
     request.on("data", (chunk) => { raw += chunk; });
@@ -66,10 +67,14 @@ const startUpstream = () => new Promise((resolve) => {
       calls.push({ path, model: sent.model, stream: sent.stream === true });
       if (answer.json) return json(200, answer.json);
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end(answer.stream);
+      if (sent.model !== "ual-late") return response.end(answer.stream);
+      const [head, rest] = answer.stream.split(/(?=data: \[DONE\])/);
+      response.write(head);
+      const timer = setTimeout(() => held.release(), 20_000);
+      held.release = () => { clearTimeout(timer); held.release = () => {}; response.end(rest); };
     });
   });
-  server.listen(0, "127.0.0.1", () => resolve({ origin: `http://127.0.0.1:${server.address().port}`, calls, stop: () => new Promise((done) => server.close(done)) }));
+  server.listen(0, "127.0.0.1", () => resolve({ origin: `http://127.0.0.1:${server.address().port}`, calls, held, stop: () => new Promise((done) => server.close(done)) }));
 });
 
 /** One HTTP call to Connect, kept as evidence with the credential hidden. */
@@ -204,6 +209,38 @@ export const steps = [
       if (wrong.length > 0) fail(`The answer's cost differs from what Connect recorded for: ${wrong.join(", ")}.`, compared, path, view.path);
       const docs = await ctx.check("docs", "enclavis-connect docs", ["usage.enclavis"]);
       return [path, view.path, compared, docs.path];
+    },
+  },
+  {
+    user: "From another program: streams a model Connect has no price for, ual-late. While the stream is still open after its usage chunk, a price for ual-late arrives in Connect's price table; then the stream ends. Then asks ual-late again, whole.",
+    see: "The stream's usage.enclavis says cost_usd null with no_price, and the ledger records that call with no cost and no price source: Connect settles with the price it answered with, not a second one. The second call, after the price arrived, carries a cost above 0 from that price, so the price was in effect.",
+    run: async (ctx, state) => {
+      const key = `uc-${state.run}-late-stream`;
+      const body = { ...streamed(asks[0]), model: "ual-late" };
+      const url = `${state.door}/v1/chat/completions`;
+      const answer = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${state.token}`, "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify(body) });
+      const reader = answer.body.getReader(); const decoder = new TextDecoder();
+      let text = ""; let priced;
+      for (;;) {
+        if (priced === undefined && text.includes('"enclavis"')) {
+          priced = await ctx.check("late-price", `sqlite3 -cmd ".timeout 5000" "${join(ctx.data, "connect.sqlite")}" "INSERT OR REPLACE INTO model_prices (provider_key, model_id, input_per_million, output_per_million, cache_read_per_million, cache_write_per_million, reasoning_per_million, tiers_json, fetched_at, revision) VALUES ('openai', 'ual-late', 1, 2, NULL, NULL, NULL, '[]', '${new Date().toISOString()}', 'ual-late-price'); SELECT model_id, revision FROM model_prices WHERE model_id = 'ual-late'"`, ["ual-late|ual-late-price"]);
+          state.upstream.held.release();
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      const streamPath = ctx.save("late-stream.txt", hide(`POST ${url}\nauthorization: Bearer ${state.token}\nidempotency-key: ${key}\n${JSON.stringify(body)}\n--- answered ${answer.status}\n${text}`));
+      const cost = usagesOf({ stream: true, text }).filter((usage) => usage.enclavis !== undefined).at(-1)?.enclavis;
+      if (priced === undefined || cost?.cost_usd !== null || cost.reason !== "no_price") fail(`The ual-late stream did not answer cost_usd null with no_price before its price arrived: ${JSON.stringify(cost)}.`, streamPath);
+      const { rows, path } = await ledger(ctx, "ledger-late", [key]);
+      const row = rows[0];
+      const compared = ctx.save("late-vs-ledger.txt", `answer ${JSON.stringify(cost)}\nledger ${JSON.stringify(row ?? "none")}\n`);
+      if (row === undefined || row.spent !== null || row.source !== null || !(row.input > 0)) fail("The ledger priced the ual-late stream with a price its answer did not report.", compared, path, streamPath);
+      const after = await call(ctx, "late-whole", url, { token: state.token, key: `uc-${state.run}-late-whole`, body: { ...asks[0].body, model: "ual-late" } });
+      const later = usagesOf(after).at(-1)?.enclavis;
+      if (!(later?.cost_usd > 0) || later.price_revision !== "ual-late-price") fail(`The price that arrived was not in effect for the next call: ${JSON.stringify(later)}.`, after.path, priced.path);
+      return [streamPath, priced.path, path, compared, after.path];
     },
   },
   {
