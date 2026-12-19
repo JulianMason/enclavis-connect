@@ -94,7 +94,7 @@ export const handleGovernance = async (path: string, raw: string, database: Data
   if (path === "/governance/feedback-change") { removeFeedback(database, input.feedbackId as number | undefined); return answer(listFeedback(database)); }
   if (path === "/governance/agent-approvals") return answer(agentApprovals(database));
   if (path === "/governance/agent-approvals-change") {
-    if (database.prepare("SELECT 1 AS hit FROM toolkit_generations WHERE toolkit_id = ?").get(String(input.toolkitId)) === undefined) return { status: 404, body: JSON.stringify({ error: "not_found", message: "That Toolkit is not on this Mac." }) };
+    if (toolkitLabel(database, String(input.toolkitId)) === undefined) return { status: 404, body: JSON.stringify({ error: "not_found", message: "That Toolkit is not on this Mac." }) };
     if (input.on === true && !window) return needsWindow();
     if (input.on === true) database.prepare("INSERT INTO toolkit_agent_approvals (toolkit_id, turned_on_at) VALUES (?, ?) ON CONFLICT (toolkit_id) DO NOTHING").run(String(input.toolkitId), new Date().toISOString());
     else database.prepare("DELETE FROM toolkit_agent_approvals WHERE toolkit_id = ?").run(String(input.toolkitId));
@@ -108,9 +108,12 @@ export const handleGovernance = async (path: string, raw: string, database: Data
 const agentApprovals = (database: DatabaseSync) => ({
   schema: "AgentApprovalsV1",
   about: "The model behind these Toolkits may approve its own plain changes. It can be told to by anything it reads, so this is the same as not asking for those changes. Deletes, your own ask rules, Enclavis chat and paired devices still ask you.",
-  // A Toolkit's label is its current generation's, while that one is active. A deleted Toolkit has none.
-  toolkits: (database.prepare(`SELECT a.toolkit_id AS toolkitId, g.label, a.turned_on_at AS turnedOnAt FROM toolkit_agent_approvals a
-    LEFT JOIN toolkit_generations g ON g.toolkit_id = a.toolkit_id AND g.lifecycle_state = 'active' AND g.generation = (SELECT MAX(generation) FROM toolkit_generations WHERE toolkit_id = a.toolkit_id)
-    ORDER BY a.turned_on_at, a.toolkit_id`).all() as { toolkitId: string; label: string | null; turnedOnAt: string }[])
-    .map(({ toolkitId, label, turnedOnAt }) => ({ toolkitId, ...label === null ? {} : { label }, turnedOnAt })),
+  toolkits: (database.prepare("SELECT toolkit_id AS toolkitId, turned_on_at AS turnedOnAt FROM toolkit_agent_approvals ORDER BY turned_on_at, toolkit_id").all() as { toolkitId: string; turnedOnAt: string }[])
+    .map(({ toolkitId, turnedOnAt }) => { const label = toolkitLabel(database, toolkitId); return { toolkitId, ...label ? { label } : {}, turnedOnAt }; }),
 });
+
+/** A Toolkit's label is its current generation's, while that one is active: "" for a deleted Toolkit, undefined when the Toolkit is not on this Mac. */
+export const toolkitLabel = (database: DatabaseSync, toolkitId: string): string | undefined => {
+  const current = database.prepare("SELECT label, lifecycle_state AS state FROM toolkit_generations WHERE toolkit_id = ? ORDER BY generation DESC LIMIT 1").get(toolkitId) as { label: string; state: string } | undefined;
+  return current === undefined ? undefined : current.state === "active" ? current.label : "";
+};

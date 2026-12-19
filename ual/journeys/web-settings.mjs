@@ -227,8 +227,8 @@ export const steps = [
     },
   },
   {
-    user: `Journey 2, the other changes. The web asks to turn off "${SHELL}" and the owner approves. It then asks to turn Work models off and to let a Toolkit's model approve its own changes, and the owner declines each.`,
-    see: "Each ask shows in the window in Connect's own words, named for Enclavis web. The trust change is approved and trust.read shows it off. The two declined changes change nothing, and Activity names Enclavis web for each.",
+    user: `Journey 2, the other changes. The web asks to turn off "${SHELL}" and the owner approves. The owner makes a Toolkit, Review kit. The web asks to turn Work models off and to stop letting Review kit's model approve its own changes, and the owner declines each. Then the web asks the same for a Toolkit that is not on the Mac.`,
+    see: "Each ask shows in the window in Connect's own words, named for Enclavis web, and names Review kit by its label, never its id. The trust change is approved and trust.read shows it off. The two declined changes change nothing, and Activity names Enclavis web for each. The unknown Toolkit is refused with 409 ask_refused: That Toolkit is not on this Mac.",
     run: async (ctx, state) => {
       let rows = activity(ctx).length;
       const shellWords = `Turn off “${SHELL}”`;
@@ -238,9 +238,12 @@ export const steps = [
       const trust = await web(ctx, state, "j2-trust-after", "trust.read", "query", {});
       if (trust.body?.home?.ask_shell !== false) fail("trust.read does not show the setting off.", trust.path);
       const evidence = [...shell.paths, ...shellDone.paths, trust.path, noted(ctx, "j2-trust", rows, `${shellWords}. Asked by Enclavis web, approved by you in the app`)];
+      const kit = await ctx.change("j2-kit", "toolkits.configure", { kind: "create", slug: "review-kit", label: "Review kit", defaultAction: "allow", capabilities: [], rules: [] });
+      if (kit.result.status !== "applied") fail("Review kit was not made.", ...kit.paths);
+      evidence.push(...kit.paths);
       for (const [name, actionId, input, words] of [
         ["j2-model-off", "models.set_enabled", { connectionId: state.connectionId, enabled: false }, "Turn Work models off"],
-        ["j2-toolkit", "agent_approvals.change", { toolkitId: "ual-kit", on: true }, "Let the model behind ual-kit approve its own plain changes"],
+        ["j2-toolkit", "agent_approvals.change", { toolkitId: kit.result.toolkitId, on: false }, "Stop letting the model behind “Review kit” approve its own plain changes"],
       ]) {
         rows = activity(ctx).length;
         const ask = await asked(ctx, state, name, actionId, "commit", input, words);
@@ -248,9 +251,11 @@ export const steps = [
         if (done.read.body?.state !== "declined") fail(`${actionId} is not declined.`, ...done.paths);
         evidence.push(...ask.paths, ...done.paths, noted(ctx, name, rows, `${words}. Asked by Enclavis web, declined by you in the app`));
       }
+      const unknown = await web(ctx, state, "j2-toolkit-unknown", "agent_approvals.change", "commit", { toolkitId: "ual-kit", on: false });
+      if (unknown.status !== 409 || unknown.body?.error !== "ask_refused" || unknown.body.message !== "That Toolkit is not on this Mac.") fail("An unknown Toolkit was not refused as not on this Mac.", unknown.path);
       const after = await snapshot(ctx, state, "j2-declined-snapshot");
       if (after.model.enabled !== true) fail("A declined change turned Work models off.", after.path);
-      return [...evidence, after.path];
+      return [...evidence, unknown.path, after.path];
     },
   },
   {
@@ -282,8 +287,8 @@ export const steps = [
     },
   },
   {
-    user: "Journey 5. The owner makes a Toolkit, Gone kit, and in the window lets the model behind it and behind the Default Toolkit approve its own plain changes, then deletes Gone kit. The web reads agent_approvals.read. With the window open, the web asks to turn Work models off, then asks a second change while the first waits. The owner declines. Then the Connect window quits, and the web asks the same change again.",
-    see: "agent_approvals.read names the Default Toolkit Default, and gives the deleted Gone kit no label. With the window, the change waits and a second change is refused with 409 ask_open. With no window and no phone with a passkey, the change answers declined with no_local_seat at once. Nothing is asked and Activity gains no row.",
+    user: "Journey 5. The owner makes a Toolkit, Gone kit, and in the window lets the model behind it and behind the Default Toolkit approve its own plain changes, then deletes Gone kit. The web reads agent_approvals.read, and asks to stop letting Gone kit's model approve its own changes; the owner declines. With the window open, the web asks to turn Work models off, then asks a second change while the first waits. The owner declines. Then the Connect window quits, and the web asks the same change again.",
+    see: "agent_approvals.read names the Default Toolkit Default, and gives the deleted Gone kit no label. The ask for Gone kit names a deleted Toolkit, never its id. With the window, the change waits and a second change is refused with 409 ask_open. With no window and no phone with a passkey, the change answers declined with no_local_seat at once. Nothing is asked and Activity gains no row.",
     run: async (ctx, state) => {
       const kit = await ctx.change("j5-kit", "toolkits.configure", { kind: "create", slug: "gone-kit", label: "Gone kit", defaultAction: "allow", capabilities: [], rules: [] });
       if (kit.result.status !== "applied") fail("Gone kit was not made.", ...kit.paths);
@@ -298,6 +303,8 @@ export const steps = [
       const named = listed.find((each) => each.toolkitId === "default");
       const unnamed = listed.find((each) => each.toolkitId === kit.result.toolkitId);
       if (approvals.status !== 200 || named?.label !== "Default" || unnamed === undefined || "label" in unnamed) fail("agent_approvals.read does not name Default, or names the deleted Toolkit.", approvals.path);
+      const goneAsk = await asked(ctx, state, "j5-gone", "agent_approvals.change", "commit", { toolkitId: kit.result.toolkitId, on: false }, "Stop letting the model behind a deleted Toolkit approve its own plain changes");
+      const goneDone = await answered(ctx, state, "j5-gone-decline", goneAsk.askId, "decline");
       const change = { connectionId: state.connectionId, enabled: false };
       const ask = await asked(ctx, state, "j5-with-window", "models.set_enabled", "commit", change, "Turn Work models off");
       const second = await web(ctx, state, "j5-second", "trust.change", "commit", { scope: "home", key: "ask_shell", value: true });
@@ -317,7 +324,7 @@ export const steps = [
       if (JSON.parse(shown.text).asks?.some((each) => each.asker === "program")) fail("A change with no seat left an ask.", window);
       const after = await snapshot(ctx, state, "j5-snapshot");
       if (after.model.enabled !== true) fail("Work models was turned off.", after.path);
-      return [...kit.paths, ...gone.paths, approvals.path, ...ask.paths, second.path, ...done.paths, closed.path, rows, window, after.path];
+      return [...kit.paths, ...gone.paths, approvals.path, ...goneAsk.paths, ...goneDone.paths, ...ask.paths, second.path, ...done.paths, closed.path, rows, window, after.path];
     },
   },
   {

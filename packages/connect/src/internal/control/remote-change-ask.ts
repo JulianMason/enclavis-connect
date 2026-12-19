@@ -10,6 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { noteProgramChange, type ProgramPlan, type ProgramSetup } from "./browser-access.js";
 import type { CommandResponse } from "./connection-commands.js";
+import { toolkitLabel } from "./governance-commands.js";
 
 type Input = Readonly<Record<string, unknown>>;
 export type RemoteChangeV1 = { readonly actionId: string; readonly operation: string; readonly input: Input; readonly who: string };
@@ -46,7 +47,9 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
       return "preset" in input ? `Use ${label}` : typeof input.value === "boolean" ? `Turn ${input.value ? "on" : "off"} “${label}”${where}` : `Set “${label}” to ${JSON.stringify(input.value)}${where}`;
     }
     if (typeof input.toolkitId !== "string" || typeof input.on !== "boolean") return { refused: "Name a Toolkit and say on or off." };
-    return `${input.on ? "Let" : "Stop letting"} the model behind ${input.toolkitId} approve its own plain changes`;
+    const label = toolkitLabel(database, input.toolkitId);
+    if (label === undefined) return { refused: "That Toolkit is not on this Mac." };
+    return `${input.on ? "Let" : "Stop letting"} the model behind ${label === "" ? "a deleted Toolkit" : `“${label}”`} approve its own plain changes`;
   };
   /** The change's final answer. A failed change throws, so the device reads its error and Activity keeps nothing. */
   const settled = (answer: CommandResponse): Record<string, unknown> => {
