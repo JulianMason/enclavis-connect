@@ -51,7 +51,16 @@ fn change(app: &AppHandle, action: &str, version: Option<&str>) -> Result<(), St
     tell(app, action, Phase::Begun);
     let result = super::invoke_sidecar(app, &args);
     tell(app, action, Phase::Settled);
+    if let Err(error) = &result { log_failure(action, error); }
     result
+}
+
+/// Why a lifecycle change failed, in the app's own log in the data folder: a start from Finder or at login loses stderr.
+/// One line, with the data folder's path left out.
+fn log_failure(action: &str, error: &str) {
+    let Ok(data) = super::data_dir() else { return };
+    let why: String = error.lines().next().unwrap_or_default().replace(&data.display().to_string(), "the data folder").chars().take(400).collect();
+    crate::notify::log_to(if crate::companion::on() { "companion.log" } else { "notify.log" }, &format!("{action} failed: {why}"));
 }
 
 /// A lifecycle change from the window. It runs off the main thread, so the window keeps drawing.

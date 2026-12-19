@@ -48,6 +48,17 @@ const exactOwnedNames = new Set([
   "connectd.error.log",
   "c0-lifecycle-handoff.json",
   "network.json",
+  // The desktop app writes these, often before connectd first claims the folder.
+  "companion",
+  "companion.log",
+  "notify.log",
+  "press-gate.log",
+  "touch-id-on",
+  // Only a presence-stub desktop build writes these.
+  "companion-stub-press",
+  "notify-stub.log",
+  "notify-stub-press",
+  "presence-stub.log",
 ]);
 
 const relativePath = (base: string, candidate: string): string | undefined => {

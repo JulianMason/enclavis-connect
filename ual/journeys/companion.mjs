@@ -4,14 +4,16 @@
 // server that answers as a runner. A web client pairs over the real relay with no passkey, as the
 // Enclavis web does. Journeys 1 to 7 hold the window seat with a stand in that passes Connect's peer
 // check. Journeys 8, 4 and 9 run the desktop presence-stub build, which never asks macOS: it logs to
-// companion.log and notify-stub.log, and takes presses from files.
+// companion.log and notify-stub.log, and takes presses from files. The fresh order step runs it on new
+// data folders of its own, to show Connect claims a folder the app wrote into first.
 // Build it first: cargo build --features presence-stub in apps/desktop/src-tauri.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { openBrowser } from "../lib/browser.mjs";
 import { csp, pause, relay } from "../lib/phone.mjs";
-import { fail, repo } from "../lib/scratch.mjs";
+import { fail, freePort, repo } from "../lib/scratch.mjs";
 import { asWindow, takeSeat } from "../lib/window-seat.mjs";
 
 export const title = "Companion: menu bar Connect for the Enclavis web";
@@ -110,6 +112,34 @@ const launch = (ctx, state, args) => {
 const quit = async (state) => { state.app.kill("SIGTERM"); await Promise.race([state.appExit, pause(10_000)]); };
 const seated = async (ctx, what) => { if (await until(async () => await seatProbe(ctx) === 409) === undefined) fail(`${what}: the app did not take the window seat.`, join(ctx.dir, "desktop.log")); };
 
+/** A second scratch Connect place: a data folder not made yet, with its own home and ports, so it never shares the run's. */
+const freshPlace = async (ctx, name) => {
+  const home = join(ctx.dir, `${name}-home`);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const data = join(ctx.dir, name);
+  const env = { ...ctx.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), XDG_STATE_HOME: join(home, ".local/state"), XDG_CACHE_HOME: join(home, ".cache"), ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_HARNESS_PORT: String(await freePort()), ENCLAVIS_CONNECT_API_PORT: String(await freePort()) };
+  return { data, env, log: join(ctx.dir, `${name}.log`) };
+};
+/** A program this step starts and ends itself; the run ends it too if the step fails first. */
+const own = (ctx, command, args, env, log) => {
+  const out = openSync(log, "a");
+  const child = spawn(command, args, { cwd: env.HOME, env, stdio: ["ignore", out, out] });
+  closeSync(out);
+  child.ended = new Promise((done) => child.once("exit", done));
+  ctx.onStop(async () => { if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await child.ended; } });
+  return child;
+};
+const end = async (child) => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM"); return Promise.race([child.ended.then(() => true), pause(15_000).then(() => false)]); };
+const listing = (folder) => existsSync(folder) ? readdirSync(folder).sort().join("\n") : "(no folder)";
+/** The desktop build in its own folder; with Connect beside it, the app starts Connect as the installed app does. */
+const appCopy = (ctx, name, withConnect) => {
+  const folder = join(ctx.dir, name);
+  mkdirSync(folder, { mode: 0o700 });
+  copyFileSync(desktop, join(folder, "enclavis-connect-desktop"));
+  if (withConnect) { copyFileSync(ctx.env.ENCLAVIS_CONNECT_SIDECAR, join(folder, "connectd")); chmodSync(join(folder, "connectd"), 0o755); }
+  return join(folder, "enclavis-connect-desktop");
+};
+
 export const beforeStart = (ctx, state) => {
   const folder = join(ctx.dir, "runner");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -151,6 +181,48 @@ export const steps = [
       const facts = ctx.save("setup.txt", `Connect PATH: ${ctx.env.PATH}\nrunner command: ${state.command}\nrunner home: ${state.base}\n`);
       if (ctx.env.PATH.includes(".local/bin")) fail("The scratch Connect's PATH holds .local/bin.", facts);
       return facts;
+    },
+  },
+  {
+    user: `Fresh order, as on a new Mac. The app starts with --companion ${origin} on a data folder that is not there yet, writes its files and quits. Then Connect starts on that folder. Then, on a second folder that holds a file of the owner's, the app starts with Connect beside it, as the installed app does.`,
+    see: "Connect claims the first folder (.connect-owner) and answers, with the app's own files still there. On the second folder Connect refuses (control: an unknown file still makes a folder foreign), nothing is claimed, and companion.log says why the start failed. Before the fix the first folder was refused with refusing unowned, and companion.log was silent.",
+    run: async (ctx, state) => {
+      // Connect on the first folder: the app starts first, with no Connect beside it, as the install opens it.
+      const first = await freshPlace(ctx, "fd");
+      const before = existsSync(first.data);
+      const alone = appCopy(ctx, "fw", false);
+      const firstApp = own(ctx, alone, [`--c0-data-dir=${first.data}`, `--c0-socket=${join(first.data, "connectd.sock")}`, "--companion", origin], first.env, join(ctx.dir, "fd-desktop.log"));
+      const wrote = await until(() => read(join(first.data, "companion.log")).includes("login item registered"), 15_000);
+      await pause(1_000);
+      await end(firstApp);
+      const shell = listing(first.data);
+      const daemon = own(ctx, ctx.env.ENCLAVIS_CONNECT_SIDECAR, [], first.env, first.log);
+      const started = await until(() => /connectd ready|connectd did not start/.test(read(first.log)) || daemon.exitCode !== null, 30_000);
+      const status = await ctx.check("fresh-status", "enclavis-connect status", [], { env: first.env, code: "any", timeoutMs: 20_000 });
+      const stopped = await end(daemon);
+      const claimed = read(join(first.data, ".connect-owner"));
+      const facts = ctx.save("fresh-order.txt", `folder there before the app: ${before}\napp wrote its files: ${Boolean(wrote)}\n--- after the app\n${shell}\n--- after Connect\n${listing(first.data)}\n--- marker\n${claimed}--- Connect started: ${Boolean(started)}, stopped: ${stopped} exit ${daemon.exitCode}\n`);
+      const daemonLog = ctx.save("fresh-connectd.log", read(first.log).slice(0, 8_000));
+      const firstLog = ctx.save("fresh-companion.log", read(join(first.data, "companion.log")));
+      // The second folder: the owner's file makes it foreign, so the start the app runs is refused before it reaches launchd.
+      const second = await freshPlace(ctx, "fx");
+      mkdirSync(second.data, { mode: 0o700 });
+      writeFileSync(join(second.data, "notes.txt"), "the owner's own file\n");
+      // A test label, so even a start that got past the refusal could never name the real service.
+      const { ENCLAVIS_CONNECT_TEST_AGENT_PATH: _, ...appEnv } = { ...second.env, ENCLAVIS_CONNECT_LAUNCH_LABEL: "com.enclavis.connect.test.ual-fresh" };
+      const shellApp = own(ctx, appCopy(ctx, "fa", true), [`--c0-data-dir=${second.data}`, `--c0-socket=${join(second.data, "connectd.sock")}`, "--companion", origin], appEnv, join(ctx.dir, "fx-desktop.log"));
+      const why = await until(() => read(join(second.data, "companion.log")).match(/.*start failed: .*/)?.[0], 30_000);
+      await until(() => read(join(second.data, "companion.log")).includes("login item registered"), 5_000);
+      const quitApp = await end(shellApp);
+      const refusedLog = ctx.save("fresh-refused-companion.log", read(join(second.data, "companion.log")));
+      const refusedFacts = ctx.save("fresh-refused.txt", `--- folder\n${listing(second.data)}\n--- app quit: ${quitApp}\n--- desktop log\n${read(join(ctx.dir, "fx-desktop.log")).slice(-4_000)}`);
+      const evidence = [facts, daemonLog, firstLog, status.path, refusedLog, refusedFacts];
+      if (before || !wrote || !existsSync(join(first.data, "companion"))) fail("The app did not make the new folder and write its files first.", evidence);
+      if (claimed !== "Enclavis Connect owned data directory v1\n" || !read(first.log).includes("connectd ready")) fail(`Connect did not claim the folder the app wrote first: ${read(first.log).match(/refusing unowned[^\n]*/)?.[0] ?? "no ready line"}`, evidence);
+      if (status.code !== 0 || !stopped || !read(first.log).includes("connectd stopped signal=SIGTERM") || read(join(first.data, "companion")) !== origin) fail("Connect on the new folder did not answer and stop cleanly, or the app's marker was lost.", evidence);
+      if (existsSync(join(second.data, ".connect-owner")) || read(join(second.data, "notes.txt")) !== "the owner's own file\n") fail("Connect claimed a folder that holds the owner's own file.", evidence);
+      if (!why?.includes("refusing unowned non-empty Connect data directory")) fail("companion.log does not say why Connect did not start.", evidence);
+      return evidence;
     },
   },
   {
