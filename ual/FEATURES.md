@@ -17,6 +17,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Turn session reading on for a project | `brain sessions on` | session-import | covered |
 | Import a past session into another harness | `brain import` | session-import | covered |
 | Refuse a session from another project, or with reading off | `brain import` | session-import | covered |
+| Pick the models Brain writes and shortens notes with, in Brain settings or the terminal, go back to the default, and a model Connect cannot serve is refused with a plain line | Brain settings, `control memory.change` | brain-sync | covered |
 | Read Activity | `log` | session-import, harness-asks-connect | covered |
 | Open the window with a one time link | `link` | repair-progress, harness-asks-connect | covered |
 | See what waits for approval | `status` | harness-asks-connect | covered |

@@ -31,7 +31,16 @@ export interface MemoryReadV1 {
   readonly agents: readonly { readonly agentId: string; readonly label: string; readonly mode: MemoryModeV1; readonly added: number }[];
   /** Cents per day Brain may spend on its own model calls, and what it spent since local midnight. */
   readonly spend: { readonly limitCents: number | null; readonly spentTodayCents: number };
-  readonly learning: { readonly observer: string | null; readonly reflector: string | null; readonly pausedUntil: string | null; readonly problem: string | null };
+  /**
+   * The models Brain uses now, the ones the person chose (null keeps Connect's default: their plan
+   * model, else the cheapest priced model that passes), and every model Connect can serve now.
+   */
+  readonly learning: {
+    readonly observer: string | null; readonly reflector: string | null;
+    readonly chosen: { readonly observer: string | null; readonly reflector: string | null };
+    readonly models: readonly string[];
+    readonly pausedUntil: string | null; readonly problem: string | null;
+  };
   readonly backfill: MemoryBackfillV1;
   /** A saved permission without a current folder can only be revoked. */
   readonly sessionReading: readonly { readonly project: string; readonly label: string; readonly enabled: boolean; readonly folder?: string }[];
@@ -105,5 +114,7 @@ export type MemoryChangeV1 =
   | { readonly op: "forget_all" }
   | { readonly op: "mode"; readonly agentId: string; readonly mode: MemoryModeV1 }
   | { readonly op: "spend"; readonly cents: number }
+  /** Choose Brain's observer and reflector models; null goes back to Connect's default. */
+  | { readonly op: "model"; readonly observer: string | null; readonly reflector: string | null }
   | { readonly op: "backfill_scan" | "backfill_pause" | "backfill_resume" | "backfill_cancel" }
   | ({ readonly op: "backfill_start" } & MemoryBackfillChoicesV1);

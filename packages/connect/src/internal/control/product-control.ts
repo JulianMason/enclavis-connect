@@ -293,6 +293,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     const change = parseSessionChange(item) ?? parseBackfillChange(item);
     if (change !== undefined) return { kind: "memory_change", change };
     if (exact(item, ["op", "agentId", "mode"]) && item.op === "mode" && boundedId(item.agentId) && (item.mode === "on" || item.mode === "learn_only" || item.mode === "private")) return { kind: "memory_change", change: { op: "mode", agentId: item.agentId, mode: item.mode } };
+    const modelId = (model: WireValue | undefined): boolean => model === null || isWireText(model) && model.length >= 1 && model.length <= 256;
+    if (exact(item, ["op", "observer", "reflector"]) && item.op === "model" && modelId(item.observer) && modelId(item.reflector)) return { kind: "memory_change", change: { op: "model", observer: item.observer as string | null, reflector: item.reflector as string | null } };
     // A higher limit lets Brain spend more, so it is a Trust change and takes the Connect window as other looser choices do.
     return exact(item, ["op", "cents"]) && item.op === "spend" && Number.isSafeInteger(item.cents) ? { kind: "trust_change", change: { scope: "home", key: "memory_spend", value: Number(item.cents) } } : undefined;
   }

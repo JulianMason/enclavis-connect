@@ -170,6 +170,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       digest TEXT NOT NULL, message TEXT NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY(sender,request_id)) STRICT`,
     ...mailboxTriggers.map(trigger => trigger.statement),
   ] },
+  { version: 139, statements: ["ALTER TABLE memory_state ADD COLUMN chosen_observer TEXT", "ALTER TABLE memory_state ADD COLUMN chosen_reflector TEXT"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

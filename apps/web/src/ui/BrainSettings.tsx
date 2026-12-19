@@ -14,7 +14,7 @@ const MODES: readonly (readonly [MemoryModeV1, string])[] = [["on", "On"], ["lea
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 const RAISE_REFUSED = `Only the Connect app on ${THIS_MAC} can raise the limit. You can lower it here.`;
 
-/** Brain's settings over the page: each agent's mode, the daily spend limit, learning from past work, and Forget everything behind a confirm. */
+/** Brain's settings over the page: each agent's mode, Brain's models, the daily spend limit, learning from past work, and Forget everything behind a confirm. */
 export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryReadV1; change: (next: MemoryChangeV1) => Promise<void>; onPast: (() => void) | undefined; onClose: () => void }) {
   const [wiping, setWiping] = useState(false);
   const [savingProject, setSavingProject] = useState(false);
@@ -27,6 +27,12 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
 
   const mode = (agentId: string, label: string, next: MemoryModeV1) => {
     change({ op: "mode", agentId, mode: next }).then(() => toast(`${label}: ${MODES.find(([value]) => value === next)![1]}.`), (error: unknown) => toast(said(error)));
+  };
+  const DEFAULT = "default";
+  const ROLES = [["observer", "Writes notes", "Reads your agents' sessions"], ["reflector", "Shortens notes", "Keeps what Brain knows short"]] as const;
+  const model = (role: "observer" | "reflector", next: string) => {
+    const picked = next === DEFAULT ? null : next;
+    change({ op: "model", ...read.learning.chosen, [role]: picked }).then(() => toast(picked === null ? "Connect picks Brain's model." : `Brain uses ${picked}.`), (error: unknown) => toast(said(error)));
   };
   const sessions = async (project: string, enabled: boolean) => {
     setSavingProject(true);
@@ -68,6 +74,24 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
                 ))}
               </div>
             )}
+          </section>
+          <section>
+            <h2>Models</h2>
+            <p className="line">Default uses the model you use most on your plan, else the cheapest model that passes Brain's check.</p>
+            <div className="list">
+              {ROLES.map(([role, name, does]) => (
+                <div key={role} className="set">
+                  <span>{name}<small>{`${does}. Now ${read.learning[role] ?? "none yet"}.`}</small></span>
+                  <Select value={read.learning.chosen[role] ?? DEFAULT} onValueChange={(next) => model(role, next)}>
+                    <SelectTrigger className="sel" aria-label={`Model that ${name.toLowerCase()}`}><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={DEFAULT}>Default</SelectItem>
+                      {[...new Set([...read.learning.models, read.learning.chosen[role] ?? DEFAULT])].filter((id) => id !== DEFAULT).map((id) => <SelectItem key={id} value={id}>{id}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ))}
+            </div>
           </section>
           <section>
             <h2>Read past sessions</h2>

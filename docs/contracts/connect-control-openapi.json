@@ -1355,6 +1355,39 @@
           {
             "type": "object",
             "required": [
+              "op",
+              "observer",
+              "reflector"
+            ],
+            "properties": {
+              "op": {
+                "const": "model"
+              },
+              "observer": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "reflector": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "op"
             ],
             "properties": {

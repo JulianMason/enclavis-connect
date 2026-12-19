@@ -9,6 +9,7 @@ import { fingerprints, forgottenEvidence, identifierKeys, locationKeys, markEras
 import { importSession } from "../agents/session-import.js";
 import { sharedSession, type SharedStage } from "../agents/shared-session.js";
 import { sessionSettings, setSessionReading } from "../agents/session-settings.js";
+import { memoryServable } from "../agents/memory-models.js";
 import { memorySpentToday, observeTokens, reflectTokens } from "../agents/memory-runner.js";
 import { memoryAgentId } from "../persistence/memory-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -57,7 +58,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   const added = counted(items.flatMap((item) => item.agents.map((agent) => agent.agentId)));
   const attached = (database.prepare("SELECT DISTINCT agent_id FROM attachments WHERE lifecycle_state = 'attached'").all() as { agent_id: string }[]).map((row) => row.agent_id);
   // SAFETY: the one row of memory_state.
-  const state = database.prepare("SELECT observer_model, reflector_model, backoff_until, last_error_kind FROM memory_state WHERE singleton = 1").get() as { observer_model: string | null; reflector_model: string | null; backoff_until: string | null; last_error_kind: string | null };
+  const state = database.prepare("SELECT observer_model, reflector_model, chosen_observer, chosen_reflector, backoff_until, last_error_kind FROM memory_state WHERE singleton = 1").get() as { observer_model: string | null; reflector_model: string | null; chosen_observer: string | null; chosen_reflector: string | null; backoff_until: string | null; last_error_kind: string | null };
   const now = new Date();
   const pausedUntil = state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null;
   return {
@@ -71,12 +72,16 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
     spend: { limitCents: trustAmount(database, "memory_spend") ?? null, spentTodayCents: memorySpentToday(database, now) },
     learning: {
       observer: state.observer_model, reflector: state.reflector_model,
+      chosen: { observer: state.chosen_observer, reflector: state.chosen_reflector },
+      models: servableModels(database),
       pausedUntil,
       problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind, pausedUntil !== null),
     },
     backfill: readBackfill(database, (agentId) => agentLabelFor(snapshot, agentId), reflectTokens, backfill),
   };
 };
+
+const servableModels = (database: DatabaseSync): string[] => [...new Set(memoryServable(database).map((row) => row.operationKey))].sort();
 
 /* Erase matching copies too, including notes learned before fingerprints existed. */
 const forget = (database: DatabaseSync, itemId: number | undefined): number => {
@@ -113,7 +118,7 @@ const forget = (database: DatabaseSync, itemId: number | undefined): number => {
   } catch (error) { database.exec("ROLLBACK"); throw error; }
 };
 
-/** Brain's page: what it knows, and the owner's forget and mode choices. The spend limit is a Trust change. */
+/** Brain's page: what it knows, and the owner's forget, mode and model choices. The spend limit is a Trust change. */
 export const handleMemory = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess): Promise<CommandResponse | undefined> => {
   if (path !== "/memory/read" && path !== "/memory/change") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "memory_unavailable" }) };
@@ -140,6 +145,15 @@ export const handleMemory = async (path: string, raw: string, database: Database
   }
   if (change.op === "sessions") {
     if (!setSessionReading(database, change.project, change.enabled)) return { status: 409, body: JSON.stringify({ error: "session_project_changed" }) };
+    projectionChanged(database);
+    return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };
+  }
+  if (change.op === "model") {
+    const models = servableModels(database);
+    const unknown = [change.observer, change.reflector].find((model) => model !== null && !models.includes(model));
+    if (unknown !== undefined) return { status: 400, body: JSON.stringify({ error: "unknown_model", message: `Connect cannot serve the model ${unknown}. Pick one of the models Brain lists.` }) };
+    // The pick runs again on Brain's next turn; a chosen model shows at once.
+    database.prepare("UPDATE memory_state SET chosen_observer = ?, chosen_reflector = ?, observer_model = coalesce(?, observer_model), reflector_model = coalesce(?, reflector_model), catalogue_revision = NULL WHERE singleton = 1").run(change.observer, change.reflector, change.observer, change.reflector);
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };
   }
