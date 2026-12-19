@@ -127,7 +127,7 @@ const maxReads = 4;
 const firstBackoffMs = 250;
 const lastBackoffMs = 15_000;
 const unreachable = "Your Mac is not reachable. Check that it is awake and that Connect is running on it.";
-const removedText = "This phone was removed from Connect on your Mac. Pair it again to use it.";
+const removedText = "This device was removed from Connect on your Mac. Pair it again to use it.";
 /** A Reset from the Mac may carry the JSON error an answer would: { error: { code, message } }. */
 const stoppedBy = (payload: Bytes): AnswerStopped => {
   const said = parseJson(fromUtf8(payload));

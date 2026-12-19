@@ -133,9 +133,9 @@ export const steps = [
   },
   {
     user: "Clicks Settings, then Remove on the phone and Remove again to confirm.",
-    see: "The Phone section lists the phone with Remove. After Remove neither Settings nor enclavis-connect devices list shows a phone.",
+    see: "The Phone section lists the phone with Remove. After Remove neither Settings nor enclavis-connect devices list shows a phone, and the phone says This phone was removed and to pair it again from Connect on the Mac.",
     run: async (ctx, state) => {
-      const { mac } = state;
+      const { mac, browser } = state;
       await mac.browser.click("Settings");
       await mac.browser.see("Phone remote", { name: "no-phone-section" });
       await mac.browser.evaluate(`document.querySelector("[data-find=set-phone]").scrollIntoView({ block: "start" })`);
@@ -152,7 +152,10 @@ export const steps = [
       if (await listed() > 0) fail("Settings still lists the phone after Remove.", await mac.browser.shot("still-paired"));
       const after = await ctx.check("devices-after", "enclavis-connect devices list");
       if (phones(after) !== 0) fail("Connect still lists a phone after Remove.", after.path);
-      return [...section, before.path, after.path, await mac.browser.shot("settings-removed")];
+      const told = await browser.see("This phone was removed", { timeoutMs: 45_000, name: "phone-not-told" });
+      const toldPath = ctx.save("phone-removed.txt", told);
+      if (!told.includes("Pair it again from Connect on your Mac.")) fail("The removed phone does not say how to pair again.", toldPath);
+      return [...section, before.path, after.path, await mac.browser.shot("settings-removed"), toldPath, ...await both(browser, "phone-removed")];
     },
   },
   {

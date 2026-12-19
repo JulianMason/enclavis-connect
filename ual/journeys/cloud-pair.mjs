@@ -55,7 +55,7 @@ const cloudCalls = async (ctx, name, dir, actionId, operation, input) => {
   const typed = await ctx.check(name, `node '${client}' call '${dir}' ${actionId} ${operation} '${JSON.stringify(input)}'`, [], { code: "any" });
   return { ...JSON.parse(typed.out.trim().split("\n").at(-1)), path: typed.path };
 };
-const removedText = "This phone was removed from Connect on your Mac. Pair it again to use it.";
+const removedText = "This device was removed from Connect on your Mac. Pair it again to use it.";
 const cloudForgets = async (ctx, name, dir) => {
   const typed = await ctx.check(name, `node '${client}' forget '${dir}'`, [], { code: "any" });
   return { ...JSON.parse(typed.out.trim().split("\n").at(-1)), path: typed.path };

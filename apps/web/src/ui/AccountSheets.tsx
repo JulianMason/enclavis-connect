@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { ago, lastPart, plural, proposalTitle, type RoomWakeProposal } from "./RoomWakeRows";
 import { Face } from "./Cluster";
@@ -23,11 +24,11 @@ const usePrimary = <T extends HTMLElement>(ready = true) => {
 };
 
 /** Asks once before something is taken away. Enter confirms, Escape keeps it. */
-/** The keep button closes the sheet unless onKeep says what it does instead. */
+/** The keep button closes the sheet unless onKeep says what it does instead. It opens on the page body, so no panel it is asked from holds it under the header. */
 export function Confirm({ title, say, act, keep = "Keep it", onConfirm, onClose, onKeep, children }: { title: string; say: string; act: string; keep?: string; onConfirm: () => unknown; onClose: () => void; onKeep?: () => void; children?: ReactNode }) {
   const primary = usePrimary<HTMLButtonElement>();
   const { working, once } = useOnce();
-  return (
+  return createPortal(
     <Sheet label={title} onClose={onClose}>
       <div className="panel acct-confirm">
         <div className="body-top"><h3>{title}</h3></div>
@@ -38,7 +39,8 @@ export function Confirm({ title, say, act, keep = "Keep it", onConfirm, onClose,
           <button type="button" className="pill" disabled={working} onClick={onKeep ?? onClose}>{keep}</button>
         </div>
       </div>
-    </Sheet>
+    </Sheet>,
+    document.body,
   );
 }
 

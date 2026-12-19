@@ -52,7 +52,7 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
     catch (error) { toast(said(error)); }
   };
 
-  if (wiping) return createPortal(<Confirm title="Forget everything" say={`Brain forgets ${read.items.length === 1 ? "the one thing" : `all ${read.items.length.toLocaleString("en-GB")} things`} it knows. Your agents' sessions stay as they are, and Brain starts learning again from new work.`} act="Forget everything" keep="Keep it" onConfirm={wipe} onClose={() => setWiping(false)} />, document.body);
+  if (wiping) return <Confirm title="Forget everything" say={`Brain forgets ${read.items.length === 1 ? "the one thing" : `all ${read.items.length.toLocaleString("en-GB")} things`} it knows. Your agents' sessions stay as they are, and Brain starts learning again from new work.`} act="Forget everything" keep="Keep it" onConfirm={wipe} onClose={() => setWiping(false)} />;
   return createPortal(
     <Sheet label="Brain settings" onClose={onClose}>
       <div className="panel acct-sheet brain-sheet">

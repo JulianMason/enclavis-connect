@@ -152,19 +152,25 @@ const readsAll = async (ctx, state, tag) => {
   return [trust.path, connections.path, catalogue.path, preview.path, approvals.path, notices.path, refused.path, kept];
 };
 
-/** Presses the button with these words in the Settings row that names the device. */
-const pressInRow = async (browser, row, words) => {
+/** Scrolls the button the expression finds to the middle of the window and presses it with a real mouse. */
+const pressFound = async (browser, found, what) => {
   const box = await browser.evaluate(`(() => {
-    const line = [...document.querySelectorAll("[data-find=set-phone] .changed")].find((each) => each.innerText.includes(${JSON.stringify(row)}));
-    const button = line && [...line.querySelectorAll("button")].find((each) => each.innerText.trim() === ${JSON.stringify(words)});
+    const button = ${found};
     if (!button) return null; button.scrollIntoView({ block: "center" });
     const box = button.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   })()`);
-  if (!box) fail(`Settings has no ${words} on the ${row} line.`, await browser.shot("no-row-button"));
+  if (!box) fail(`The window has no ${what}.`, await browser.shot("no-button"));
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
   await pause(300);
 };
-/** Where a sheet's title sits: its box, the page header's bottom, the viewport, and whether the title is what shows at its centre. */
+/** Presses the button with these words in the Settings row that names the device. */
+const pressInRow = (browser, row, words) => pressFound(browser, `(() => {
+  const line = [...document.querySelectorAll("[data-find=set-phone] .changed")].find((each) => each.innerText.includes(${JSON.stringify(row)}));
+  return line && [...line.querySelectorAll("button")].find((each) => each.innerText.trim() === ${JSON.stringify(words)});
+})()`, `${words} on the ${row} line`);
+/** Presses the control with this accessible name. */
+const pressNamed = (browser, name) => pressFound(browser, `document.querySelector(${JSON.stringify(`[aria-label="${name}"]`)})`, name);
+/** Where a sheet sits: its title's box, the page header's bottom, the viewport, whether the title is what shows at its centre, and the box its scrim covers. */
 const sheetPlace = (browser, title) => browser.evaluate(`(() => {
   const dialog = [...document.querySelectorAll("[role=dialog]")].find((each) => each.getAttribute("aria-label") === ${JSON.stringify(title)});
   const heading = dialog && [...dialog.querySelectorAll("h3")].find((each) => each.innerText.trim() === ${JSON.stringify(title)});
@@ -172,7 +178,8 @@ const sheetPlace = (browser, title) => browser.evaluate(`(() => {
   if (!heading || !head) return null;
   const box = heading.getBoundingClientRect();
   const atCentre = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-  return { title: [box.top, box.bottom, box.left, box.right].map(Math.round), header: Math.round(head.getBoundingClientRect().bottom), viewport: [innerWidth, innerHeight], onTop: heading.contains(atCentre) };
+  const scrim = dialog.closest(".sheet-scrim").getBoundingClientRect();
+  return { title: [box.top, box.bottom, box.left, box.right].map(Math.round), header: Math.round(head.getBoundingClientRect().bottom), viewport: [innerWidth, innerHeight], onTop: heading.contains(atCentre), scrim: [scrim.top, scrim.bottom, scrim.left, scrim.right].map(Math.round) };
 })()`);
 
 export const steps = [
@@ -429,30 +436,40 @@ export const steps = [
     },
   },
   {
-    user: "The owner opens Settings in the Connect window, scrolls to the Phone section, clicks Remove on the Enclavis web line, then Keep it. Then clicks the Phone remote switch, then Keep it.",
-    see: "Each sheet opens over the page with its title, Remove Enclavis web? and Turn off the phone remote?, fully on screen, below the page header and not covered. Keep it changes nothing. Before the fix both sheets opened under the header with the title cut off.",
+    user: "The owner opens Settings in the Connect window, scrolls to the Phone section, clicks Remove on the Enclavis web line, then Keep it, and the Phone remote switch, then Keep it. Then on Permissions clicks the switch Ask on scheduled runs, then Keep it. Then on Models clicks Revoke on Usage laptop, then Keep it.",
+    see: "Each sheet opens over the whole window with its title fully on screen, below the page header and not covered: Remove Enclavis web?, Turn off the phone remote?, Turn off Ask on scheduled runs and Revoke Usage laptop?. Keep it changes nothing.",
     run: async (ctx, state) => {
       state.win = { browser: await openBrowser(ctx, { profile: join(ctx.dir, "window-profile"), log: join(ctx.dir, "window-browser.log") }) };
       const link = await openWindow(ctx, state.win);
       const { browser } = state.win;
-      await browser.click("Settings");
-      await browser.see("Phone remote", { name: "win-no-phone-section" });
-      await browser.see("Enclavis web", { name: "win-no-web-line" });
+      const ask = "Ask on scheduled runs";
+      const sheets = [
+        { page: "Settings", ready: "Enclavis web", title: "Remove Enclavis web?", open: () => pressInRow(browser, "Enclavis web", "Remove") },
+        { page: "Settings", ready: "Enclavis web", title: "Turn off the phone remote?", open: () => browser.click("Phone remote") },
+        { page: "Permissions", ready: ask, title: `Turn off ${ask}`, open: () => pressNamed(browser, `${ask} for every harness`) },
+        { page: "Models", ready: "Usage laptop", title: "Revoke Usage laptop?", open: () => pressNamed(browser, "Revoke Usage laptop") },
+      ];
       const paths = [link];
-      for (const [title, open] of [["Remove Enclavis web?", () => pressInRow(browser, "Enclavis web", "Remove")], ["Turn off the phone remote?", () => browser.click("Phone remote")]]) {
-        await browser.evaluate(`document.querySelector("[data-find=set-phone]").scrollIntoView({ block: "end" })`);
+      const wrong = [];
+      for (const { page, ready, title, open } of sheets) {
+        await browser.click(page);
+        await browser.see(ready, { name: `win-no-${page.toLowerCase()}`, timeoutMs: 30_000 });
+        await pause(600);
         await open();
         await browser.see(title, { name: "win-no-sheet" });
         await pause(800);
         const place = await sheetPlace(browser, title);
-        const shot = await browser.shot(`sheet-${title.split(" ")[0].toLowerCase()}`);
-        const said = ctx.save(`sheet-${title.split(" ")[0].toLowerCase()}.json`, JSON.stringify({ title, ...place }, null, 2));
+        const name = `sheet-${title.toLowerCase().replace(/\W+/g, "-").replace(/-$/, "")}`;
+        const shot = await browser.shot(name);
+        const said = ctx.save(`${name}.json`, JSON.stringify({ page, title, ...place }, null, 2));
         paths.push(shot, said);
         const [top, bottom, left, right] = place?.title ?? [];
-        if (!place || !place.onTop || top < place.header || bottom > place.viewport[1] || left < 0 || right > place.viewport[0]) fail(`The ${title} sheet's title is not fully on screen below the header.`, said, shot);
+        const whole = place && place.scrim.join() === [0, place.viewport[1], 0, place.viewport[0]].join();
+        if (!place || !place.onTop || !whole || top < place.header || bottom > place.viewport[1] || left < 0 || right > place.viewport[0]) wrong.push(`${page}: ${title}`);
         await browser.click("Keep it");
         await pause(400);
       }
+      if (wrong.length) fail(`These sheets do not cover the window with the title on screen below the header: ${wrong.join("; ")}.`, ...paths);
       return paths;
     },
   },
