@@ -5,10 +5,11 @@
 // Enclavis web does. Journeys 1 to 7 hold the window seat with a stand in that passes Connect's peer
 // check. Journeys 8, 4 and 9 run the desktop presence-stub build, which never asks macOS: it logs to
 // companion.log and notify-stub.log, and takes presses from files. The fresh order step runs it on new
-// data folders of its own, to show Connect claims a folder the app wrote into first. The last seven steps
+// data folders of its own, to show Connect claims a folder the app wrote into first. The last eight steps
 // run the install script's open step over a running app, ask for the code in a window that is still
 // loading and twice in a loaded one, set up the computer from the menu, count the linked devices, log a
-// failed start on a data folder not made yet, and log why a stalled Connect restarts.
+// failed start on a data folder not made yet, restart a Connect stalled idle and log why, and keep a
+// Connect stalled busy until a ceiling.
 // Build it first: cargo build --features presence-stub in apps/desktop/src-tauri.
 import { execFile, spawn } from "node:child_process";
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -170,6 +171,48 @@ const closeBrowser = async (browser, profile) => {
   await browser.root.send("Browser.close");
   const running = async () => (await new Promise((done) => execFile("/bin/ps", ["-U", String(process.getuid()), "-ww", "-o", "command="], (_, out) => done(out ?? "")))).includes(`--user-data-dir=${profile}`);
   if (await until(async () => !await running(), 10_000) === undefined) fail(`The browser on ${profile} did not close.`);
+};
+
+// The health watch's ceiling for a Connect still at work, shortened for the stall steps.
+const ceiling = 75;
+/**
+ * A scratch Connect runs and answers, the app starts beside it with --companion, then Connect stalls: idle with
+ * SIGSTOP, or busy with SIGUSR2, which a preload in Connect turns into a CPU loop on its event loop. The restart
+ * program beside the app is a stand in, since the real one asks launchd: it kills the stalled Connect and starts
+ * the real one again. Fails unless companion.log says why Connect restarted and how, and Connect answers after.
+ */
+const stall = async (ctx, name, busy) => {
+  const place = await freshPlace(ctx, name);
+  const spin = join(ctx.dir, `${name}-spin.cjs`);
+  writeFileSync(spin, "process.on(\"SIGUSR2\", () => { for (const end = Date.now() + 600_000; Date.now() < end;); });\n");
+  const daemon = own(ctx, ctx.env.ENCLAVIS_CONNECT_SIDECAR, [], busy ? { ...place.env, NODE_OPTIONS: `--require ${spin}` } : place.env, place.log);
+  if (await until(() => read(place.log).includes("connectd ready"), 30_000) === undefined) fail("The scratch Connect did not start.", ctx.save(`${name}-connectd.log`, read(place.log)));
+  const folder = `${name}w`;
+  const exe = appCopy(ctx, folder, false);
+  const ran = join(ctx.dir, folder, "connectd-ran.log");
+  const again = join(ctx.dir, folder, "again.pid");
+  writeFileSync(join(ctx.dir, folder, "connectd"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(ran)}\n[ "$2" = restart ] || exit 0\nkill -KILL ${daemon.pid}\nunset ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR\nENCLAVIS_CONNECT_SIDECAR=${JSON.stringify(ctx.env.ENCLAVIS_CONNECT_SIDECAR)} nohup ${JSON.stringify(ctx.env.ENCLAVIS_CONNECT_SIDECAR)} </dev/null >> ${JSON.stringify(place.log)} 2>&1 &\necho $! > ${JSON.stringify(again)}\ni=0; while [ "$(grep -c 'connectd ready' ${JSON.stringify(place.log)})" -lt 2 ] && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done\n`, { mode: 0o755 });
+  ctx.onStop(() => { const pid = Number(read(again)); if (pid > 0) try { process.kill(pid, "SIGKILL"); } catch {} });
+  const app = own(ctx, exe, [`--c0-data-dir=${place.data}`, `--c0-socket=${join(place.data, "connectd.sock")}`, "--companion", origin], { ...place.env, ENCLAVIS_CONNECT_TEST_SILENT_CEILING_SECONDS: String(ceiling) }, join(ctx.dir, `${name}-desktop.log`));
+  await until(() => read(ran).includes("lifecycle start"), 30_000);
+  await pause(6_000);
+  daemon.kill(busy ? "SIGUSR2" : "SIGSTOP");
+  const stopped = Date.now();
+  const log = () => read(join(place.data, "companion.log"));
+  const restarted = await until(() => log().includes("so it restarts"), (ceiling + 60) * 1000);
+  const took = Math.round((Date.now() - stopped) / 1000);
+  const ended = restarted && await until(() => /The restart after silence \w+ in [\d.]+ s/.test(log()), 90_000);
+  const status = await ctx.check(`${name}-status`, "enclavis-connect status", [], { env: place.env, code: "any", timeoutMs: 20_000 });
+  const appEnded = await end(app);
+  const pid = Number(read(again));
+  if (pid > 0) try { process.kill(pid, "SIGTERM"); } catch {}
+  const companion = ctx.save(`${name}-companion.log`, log());
+  const facts = ctx.save(`${name}.txt`, `stalled with ${busy ? "SIGUSR2, a CPU loop" : "SIGSTOP"}; ceiling ${ceiling} s\n${restarted ? "restart line" : "no restart line"} ${took} s after the stall\nrestart program ran: ${read(ran).trim()}\napp ended: ${appEnded}\n--- desktop log\n${read(join(ctx.dir, `${name}-desktop.log`)).slice(-3_000)}`);
+  const evidence = [companion, facts, status.path];
+  if (!ended) fail("companion.log does not say how the restart after silence ended.", ...evidence);
+  if (!/restarts: \d+ health probes in a row had no answer, the last because .+; (\d+ s since its last answer|no answer in the \d+ s)/.test(log())) fail("companion.log does not say why Connect restarted.", ...evidence);
+  if (!read(ran).includes("lifecycle restart") || !log().includes("The restart after silence finished") || status.code !== 0) fail("The restart did not run, or Connect does not answer after it.", ...evidence);
+  return { text: log(), took, evidence };
 };
 
 export const beforeStart = (ctx, state) => {
@@ -643,36 +686,22 @@ export const steps = [
     },
   },
   {
-    user: `Connect stalls. A scratch Connect runs and answers, the app starts beside it with --companion ${origin}, then Connect is stopped with SIGSTOP, so its socket takes calls and never answers.`,
-    see: "After 30 s of silence the app's health watch restarts Connect and companion.log says why: the probe count, the last probe's error and the seconds since the last answer, then how the restart ended and how long it took. Connect answers again (control). Before the fix companion.log was silent and the reason went only to stderr. The restart program beside the app is a stand in, since the real one asks launchd: it kills the stalled Connect and starts the real one again.",
+    user: `Connect stalls idle. A scratch Connect runs and answers, the app starts beside it with --companion ${origin}, then Connect is stopped with SIGSTOP, so its socket takes calls and never answers, and it uses no CPU.`,
+    see: `After 30 s of silence the app's health watch restarts Connect, before the ${ceiling} s ceiling, and companion.log says why: the probe count, the last probe's error and the seconds since the last answer, then how the restart ended and how long it took. Connect answers again (control). No line says Connect is busy.`,
     run: async (ctx) => {
-      const place = await freshPlace(ctx, "hs");
-      const daemon = own(ctx, ctx.env.ENCLAVIS_CONNECT_SIDECAR, [], place.env, place.log);
-      if (await until(() => read(place.log).includes("connectd ready"), 30_000) === undefined) fail("The scratch Connect did not start.", ctx.save("stall-connectd.log", read(place.log)));
-      const exe = appCopy(ctx, "hw", false);
-      const ran = join(ctx.dir, "hw", "connectd-ran.log");
-      const again = join(ctx.dir, "hw", "again.pid");
-      writeFileSync(join(ctx.dir, "hw", "connectd"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(ran)}\n[ "$2" = restart ] || exit 0\nkill -KILL ${daemon.pid}\nunset ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR\nENCLAVIS_CONNECT_SIDECAR=${JSON.stringify(ctx.env.ENCLAVIS_CONNECT_SIDECAR)} nohup ${JSON.stringify(ctx.env.ENCLAVIS_CONNECT_SIDECAR)} </dev/null >> ${JSON.stringify(place.log)} 2>&1 &\necho $! > ${JSON.stringify(again)}\ni=0; while [ "$(grep -c 'connectd ready' ${JSON.stringify(place.log)})" -lt 2 ] && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done\n`, { mode: 0o755 });
-      ctx.onStop(() => { const pid = Number(read(again)); if (pid > 0) try { process.kill(pid, "SIGKILL"); } catch {} });
-      const app = own(ctx, exe, [`--c0-data-dir=${place.data}`, `--c0-socket=${join(place.data, "connectd.sock")}`, "--companion", origin], place.env, join(ctx.dir, "hs-desktop.log"));
-      await until(() => read(ran).includes("lifecycle start"), 30_000);
-      await pause(6_000);
-      daemon.kill("SIGSTOP");
-      const stopped = Date.now();
-      const log = () => read(join(place.data, "companion.log"));
-      const ended = await until(() => /The restart after silence \w+ in [\d.]+ s/.test(log()), 90_000);
-      const took = Math.round((Date.now() - stopped) / 1000);
-      const status = await ctx.check("stall-status", "enclavis-connect status", [], { env: place.env, code: "any", timeoutMs: 20_000 });
-      const appEnded = await end(app);
-      const pid = Number(read(again));
-      if (pid > 0) try { process.kill(pid, "SIGTERM"); } catch {}
-      const companion = ctx.save("stall-companion.log", log());
-      const facts = ctx.save("stall.txt", `stopped for ${took} s before the restart line\nrestart program ran: ${read(ran).trim()}\napp ended: ${appEnded}\n--- desktop log\n${read(join(ctx.dir, "hs-desktop.log")).slice(-3_000)}`);
-      const evidence = [companion, facts, status.path];
-      if (!ended) fail("companion.log does not say how the restart after silence ended.", evidence);
-      if (!/restarts: \d+ health probes in a row had no answer, the last because .+; (\d+ s since its last answer|no answer in the \d+ s)/.test(log())) fail("companion.log does not say why Connect restarted.", evidence);
-      if (!read(ran).includes("lifecycle restart") || !log().includes("The restart after silence finished") || status.code !== 0) fail("The restart did not run, or Connect does not answer after it.", evidence);
-      return evidence;
+      const idle = await stall(ctx, "hs", false);
+      if (idle.text.includes("busy, not restarting") || idle.took >= ceiling) fail("A stopped Connect was taken as busy, or it restarted only at the ceiling.", ...idle.evidence);
+      return idle.evidence;
+    },
+  },
+  {
+    user: `Connect stalls busy. As before, but Connect gets SIGUSR2, which a preload turns into a CPU loop on its event loop, as a long sqlite job does. ENCLAVIS_CONNECT_TEST_SILENT_CEILING_SECONDS sets the app's ceiling to ${ceiling} s.`,
+    see: `From 30 s of silence companion.log says connectd is busy, not restarting, with the CPU seconds, and Connect does not restart before the ${ceiling} s ceiling. At the ceiling it restarts anyway, and Connect answers again (control). Before the fix a busy Connect restarted after 30 s of silence: on 2816a1ac8 the restart line came 39 s after the stall, with no busy line.`,
+    run: async (ctx) => {
+      const busy = await stall(ctx, "hb", true);
+      const first = busy.text.indexOf("connectd is busy, not restarting");
+      if (first < 0 || first > busy.text.indexOf("so it restarts") || busy.took < ceiling) fail("A busy Connect restarted before the ceiling, or companion.log does not say it was busy.", ...busy.evidence);
+      return busy.evidence;
     },
   },
 ];

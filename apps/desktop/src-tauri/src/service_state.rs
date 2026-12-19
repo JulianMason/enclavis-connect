@@ -41,7 +41,7 @@ pub(crate) fn run_lifecycle(app: &AppHandle, action: &str) -> Result<(), String>
 /// Why it restarted, how it ended and how long it took go to the app's log, since stderr is lost from Finder.
 pub(crate) fn restart_silent_service(app: &AppHandle, why: &str) {
     let _turn = match TURN.try_lock() { Ok(turn) => turn, Err(TryLockError::Poisoned(turn)) => turn.into_inner(), Err(TryLockError::WouldBlock) => return };
-    app_log(&format!("Connect ran but did not answer for {} s, so it restarts: {why}", super::health_watch::SILENT_LIMIT.as_secs()));
+    app_log(&format!("Connect ran but did not answer, so it restarts: {why}"));
     let began = Instant::now();
     let ended = if change(app, "restart", None).is_ok() { "finished" } else { "failed" };
     app_log(&format!("The restart after silence {ended} in {:.1} s", began.elapsed().as_secs_f64()));
@@ -66,7 +66,7 @@ fn log_failure(action: &str, error: &str) {
     app_log(&format!("{action} failed: {why}"));
 }
 
-fn app_log(line: &str) { crate::notify::log_to(if crate::companion::on() { "companion.log" } else { "notify.log" }, line); }
+pub(crate) fn app_log(line: &str) { crate::notify::log_to(if crate::companion::on() { "companion.log" } else { "notify.log" }, line); }
 
 /// A lifecycle change from the window. It runs off the main thread, so the window keeps drawing.
 #[tauri::command]
