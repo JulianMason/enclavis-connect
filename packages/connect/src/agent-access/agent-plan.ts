@@ -255,7 +255,9 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     // helper's arguments it read at start, and they then stay true. A harness
     // that needs repair gets a new generation, so only full checks clear it.
     // So does a harness put back after a later generation failed: that number is spent.
-    const keepsPass = command.kind === "repair" && command.newPass !== true && live?.lifecycleState === "attached" && adapter.attachmentCredentialLeaf !== undefined && credentials !== undefined && live.verifierDigest !== undefined
+    // So does a harness now found at another path: Connect hands a pass only to the program its row names.
+    const moved = live !== undefined && installation.binaryPath !== live.binaryPath;
+    const keepsPass = command.kind === "repair" && command.newPass !== true && !moved && live?.lifecycleState === "attached" && adapter.attachmentCredentialLeaf !== undefined && credentials !== undefined && live.verifierDigest !== undefined
       && lastAttachmentGeneration(database, command.agentId) === live.generation
       && !attachmentRepairRequired(database, live.attachmentId, live.generation)
       && selectedToolkitId === live.toolkitId && surface.modelKey === live.credentialModelKey && surface.toolKey === live.credentialToolKey
@@ -279,8 +281,9 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       // longer matches the exact bytes Connect recorded as its own.
       const current = adapter.compileManagedFragment(installation, kept.bytes, { ...surface, credentialLeaf: credentialLeafFor(adapter, live!.generation) }, live!.generation);
       // Lines that already match still need writing again when the agent keeps a sign in that Repair must clear,
-      // when an earlier repair ended with lines nothing checked, or when the harness's running copy turned Connect off.
-      if (current === undefined || (command.kind !== "repair" || command.newPass !== true) && (sourceDigest(current.bytes) === expectedSourceDigest && !attachmentRepairRequired(database, live!.attachmentId, live!.generation) && await adapter.heldToolLogin?.(installation, source) === undefined && (command.kind !== "repair" || await harnessFailing(adapter, installation) === undefined))) return { reason: "conflict" };
+      // when an earlier repair ended with lines nothing checked, when the harness's running copy turned Connect off,
+      // or when the harness now runs from another path.
+      if (current === undefined || (command.kind !== "repair" || command.newPass !== true) && !moved && (sourceDigest(current.bytes) === expectedSourceDigest && !attachmentRepairRequired(database, live!.attachmentId, live!.generation) && await adapter.heldToolLogin?.(installation, source) === undefined && (command.kind !== "repair" || await harnessFailing(adapter, installation) === undefined))) return { reason: "conflict" };
       repairBaseline = kept;
       restoreAfterApply = kept;
       fragment = adapter.compileManagedFragment(installation, kept.bytes, plannedSurface, live!.generation);

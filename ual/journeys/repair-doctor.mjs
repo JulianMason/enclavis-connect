@@ -1,9 +1,12 @@
 // Repair doctor: when a Repair's own steps fail, Connect asks the owner's model for one fix from a short list.
 // The model reads a bundle with every key, email and home folder path taken out. The owner sees the proposal in the
 // Repair window, presses Apply, and Connect repairs and tests again. The same failure becomes a problem report.
-// A repair that passes asks no model, nor does one whose cause Connect already knows. Without a delegation the model
-// is the loopback stand in with a scripted doctor answer. With UAL_DELEGATION_FILE set, Connect's model is the owner's own, through a relay that keeps what it is sent,
-// nothing scripts it, and the repair fails for a real cause Connect does not name: OpenCode now runs from another folder.
+// A repair that passes asks no model, nor does one whose cause Connect already knows. OpenCode moved to another folder
+// is a cause Connect repairs by itself, with a new pass. The doctor's failure is made up: a tool test answered without
+// the tool, so this tests the doctor's own path, not a cause from the world. Without a delegation the model is the
+// loopback stand in, which also answers as the doctor from a script. With UAL_DELEGATION_FILE set, Connect's model is
+// the owner's own, through a relay that keeps what it is sent. The relay takes the tools out of the tool test, and
+// nothing scripts the doctor's answer.
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, request as forward } from "node:http";
 import { dirname, join } from "node:path";
@@ -59,16 +62,16 @@ const editDuringTests = (ctx, state, name) => {
 };
 
 /**
- * The owner installs OpenCode again in ~/.local/bin and takes out the copy Connect found first. Connect finds the new
- * copy, but the pass a repair keeps still names the old one, so Connect refuses that pass. Only a new pass gets past it.
+ * The owner installs OpenCode again in another folder of their home and takes out the copy Connect found. Connect
+ * hands a pass only to the program its record names, so a repair gives the new copy a new pass.
  */
-const moveOpenCode = (ctx, name) => {
-  const found = join(ctx.bin, "opencode");
-  const moved = join(ctx.home, ".local/bin/opencode");
+const moveOpenCode = (ctx, name, from, to) => {
+  const found = join(from, "opencode");
+  const moved = join(ctx.home, to, "opencode");
   mkdirSync(dirname(moved), { recursive: true, mode: 0o700 });
   symlinkSync(readlinkSync(found), moved);
   unlinkSync(found);
-  return ctx.save(`${name}.txt`, "OpenCode now runs from ~/.local/bin. The copy Connect found first is gone.\n");
+  return ctx.save(`${name}.txt`, `OpenCode now runs from ~/${to}. The copy Connect found is gone.\n`);
 };
 
 /** Connect's log from here on: how often it refused the pass OpenCode asked for. */
@@ -112,7 +115,7 @@ const grepBundle = (ctx, state) => {
   if (Object.values(found).some(Boolean)) fail("The doctor request still holds a planted value, a home folder path or a Connect pass.", path, saved);
   if (!control["the planted key"] || !control["the planted email"] || !control["the scratch home path"]) fail("The grep did not find the planted values in what Connect read, so it proves nothing.", saved);
   if (marks.length < 3) fail("The bundle lacks a mark for the key, the email or the path, so a planted value never reached it.", path, saved);
-  for (const part of ["HARNESS: OpenCode", "CANARIES:", "model: failed", "SETTINGS_DIFF:", "ERRORS:"]) if (!bundle.includes(part)) fail(`The doctor bundle has no "${part}".`, path);
+  for (const part of ["HARNESS: OpenCode", "CANARIES:", "tool: failed", "SETTINGS_DIFF:", "ERRORS:"]) if (!bundle.includes(part)) fail(`The doctor bundle has no "${part}".`, path);
   return [path, saved];
 };
 
@@ -132,6 +135,58 @@ const repairPasses = [
       const calls = ctx.save("doctor-calls-after-pass.txt", `model calls: ${state.model.calls.length}\nmodel calls with the doctor skill: ${doctorCalls(state).length}\n`);
       if (report.doctor !== undefined || doctorCalls(state).length > 0) fail("A repair that passed still asked the doctor.", path, calls);
       return [...repair.paths, path, calls];
+    },
+  },
+];
+
+/** OpenCode moved: Connect repairs it with a new pass, asks no model, and refuses no pass on the way. */
+const movedRepairs = [
+  {
+    setup: "The settings drift again. The owner installs OpenCode again in ~/.local/bin and takes out the copy Connect found first.",
+    run: async (ctx, state) => [drift(ctx, state, "drift-moved"), moveOpenCode(ctx, "opencode-moved", ctx.bin, ".local/bin")],
+  },
+  {
+    user: "Types enclavis-connect link, opens the link, skips the setup guide, opens Harnesses, clicks Repair, then Repair OpenCode.",
+    see: "\"Repaired. 6 of 6 steps done\": Connect gives the moved OpenCode a new pass and tests it. No model call carries the doctor skill, and Connect's log refuses no pass from the press on.",
+    run: async (ctx, state) => {
+      const link = await openWindow(ctx, state, { welcome: true });
+      await state.browser.click("Harnesses");
+      await state.browser.see("Needs attention", { name: "no-needs-attention-moved" });
+      await state.browser.click("Repair");
+      await state.browser.see("Repair OpenCode", { name: "no-repair-dialog-moved" });
+      const refused = refusalsFrom(ctx);
+      const before = doctorCalls(state).length;
+      await state.browser.click("Repair OpenCode");
+      await state.browser.see(/Repaired\. 6 of 6 steps done|Stopped at step \d\./, { timeoutMs: 300_000, name: "moved-not-ended" });
+      const shot = await state.browser.shot("moved-repaired");
+      await pause(5000);
+      const { count, path } = refused("moved-pass-refused");
+      const asked = doctorCalls(state).length - before;
+      const said = ctx.save("moved-repair.txt", `model calls with the doctor skill: ${asked}\nthe pass refused to OpenCode: ${count}\nthe Connect tools entry ${toolsAt(ctx) === state.toolsUrl ? "points" : "does NOT point"} at Connect\n`);
+      await state.browser.see("Repaired. 6 of 6 steps done", { timeoutMs: 1000, name: "moved-not-repaired" });
+      if (asked > 0 || count > 0) fail("Repairing the moved OpenCode asked the doctor or had its pass refused.", shot, path, said);
+      if (toolsAt(ctx) !== state.toolsUrl) fail("The repair said repaired, but the settings do not point the Connect tools entry at Connect.", shot, said);
+      await state.browser.click("Done");
+      return [link, shot, path, said];
+    },
+  },
+  {
+    setup: "The owner installs OpenCode again, now in ~/.cargo/bin, and takes out the copy in ~/.local/bin. The settings stay as Connect wrote them.",
+    run: async (ctx) => moveOpenCode(ctx, "opencode-moved-again", join(ctx.home, ".local/bin"), ".cargo/bin"),
+  },
+  {
+    user: "From the terminal: repairs OpenCode.",
+    see: "The result says applied, though Connect's lines in the settings already match: OpenCode runs from another folder, so it needs a new pass. No model call carries the doctor skill, and Connect's log refuses no pass.",
+    run: async (ctx, state) => {
+      const refused = refusalsFrom(ctx);
+      const before = doctorCalls(state).length;
+      const repair = await ctx.change("repair-moved-again", "agents.attach", { kind: "repair", agentId: "opencode" }, { timeoutMs: 300_000 });
+      await pause(5000);
+      const { count, path } = refused("moved-again-pass-refused");
+      const asked = doctorCalls(state).length - before;
+      if (repair.result.status !== "applied") fail(`The repair of OpenCode moved again was not applied: ${repair.result.reason ?? repair.result.status}.`, repair.paths);
+      if (asked > 0 || count > 0) fail("Repairing OpenCode moved again asked the doctor or had its pass refused.", ...repair.paths, path);
+      return [...repair.paths, path];
     },
   },
 ];
@@ -162,33 +217,32 @@ const scripted = [
     },
   },
   ...repairPasses,
+  ...movedRepairs,
   {
-    setup: "The settings drift again, with a planted key and email in the Connect tools address. The owner installs OpenCode again in ~/.local/bin and takes out the copy Connect found first. The doctor will propose a new pass.",
+    setup: "The settings drift again, with a planted key and email in the Connect tools address. The stand in model now answers the tool test without the tool: a made up failure, to test the doctor's own path. The doctor will propose a repair.",
     run: async (ctx, state) => {
-      state.doctorSays = JSON.stringify({ fix: "new_pass", why: "Connect refused the pass that OpenCode sent — a new pass lets OpenCode reach Connect again. \u{1F527}" });
-      return [drift(ctx, state, "drift-broken"), moveOpenCode(ctx, "opencode-moved")];
+      state.breakTools = true;
+      state.doctorSays = JSON.stringify({ fix: "repair", why: "OpenCode did not use the Connect tool in the test — testing again can pass once the model uses it. \u{1F527}" });
+      return drift(ctx, state, "drift-broken");
     },
   },
   {
-    user: "Types enclavis-connect link, opens the link, skips the setup guide, opens Harnesses, clicks Repair, then Repair OpenCode.",
-    see: "\"Stopped at step 4.\": the repair that keeps the pass fails, as Connect refuses that pass. Then \"Your model proposes a fix.\" with \"Give OpenCode a new pass, then test it again.\" and an Apply the fix button. The words have no dash and no emoji.",
+    user: "In the Connect window: opens Harnesses, clicks Repair, then Repair OpenCode.",
+    see: "\"Stopped at step 5.\", then \"Your model proposes a fix.\" with \"Repair OpenCode again.\" and an Apply the fix button. The words have no dash and no emoji.",
     run: async (ctx, state) => {
-      const link = await openWindow(ctx, state, { welcome: true });
       await state.browser.click("Harnesses");
       await state.browser.see("Needs attention", { name: "no-needs-attention" });
       await state.browser.click("Repair");
       await state.browser.see("Repair OpenCode", { name: "no-repair-dialog" });
-      const refused = refusalsFrom(ctx);
       const before = doctorCalls(state).length;
       await state.browser.click("Repair OpenCode");
-      await state.browser.see("Stopped at step 4.", { timeoutMs: 120_000, name: "not-stopped" });
-      const { count, path } = refused("pass-refused");
-      if (count === 0) fail("The repair stopped, but Connect never refused the pass OpenCode asked for.", path);
+      await state.browser.see("Stopped at step 5.", { timeoutMs: 120_000, name: "not-stopped" });
       await state.browser.see("Your model proposes a fix.", { timeoutMs: 60_000, name: "no-proposal" });
-      await state.browser.see("Give OpenCode a new pass, then test it again. Connect refused the pass that OpenCode sent, a new pass lets OpenCode reach Connect again.", { name: "no-plain-why" });
+      await state.browser.see("Repair OpenCode again. OpenCode did not use the Connect tool in the test, testing again can pass once the model uses it.", { name: "no-plain-why" });
       await state.browser.see("Apply the fix", { name: "no-apply" });
-      if (doctorCalls(state).length === before) fail("No model call carried the connect-doctor skill for this failure.", path);
-      return [link, path, await state.browser.shot("doctor-proposes")];
+      const shot = await state.browser.shot("doctor-proposes");
+      if (doctorCalls(state).length === before) fail("No model call carried the connect-doctor skill for this failure.", shot);
+      return shot;
     },
   },
   {
@@ -197,8 +251,12 @@ const scripted = [
     run: async (ctx, state) => grepBundle(ctx, state),
   },
   {
+    setup: "The stand in model uses the tool in the tool test again: the made up cause is gone.",
+    run: async (ctx, state) => { state.breakTools = false; return ctx.save("tools-fixed.txt", "tool test broken: false\n"); },
+  },
+  {
     user: "Clicks Apply the fix.",
-    see: "Connect runs the repair with a new pass and tests again: \"Repaired. 6 of 6 steps done\". The Connect tools entry points at Connect again.",
+    see: "Connect runs the repair again and tests again: \"Repaired. 6 of 6 steps done\". The Connect tools entry points at Connect again.",
     run: async (ctx, state) => {
       await state.browser.click("Apply the fix");
       await state.browser.see("Repaired. 6 of 6 steps done", { timeoutMs: 120_000, name: "not-repaired" });
@@ -209,7 +267,7 @@ const scripted = [
       return [shot, file];
     },
   },
-  reportStep(() => "new_pass"),
+  reportStep(() => "repair"),
   {
     setup: "The settings drift and the tool test breaks again. The doctor now answers with a fix that is not on the list.",
     run: async (ctx, state) => {
@@ -285,17 +343,19 @@ const scripted = [
 
 /**
  * Passes each call on to the installed Connect's model address as it came, the credential Connect holds included,
- * and keeps the body sent and the answer for the journey to read. It never keeps a header.
+ * and keeps the body sent and the answer for the journey to read. It never keeps a header. A call `untooled` picks
+ * goes on without its tools, so the model cannot use one.
  */
-const relay = (target) => new Promise((resolve) => {
+const relay = (target, untooled) => new Promise((resolve) => {
   const calls = []; const answers = new Map();
   const server = createServer((incoming, outgoing) => {
     const chunks = [];
     incoming.on("data", (chunk) => chunks.push(chunk));
     incoming.on("end", () => {
-      const raw = Buffer.concat(chunks);
+      let raw = Buffer.concat(chunks);
       let sent;
       try { sent = JSON.parse(raw.toString("utf8")); calls.push(sent); answers.set(sent, ""); } catch { sent = undefined; }
+      if (sent !== undefined && untooled(sent)) { delete sent.tools; delete sent.tool_choice; raw = Buffer.from(JSON.stringify(sent)); }
       const headers = { "content-length": raw.length };
       for (const name of ["authorization", "content-type", "accept"]) if (incoming.headers[name]) headers[name] = incoming.headers[name];
       const onward = forward(`${target}${incoming.url.replace(/^\/v1/, "")}`, { method: incoming.method, headers }, (answer) => {
@@ -318,7 +378,7 @@ const delegated = [
     setup: "Connect's model is the owner's own, through a delegation from the installed Connect. Connect has the Team notes tool service. OpenCode is attached, and passes the model and tool tests on that model.",
     run: async (ctx, state) => {
       state.fixtures = await startFixtures();
-      state.model = await relay(process.env.UAL_DELEGATION_URL);
+      state.model = await relay(process.env.UAL_DELEGATION_URL, (sent) => state.breakTools === true && !isDoctor(sent) && toolCheck.test(words((sent.messages ?? []).filter((message) => message.role === "user").at(-1)?.content)));
       ctx.onStop(() => Promise.all([state.fixtures.stop(), state.model.stop()]));
       const added = await connectPrivateSource(ctx, "add-model", {
         kind: "add_model", provider: "openai-compatible", endpoint: `${state.model.origin}/v1`, label: "Owner model", modelKey: delegatedModel,
@@ -333,26 +393,23 @@ const delegated = [
     },
   },
   ...repairPasses,
+  ...movedRepairs,
   {
-    setup: "The settings drift again, with a planted key and email in the Connect tools address. The owner installs OpenCode again in ~/.local/bin and takes out the copy Connect found first. Nothing scripts the model.",
-    run: async (ctx, state) => [drift(ctx, state, "drift-before-repair"), moveOpenCode(ctx, "opencode-moved")],
+    setup: "The settings drift again, with a planted key and email in the Connect tools address. The relay now sends the tool test to the owner's model without its tools: a made up failure, to test the doctor's own path. Nothing scripts the doctor's answer.",
+    run: async (ctx, state) => { state.breakTools = true; return drift(ctx, state, "drift-before-repair"); },
   },
   {
-    user: "Types enclavis-connect link, opens the link, skips the setup guide, opens Harnesses, clicks Repair, then Repair OpenCode.",
-    see: "\"Stopped at step 4.\", for real: Connect refuses the pass the repair keeps. Then the doctor's answer from the owner's model: a fix from the list, or no fix.",
+    user: "In the Connect window: opens Harnesses, clicks Repair, then Repair OpenCode.",
+    see: "\"Stopped at step 5.\", as the owner's model had no tool to use. Then the doctor's answer from the owner's model: a fix from the list, or no fix.",
     run: async (ctx, state) => {
-      const link = await openWindow(ctx, state, { welcome: true });
       await state.browser.click("Harnesses");
       await state.browser.see("Needs attention", { name: "no-needs-attention" });
       await state.browser.click("Repair");
       await state.browser.see("Repair OpenCode", { name: "no-repair-dialog" });
       const before = state.model.calls.length;
-      const refused = refusalsFrom(ctx);
       await state.browser.click("Repair OpenCode");
       state.stopped = /Stopped at step \d\./.exec(await state.browser.see(/Stopped at step \d\.|Repaired\./, { timeoutMs: 300_000, name: "not-stopped" }))?.[0];
-      const { count, path: refusals } = refused("pass-refused");
-      if (state.stopped === undefined) fail("The repair passed although OpenCode runs from another folder.", refusals);
-      if (count === 0) fail("The repair stopped, but Connect never refused the pass OpenCode asked for.", refusals);
+      if (state.stopped !== "Stopped at step 5.") fail(`The repair did not stop at the tool test: ${state.stopped ?? "it passed"}.`);
       const answered = () => state.model.calls.slice(before).filter(isDoctor).some((sent) => { try { return Boolean(JSON.parse(state.model.answers.get(sent))); } catch { return false; } });
       for (const until = Date.now() + 180_000; !answered() && Date.now() < until;) await pause(500);
       const shown = await state.browser.see(doctorEnded, { timeoutMs: 30_000, name: "no-doctor-answer" });
@@ -363,17 +420,21 @@ const delegated = [
       state.fix = shown.includes("Your model proposes a fix.") ? (shown.includes("Give OpenCode a new pass") ? "new_pass" : "repair") : "no_fix";
       const lines = shown.split("\n").map((each) => each.trim()).filter(Boolean);
       const line = lines[lines.findIndex((each) => /^Stopped at step \d\./.test(each)) - 1] ?? "";
-      const answer = ctx.save("doctor-answer.txt", `model: ${delegatedModel}\nmodel calls during the repair: ${state.model.calls.length - before}\nthe pass refused to OpenCode: ${count}\nthe repair: ${state.stopped}\nfix chosen: ${state.fix}\nthe model said: ${said}\nthe window says: ${line}\n`);
+      const answer = ctx.save("doctor-answer.txt", `model: ${delegatedModel}\nmodel calls during the repair: ${state.model.calls.length - before}\nthe repair: ${state.stopped}\nfix chosen: ${state.fix}\nthe model said: ${said}\nthe window says: ${line}\n`);
       if (Object.values(grep(ctx, said)).some(Boolean)) fail("The model's answer holds a planted value, a home folder path or a Connect pass.", answer);
       if (/did not answer|could not ask|has no model/.test(line)) fail("The owner's model gave the doctor no answer.", shot, answer);
       if (said === "") fail("The relay saw no answer to the doctor request.", answer);
-      return [link, refusals, shot, answer];
+      return [shot, answer];
     },
   },
   {
     user: "Reads what Connect sent to the model.",
     see: "The bundle holds the harness, the canaries with the failed step, the settings diff and the errors, with a mark where each planted value was. A grep of the whole request finds no planted key, no email, no home path and no Connect pass. The same grep finds all three in the drifted file and its path.",
     run: async (ctx, state) => grepBundle(ctx, state),
+  },
+  {
+    setup: "The relay sends the tool test with its tools again: the made up cause is gone.",
+    run: async (ctx, state) => { state.breakTools = false; return ctx.save("tools-fixed.txt", "tool test sent without tools: false\n"); },
   },
   {
     user: "Clicks Apply the fix, if the owner's model proposed one.",
