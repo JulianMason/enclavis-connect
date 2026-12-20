@@ -1,4 +1,5 @@
 import { mayCarryCredential, OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
+import { callGoogleTool, isGoogleToolRecipe } from "./google-tools.js";
 import type { ProtocolAdapter } from "./registry.js";
 import { addressRefusal, listedServerRoute, type Route, serverRefused, serverRoute } from "./server-route.js";
 
@@ -85,6 +86,7 @@ export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
     return { serverLabel, protocolVersion, tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
   callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => {
+    if (isGoogleToolRecipe(deliveryRecipe)) return await callGoogleTool(secret, operationKey, deliveryRecipe, input, budgetMs, context?.withdrawn);
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This Google Discovery catalogue entry has no valid durable delivery recipe; reconnect the source." };
     let route: Route;

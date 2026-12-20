@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 103 covered, 65 missing, 6 pending live evidence.
+Totals: 104 covered, 65 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -20,6 +20,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Pick the models Brain writes and shortens notes with, in Brain settings or the terminal, go back to the default, and a model Connect cannot serve is refused with a plain line | Brain settings, `control memory.change` | brain-sync | covered |
 | Pair the Enclavis team cloud as a cloud device: it pulls Brain's changes by cursor (pages, resume, reset, forget, forget all), sends the PA's turns once each, moves a member's items in once with no duplicates, never sees a private agent's or a Personal note, reaches nothing else, and stops on Remove. A phone reads Brain and forgets with no ask; a looser mode takes the window's yes. Brain says when it last synced | `devices pair --kind cloud`, Brain, `control memory.change` | brain-sync | covered |
 | Each use of a key or a leased token from Enclavis is kept with whose key, service, when, where, who ran it and the tool, never a value. The team cloud pages them by cursor; the member's web is refused. Activity says "Used Acme Books key from Enclavis" | `control activity.key_uses`, Activity | key-uses | covered |
+| Serve the Enclavis assistant's eight Google tools (mail_search, mail_read, mail_send, mail_archive, calendar_events, calendar_add, drive_search, drive_read) on a Google account the team cloud offers, with the cloud's descriptions, input schemas and answers, each call with only the leased token. The team cloud asks connect.status for the Google tools Connect serves now; the member's web is refused | `control connect.status`, code mode, Activity | google-tools | covered |
 | Read Activity | `log` | session-import, harness-asks-connect | covered |
 | Open the window with a one time link | `link` | repair-progress, harness-asks-connect | covered |
 | See what waits for approval | `status` | harness-asks-connect | covered |

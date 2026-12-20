@@ -14,8 +14,10 @@ import { dropRefreshTokens, refreshLocator, rotateRefreshToken } from "../creden
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../persistence/authority-revision.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
-import { disconnectToolConnection, insertStagedToolConnection, listToolConnections, replaceCatalogueTools, settleStagedToolConnection } from "../persistence/tool-connection-store.js";
+import { disconnectToolConnection, insertStagedToolConnection, listCatalogueToolsForConnection, listToolConnections, replaceCatalogueTools, settleStagedToolConnection } from "../persistence/tool-connection-store.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
+import { googleToolsFor, isGoogleToolRecipe } from "../protocols/google-tools.js";
+import { setGoogleServed } from "./connect-status.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 export type Input = Readonly<Record<string, unknown>>;
@@ -75,15 +77,15 @@ const googleDiscovery = (service: string): string | undefined => new Map([
   ["google-docs", "https://docs.googleapis.com/$discovery/rest?version=v1"],
 ]).get(service);
 
-/** A new Google account's tools for its API, read from Google's Discovery document, as one settled tool source. */
+/** A new Google account's tools, the assistant's own and those of Google's Discovery document, as one settled tool source. */
 const addGoogle = async (database: DatabaseSync, offer: CloudOffer, source: string): Promise<boolean> => {
-  const found = await createGoogleDiscoveryProtocolAdapter().discoverTools(source, undefined);
-  if (found === undefined || found.tools.length === 0 || offeredRows(database).some((row) => cloudConnectionOf(row.accountLabel) === offer.connectionId)) return false;
+  const found = [...(await createGoogleDiscoveryProtocolAdapter().discoverTools(source, undefined))?.tools ?? [], ...googleToolsFor(offer)];
+  if (found.length === 0 || offeredRows(database).some((row) => cloudConnectionOf(row.accountLabel) === offer.connectionId)) return false;
   const id = randomUUID(), at = new Date().toISOString();
   database.exec("BEGIN IMMEDIATE");
   try {
     insertStagedToolConnection(database, { connectionId: id, protocol: "discovery", source, label: cloudLabel(offer.serviceName, offer.account), enabled: true, generation: 1, revision: nextAuthorityRevision(database), lifecycleState: "staging", credentialKind: "none", credentialLocator: undefined, accountLabel: `${CLOUD_ACCOUNT_PREFIX}${offer.connectionId}`, ...plan() }, at);
-    replaceCatalogueTools(database, id, found.tools.map((tool) => ({ connectionId: id, connectionGeneration: 1, operationKey: tool.operationKey, label: tool.label, description: tool.description, inputSchema: tool.inputSchema, deliveryRecipe: tool.deliveryRecipe })), at);
+    replaceCatalogueTools(database, id, found.map((tool) => ({ connectionId: id, connectionGeneration: 1, operationKey: tool.operationKey, label: tool.label, description: tool.description, inputSchema: tool.inputSchema, deliveryRecipe: tool.deliveryRecipe })), at);
     settleStagedToolConnection(database, id, at);
     database.exec("COMMIT");
   } catch (error) { database.exec("ROLLBACK"); throw error; }
@@ -119,6 +121,9 @@ const offer = async (database: DatabaseSync, credentials: CredentialStore | unde
       const source = googleDiscovery(each.service);
       changed = (source !== undefined && await addGoogle(database, each, source)) || addService(database, each) || changed;
     }
+    const rows = offeredRows(database);
+    setGoogleServed(connections.filter((each) => each.state === "ready").flatMap((each) => rows.filter((row) => cloudConnectionOf(row.accountLabel) === each.connectionId)
+      .flatMap((row) => listCatalogueToolsForConnection(database, row.connectionId, row.generation).filter((tool) => isGoogleToolRecipe(tool.deliveryRecipe)).map((tool) => tool.operationKey))));
     if (changed) projectionChanged(database);
   });
   offering = run.catch(() => undefined);
@@ -174,6 +179,7 @@ export const cloudConnections = async (database: DatabaseSync, raw: string, cred
 /** The cloud was removed: its tokens go at once, every refresh token held for it, and the sources it offered. */
 export const forgetCloudConnections = async (database: DatabaseSync, credentials: CredentialStore): Promise<void> => {
   dropCloudLeases();
+  setGoogleServed([]);
   const ended = await endMissing(database, credentials, new Set());
   await dropRefreshTokens(database, credentials, "cloud", () => true);
   if (ended) projectionChanged(database);
