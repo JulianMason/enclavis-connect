@@ -29,7 +29,8 @@ import { approvalRemembered, noteAllowedBySetting } from "../internal/persistenc
 import { HARNESS_DETACHED, toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, approvalLifetimeMs, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusePendingApprovals, refusedInvocationApproval, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, answeredApproval, waitingProgramOf } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
+import { needsConnectionSecret, readCallCredential, readConnectionSecret } from "../internal/credentials/connection-secret.js";
+import { recipeTarget } from "../internal/credentials/cloud-lease.js";
 import { isClientCredentialsAccountLabel, isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
@@ -443,9 +444,10 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           if (withdrawn()) return finish(failed(invocationId, "cancelled", scheduleWithdrawn));
           if (maintained.status === "unavailable") return finish(failed(invocationId, "dispatch_failed", maintained.reason === "refresh_failed" || maintained.reason === "effect_unknown" || maintained.reason === "refresh_in_progress" ? "the provider did not renew the sign in just now; Connect kept it, so try again in a moment" : "the provider ended this sign in, so Connect did not call this tool; sign in again"));
         }
-        const secret = await readConnectionSecret(credentials, connection);
+        const { secret, refused } = await readCallCredential(credentials, connection, recipeTarget(offered.deliveryRecipe));
         if (scheduled) closing?.throwIfAborted();
         if (withdrawn()) return finish(failed(invocationId, "cancelled", scheduleWithdrawn));
+        if (refused !== undefined) return finish(failed(invocationId, "dispatch_failed", refused));
         // A source the owner connected with a key is not called without it. An
         // unauthenticated call to the same address can be answered by a public or
         // default identity, and this product would report that as the owner's own

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ResourceAddressV1, ToolScopeV1 } from "../../contracts/types.js";
+import { cloudConnectionOf, cloudHosts } from "../credentials/cloud-lease.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "./connect-hold-store.js";
 import { durationWords, trustAmount, trustOn } from "../trust/trust-settings.js";
 
@@ -89,11 +90,13 @@ export const harnessWhoami = (db: DatabaseSync, agentId: string | undefined, har
   const paused = connectPaused(db);
   const detached = agentId !== undefined && isHeld(db, "harness", agentId);
   const now = Date.now();
-  const rows = db.prepare("SELECT connection_id AS connectionId, label, protocol, enabled, lifecycle_state AS state FROM tool_connections WHERE lifecycle_state IN ('connected', 'disabled', 'verification_required') ORDER BY label").all() as { connectionId: string; label: string; protocol: string; enabled: number; state: string }[];
-  const connections = agentId === undefined ? [] : rows.filter((row) => given.has(row.connectionId)).map(({ connectionId, label, protocol, enabled, state }) => {
+  const rows = db.prepare("SELECT connection_id AS connectionId, label, protocol, enabled, lifecycle_state AS state, account_label AS accountLabel FROM tool_connections WHERE lifecycle_state IN ('connected', 'disabled', 'verification_required') ORDER BY label").all() as { connectionId: string; label: string; protocol: string; enabled: number; state: string; accountLabel: string | null }[];
+  // An account the Enclavis team cloud offered may have no tools of its own: code mode reaches it by connectionId.
+  const connections = agentId === undefined ? [] : rows.filter((row) => given.has(row.connectionId) || cloudConnectionOf(row.accountLabel ?? undefined) !== undefined).map(({ connectionId, label, protocol, enabled, state, accountLabel }) => {
     const scope = scopeOf(db, agentId, connectionId, now);
     const health = enabled !== 1 || state === "disabled" ? "off" : state === "connected" ? "ready" : "needs the owner to sign in again";
-    return { connection: label, kind: protocol, health, access: scope.ended ? `ended after ${scope.endsAfter} without use; the owner can give it back` : scope.kind === "all" ? "every tool" : scope.kind === "read" ? "only the tools that read" : `${scope.names.length} chosen tools` };
+    const cloud = cloudConnectionOf(accountLabel ?? undefined);
+    return { connection: label, ...cloud === undefined ? {} : { connectionId, hosts: cloudHosts(cloud) }, kind: protocol, health, access: scope.ended ? `ended after ${scope.endsAfter} without use; the owner can give it back` : scope.kind === "all" ? "every tool" : scope.kind === "read" ? "only the tools that read" : `${scope.names.length} chosen tools` };
   });
   const state = paused ? PAUSED_TEXT : detached ? "The owner detached this harness in Connect, so it cannot call tools." : "Ready to call tools.";
   return { schema: "ConnectWhoamiV1", harness, canCallTools: !paused && !detached, state, connections };

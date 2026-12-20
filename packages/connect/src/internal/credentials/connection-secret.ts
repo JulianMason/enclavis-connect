@@ -1,7 +1,8 @@
 import { credentialLocator, type CredentialStore } from "./os-credential-store.js";
 import { isOAuthAccountLabel } from "./oauth-audience.js";
+import { cloudAddressRefusal, cloudBearer, cloudConnectionOf } from "./cloud-lease.js";
 
-type CredentialRow = { readonly connectionId: string; readonly generation: number; readonly credentialKind: "api_key" | "none"; readonly credentialLocator: string | undefined; readonly accountLabel: string | undefined };
+type CredentialRow = { readonly connectionId: string; readonly label?: string; readonly generation: number; readonly credentialKind: "api_key" | "none"; readonly credentialLocator: string | undefined; readonly accountLabel: string | undefined };
 export interface ConnectionCredential { readonly secret: string | undefined; readonly accountId: string | undefined }
 
 /**
@@ -31,5 +32,19 @@ export const readConnectionCredential = async (credentials: CredentialStore, con
 };
 
 export const readConnectionSecret = async (credentials: CredentialStore, connection: CredentialRow): Promise<string | undefined> => (await readConnectionCredential(credentials, connection)).secret;
+
+/**
+ * The bearer for one tool call to target. A connection the Enclavis team cloud offered takes a leased access
+ * token, only for an address under the offer's apiBases, or a plain line saying why there is none. Every
+ * other connection reads its stored credential.
+ */
+export const readCallCredential = async (credentials: CredentialStore, connection: CredentialRow, target: string | undefined): Promise<{ readonly secret: string | undefined; readonly refused?: string }> => {
+  const cloud = cloudConnectionOf(connection.accountLabel);
+  if (cloud === undefined) return { secret: (await readConnectionCredential(credentials, connection)).secret };
+  const refused = cloudAddressRefusal(cloud, connection.label ?? "", target ?? "");
+  if (refused !== undefined) return { secret: undefined, refused };
+  const bearer = await cloudBearer(cloud, connection.label ?? "");
+  return "secret" in bearer ? { secret: bearer.secret } : { secret: undefined, refused: bearer.refused };
+};
 
 export const needsConnectionSecret = (connection: CredentialRow): boolean => connection.credentialKind === "api_key";

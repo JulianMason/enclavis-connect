@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { cloudAddressRefusal, cloudBearer, cloudConnectionOf, cloudHeaders, cloudHosts } from "../internal/credentials/cloud-lease.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { connectionSecretField, listCatalogueToolsForConnection, listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import type { CredentialEgress, EgressScope } from "../internal/upstream/credential-egress.js";
@@ -12,8 +13,8 @@ const hostOf = (address: unknown): string[] => {
   try { return typeof address === "string" ? [new URL(address).host] : []; } catch { return []; }
 };
 
-/** The hosts a tool connection declares: its own address and the servers its operations call. */
-export const declaredHosts = (database: DatabaseSync, connection: ToolConnectionRow): readonly string[] => [...new Set([
+/** The hosts a tool connection declares: its own address and the servers its operations call. An offered one has only its apiBases. */
+export const declaredHosts = (database: DatabaseSync, connection: ToolConnectionRow): readonly string[] => cloudConnectionOf(connection.accountLabel) !== undefined ? cloudHosts(cloudConnectionOf(connection.accountLabel)!) : [...new Set([
   ...hostOf(connection.source),
   ...listCatalogueToolsForConnection(database, connection.connectionId, connection.generation).flatMap((tool) => {
     try { return hostOf(asRecord(JSON.parse(tool.deliveryRecipe ?? "null"))?.server); } catch { return []; }
@@ -55,11 +56,17 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
     credentials: async (input: unknown): Promise<unknown> => {
       const connection = await current(asRecord(input)?.connectionId);
       signal?.throwIfAborted();
-      if (!needsConnectionSecret(connection)) return { connectionId: connection.connectionId, fields: [] };
-      const name = connectionSecretField(connection);
+      const cloud = cloudConnectionOf(connection.accountLabel);
+      if (!needsConnectionSecret(connection) && cloud === undefined) return { connectionId: connection.connectionId, fields: [] };
+      const name = cloud === undefined ? connectionSecretField(connection) : "access_token";
       const read = async (): Promise<string | undefined> => {
         const still = listToolConnections(database).find((row) => row.connectionId === connection.connectionId && row.generation === connection.generation && row.lifecycleState === "connected");
-        return still === undefined || gate(still) !== undefined ? undefined : readConnectionSecret(credentials, still);
+        if (still === undefined || gate(still) !== undefined) return undefined;
+        if (cloud === undefined) return readConnectionSecret(credentials, still);
+        // fetch checked the address against the offer's apiBases before the egress asks for this.
+        const bearer = await cloudBearer(cloud, still.label);
+        if ("refused" in bearer) throw refusal(bearer.refused);
+        return bearer.secret;
       };
       const value = egress.mint({ runId, connectionId: connection.connectionId, generation: connection.generation, field: name }, read);
       return { connectionId: connection.connectionId, fields: [{ name, exposure: "sealed", value }] };
@@ -72,6 +79,10 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
       if (typeof record?.url !== "string" || (record.method !== undefined && typeof record.method !== "string") || (record.body !== undefined && typeof record.body !== "string") || !Object.values(headers).every((value) => typeof value === "string")) {
         throw new Error("fetch needs { connectionId, url, method?, headers?: { name: text }, body?: text }");
       }
+      const cloud = cloudConnectionOf(connection.accountLabel);
+      const outside = cloud === undefined ? undefined : cloudAddressRefusal(cloud, connection.label, record.url);
+      if (outside !== undefined) throw refusal(outside);
+      const sent = cloud === undefined ? headers : { ...headers, ...cloudHeaders(cloud) };
       const currentSource = (): boolean => {
         if (signal?.aborted || withdrawn?.() || !database.isOpen) return false;
         const still = listToolConnections(database).find(row => row.connectionId === connection.connectionId && row.generation === connection.generation && row.lifecycleState === "connected");
@@ -82,7 +93,7 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
           if (!currentSource()) throw refusal("This call can no longer use that connection.");
           beforeSend?.();
         }, connectionId: connection.connectionId, generation: connection.generation, ...(limit?.(connection, declaredHosts(database, connection)) ?? { hosts: declaredHosts(database, connection), readOnly: true }), budgetMs: deadlineAtMs - Date.now() },
-        { method: typeof record.method === "string" ? record.method : "GET", url: record.url, headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), String(value)])), ...(typeof record.body === "string" ? { body: record.body } : {}) },
+        { method: typeof record.method === "string" ? record.method : "GET", url: record.url, headers: Object.fromEntries(Object.entries(sent).map(([name, value]) => [name.toLowerCase(), String(value)])), ...(typeof record.body === "string" ? { body: record.body } : {}) },
       );
       if (!answer.ok) throw refusal(answer.message);
       return { status: answer.status, headers: answer.headers, body: answer.body };

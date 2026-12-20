@@ -11,6 +11,7 @@ import { webhookActivity } from "./webhook-activity.js";
 import { harnessUpdateActivity } from "../agents/harness-updates.js";
 import { frozenLoginBinding } from "../../catalogue/frozen-policy.js";
 import { HARNESS_TOOL_SCHEMA } from "../agents/harness-tool-gate.js";
+import { cloudConnectionOf, cloudUse } from "../credentials/cloud-lease.js";
 
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
@@ -55,7 +56,8 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   const agentLabel = agentLabelResolver(database, agents);
   const accountLabels = new Map<string, string>([
     ...connections.flatMap((snapshot) => snapshot.toolSources.map((item) => [item.connectionId, item.label] as const)),
-    ...(database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const),
+    ...(database.prepare("SELECT connection_id, label, account_label FROM tool_connections").all() as { connection_id: string; label: string; account_label: string | null }[])
+      .map((row) => [row.connection_id, cloudConnectionOf(row.account_label ?? undefined) === undefined ? row.label : cloudUse(row.label)] as const),
   ]);
   const toolLabels = new Map(connections.flatMap((snapshot) => snapshot.toolSources.flatMap((item) => (item.detail?.operations ?? [])
     .filter((operation) => operation.label !== operation.operationKey)

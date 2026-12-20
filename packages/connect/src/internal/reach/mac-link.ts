@@ -12,9 +12,10 @@ import WebSocket, { type RawData } from "ws";
 import type { GrantRegister } from "../agents/grants.js";
 import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
-import { addPairedDevice, listPairedDevices, pairedDeviceByKey, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceKind, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
+import { addPairedDevice, listPairedDevices, pairedDeviceByKey, pairedDeviceKind, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceKind, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
 import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { forgetCloudConnections } from "../control/cloud-connections.js";
 import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, SIGN_IN_HELLO, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, phoneMatchingCode, routeKey, type RouteKey, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 import type { MemberKeys, TeamStateV1 } from "./member-keys.js";
@@ -604,8 +605,10 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   };
 
   const removeDevice = (deviceId: string, by: "owner" | "itself", code?: string): boolean => {
+    const cloud = pairedDeviceKind(database, deviceId) === "cloud";
     const removed = removePairedDevice(database, deviceId, new Date().toISOString(), by);
     cut(deviceId, code);
+    if (removed && cloud) forgetCloudConnections(database);
     if (removed) options.runner?.end();
     return removed;
   };

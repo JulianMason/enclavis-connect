@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackgroundClock } from "../internal/background-clock.js";
+import { cloudConnectionOf } from "../internal/credentials/cloud-lease.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
@@ -69,6 +70,8 @@ export const checkAlone = <T>(database: DatabaseSync, connectionId: string, chec
 export const checkToolSource = async ({ database, credentials, protocols, artifacts, now = () => new Date(), oauth, renewEarlyMs }: ToolCheckParts, source: ToolConnectionRow): Promise<ConnectionCheckOutcome> => {
     // Built tools has no server to ask; its tools change only when the owner decides.
     if (isBuiltToolsConnection(source)) return "not_checked";
+    // An account the Enclavis team cloud offered changes only with its next offer.
+    if (cloudConnectionOf(source.accountLabel) !== undefined) return "not_checked";
     retryWaits.get(database)?.delete(source.connectionId);
     // A sign in is renewed here, before it runs out, so no call waits on it. A renewal that fails puts the source in Needs you.
     if (oauth !== undefined && isOAuthAccountLabel(source.accountLabel) && source.credentialLocator !== undefined) {
