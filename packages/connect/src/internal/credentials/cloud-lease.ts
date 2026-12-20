@@ -31,8 +31,8 @@ const refusalLine = (refusal: CloudRefusal, { serviceName, account }: Pick<Cloud
 })[refusal];
 const silentLine = (serviceName: string): string => `Enclavis did not answer for ${serviceName}. Open Enclavis and check the account is connected.`;
 
-/** Whether url lies under one of the offer's apiBases: the same origin, and the base's path or below it. */
-const under = (offer: CloudOffer, url: string): boolean => offer.apiBases.some((base) => {
+/** Whether url lies under one of these apiBases: the same origin, and the base's path or below it. */
+export const underBases = (apiBases: readonly string[], url: string): boolean => apiBases.some((base) => {
   let target: URL, root: URL;
   try { target = new URL(url); root = new URL(base); } catch { return false; }
   const prefix = root.pathname.replace(/\/+$/, "");
@@ -47,7 +47,8 @@ const asking = new Map<string, Promise<CloudBearer>>();
 let queued: CloudWant[] = [];
 const holders: ((wants: CloudWant[]) => void)[] = [];
 
-const dropToken = (connectionId: string): void => { clearTimeout(tokens.get(connectionId)?.timer); tokens.delete(connectionId); };
+/** Drops one connection's held token, so its next call raises a new want. */
+export const dropToken = (connectionId: string): void => { clearTimeout(tokens.get(connectionId)?.timer); tokens.delete(connectionId); };
 
 /** The cloud's full snapshot replaces the last one. A connection missing from it, or not ready, loses its token and any wait. */
 export const setCloudOffers = (next: readonly CloudOffer[]): void => {
@@ -57,6 +58,9 @@ export const setCloudOffers = (next: readonly CloudOffer[]): void => {
   for (const { want, offer, settle } of [...open.values()]) if (!offers.has(want.connectionId)) settle({ refused: refusalLine("revoked", offer) });
   queued = queued.filter((want) => offers.has(want.connectionId));
 };
+
+/** The service the cloud's current offer names for a connection. */
+export const offeredService = (connectionId: string): string | undefined => offers.get(connectionId)?.service;
 
 /** The cloud was removed: nothing it offered or leased stays. */
 export const dropCloudLeases = (): void => setCloudOffers([]);
@@ -92,7 +96,7 @@ export const settleCloudLease = (lease: { readonly wantId: string; readonly conn
 export const cloudAddressRefusal = (connectionId: string, label: string, url: string): string | undefined => {
   const offer = offers.get(connectionId);
   if (offer === undefined) return silentLine(labelParts(label)?.[1] ?? "this account");
-  return under(offer, url) ? undefined : `Enclavis lets ${offer.account} reach only ${offer.apiBases.join(", ")}, so Connect did not send this call.`;
+  return underBases(offer.apiBases, url) ? undefined : `Enclavis lets ${offer.account} reach only ${offer.apiBases.join(", ")}, so Connect did not send this call.`;
 };
 
 /** The address a Discovery tool's delivery recipe sends to, for the check above. */

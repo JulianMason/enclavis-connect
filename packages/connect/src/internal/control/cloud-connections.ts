@@ -10,39 +10,44 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { apiOf } from "../../catalogue/webhook-registration.js";
 import { CLOUD_ACCOUNT_PREFIX, cloudConnectionOf, cloudLabel, dropCloudLeases, setCloudOffers, settleCloudLease, takeCloudWants, type CloudOffer } from "../credentials/cloud-lease.js";
+import { refreshLocator } from "../credentials/enclavis-keys.js";
+import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../persistence/authority-revision.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { disconnectToolConnection, insertStagedToolConnection, listToolConnections, replaceCatalogueTools, settleStagedToolConnection } from "../persistence/tool-connection-store.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import type { CommandResponse } from "./connection-commands.js";
 
-type Input = Readonly<Record<string, unknown>>;
-const answer = (status: number, value: unknown): CommandResponse => ({ status, body: JSON.stringify(value) });
-const invalid = (message: string): CommandResponse => answer(400, { error: "invalid_input", message });
-const only = (input: Input, keys: readonly string[]): boolean => Object.keys(input).every((key) => keys.includes(key));
-const text = (value: unknown, maximum: number): value is string => typeof value === "string" && value.length >= 1 && value.length <= maximum;
-const connectionId = (value: unknown): value is string => typeof value === "string" && /^conn_[A-Za-z0-9_-]{1,100}$/.test(value);
+export type Input = Readonly<Record<string, unknown>>;
+export const answer = (status: number, value: unknown): CommandResponse => ({ status, body: JSON.stringify(value) });
+export const invalid = (message: string): CommandResponse => answer(400, { error: "invalid_input", message });
+export const only = (input: Input, keys: readonly string[]): boolean => Object.keys(input).every((key) => keys.includes(key));
+export const text = (value: unknown, maximum: number): value is string => typeof value === "string" && value.length >= 1 && value.length <= maximum;
+export const connectionId = (value: unknown): value is string => typeof value === "string" && /^conn_[A-Za-z0-9_-]{1,100}$/.test(value);
 const scopes = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 40 && value.every((scope) => text(scope, 512));
 // An https origin with an optional path, or plain http to this computer, as the egress allows.
-const apiBase = (value: unknown): boolean => {
+export const apiBase = (value: unknown): boolean => {
   if (!text(value, 2048)) return false;
   try { const url = new URL(value); return (url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))) && url.username === "" && url.password === "" && url.search === "" && url.hash === ""; } catch { return false; }
 };
 const secretHeaders = new Set(["authorization", "proxy-authorization", "cookie", "host"]);
 const headers = (value: unknown): boolean => value === undefined || (typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length <= 8
   && Object.entries(value).every(([name, each]) => /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(name) && !secretHeaders.has(name.toLowerCase()) && typeof each === "string" && /^[\x20-\x7e]{1,512}$/.test(each)));
-const plan = (): { planId: string; planDigest: string } => { const planId = `enclavis-offer:${randomUUID()}`; return { planId, planDigest: createHash("sha256").update(planId).digest("hex") }; };
+export const plan = (): { planId: string; planDigest: string } => { const planId = `enclavis-offer:${randomUUID()}`; return { planId, planDigest: createHash("sha256").update(planId).digest("hex") }; };
 
-const offeredRows = (database: DatabaseSync) => listToolConnections(database).filter((row) => cloudConnectionOf(row.accountLabel) !== undefined);
+export const offeredRows = (database: DatabaseSync) => listToolConnections(database).filter((row) => cloudConnectionOf(row.accountLabel) !== undefined);
 
-/** Ends the offered sources the snapshot no longer holds, each as Connections ends a source. */
+/** Ends one source as Connections ends a source: its tools go and it is disconnected. */
+export const endSource = (database: DatabaseSync, id: string): void => {
+  const at = new Date().toISOString();
+  database.exec("BEGIN IMMEDIATE");
+  try { replaceCatalogueTools(database, id, [], at); disconnectToolConnection(database, { connectionId: id, revision: nextAuthorityRevision(database), ...plan() }, at); database.exec("COMMIT"); } catch (error) { database.exec("ROLLBACK"); throw error; }
+};
+
+/** Ends the offered sources the snapshot no longer holds. */
 const endMissing = (database: DatabaseSync, keep: ReadonlySet<string>): boolean => {
   const gone = offeredRows(database).filter((row) => !keep.has(cloudConnectionOf(row.accountLabel)!));
-  const at = new Date().toISOString();
-  for (const row of gone) {
-    database.exec("BEGIN IMMEDIATE");
-    try { replaceCatalogueTools(database, row.connectionId, [], at); disconnectToolConnection(database, { connectionId: row.connectionId, revision: nextAuthorityRevision(database), ...plan() }, at); database.exec("COMMIT"); } catch (error) { database.exec("ROLLBACK"); throw error; }
-  }
+  for (const row of gone) endSource(database, row.connectionId);
   return gone.length > 0;
 };
 
@@ -119,28 +124,38 @@ const offer = async (database: DatabaseSync, input: Input): Promise<CommandRespo
   return answer(200, { accepted: connections.length });
 };
 
-const lease = (input: Input): CommandResponse => {
+const lease = async (input: Input, credentials: CredentialStore | undefined): Promise<CommandResponse> => {
   const { wantId, accessToken, expiresAt, refused } = input;
   const base = typeof wantId === "string" && /^w_[A-Za-z0-9_-]{1,100}$/.test(wantId) && connectionId(input.connectionId);
-  const granted = base && only(input, ["wantId", "connectionId", "accessToken", "expiresAt", "scopes"]) && text(accessToken, 8192) && typeof expiresAt === "string" && expiresAt.length <= 64
+  const granted = base && only(input, ["wantId", "connectionId", "accessToken", "expiresAt", "scopes", "refreshToken"]) && (input.refreshToken === undefined || text(input.refreshToken, 8192)) && text(accessToken, 8192) && typeof expiresAt === "string" && expiresAt.length <= 64
     && Date.parse(expiresAt) > Date.now() && Date.parse(expiresAt) <= Date.now() + 61 * 60_000 && (input.scopes === undefined || scopes(input.scopes));
   const declined = base && only(input, ["wantId", "connectionId", "refused"]) && ["reauth_needed", "revoked", "not_shared", "scope_missing"].includes(String(refused));
-  if (!granted && !declined) return invalid("Send wantId, connectionId and either accessToken, expiresAt at most 60 minutes ahead and scopes, or refused.");
+  if (!granted && !declined) return invalid("Send wantId, connectionId and either accessToken, expiresAt at most 60 minutes ahead, scopes and an optional rotated refreshToken, or refused.");
   const settled = settleCloudLease(granted
     ? { wantId: wantId as string, connectionId: input.connectionId as string, accessToken: accessToken as string, expiresAt: expiresAt as string }
     : { wantId: wantId as string, connectionId: input.connectionId as string, refused: refused as "reauth_needed" });
-  return settled ? answer(200, {}) : answer(404, { error: "unknown_want" });
+  if (!settled) return answer(404, { error: "unknown_want" });
+  // A rotated refresh token replaces the one Connect holds. With none held, Connect keeps none.
+  const locator = refreshLocator(input.connectionId as string);
+  if (granted && typeof input.refreshToken === "string" && credentials !== undefined && await credentials.present(locator)) await credentials.put(locator, input.refreshToken);
+  return answer(200, {});
 };
 
+/** Each want, with the refresh token Connect holds for its connection. It leaves only inside the sealed link's answer. */
+const withRefresh = async (credentials: CredentialStore | undefined): Promise<readonly unknown[]> => await Promise.all((await takeCloudWants()).map(async (want) => {
+  const refreshToken = await credentials?.read(refreshLocator(want.connectionId));
+  return refreshToken === undefined ? want : { ...want, refreshToken };
+}));
+
 /** The cloud's three connections actions, or undefined for any other, which Brain sync answers. */
-export const cloudConnections = async (database: DatabaseSync, raw: string): Promise<CommandResponse | undefined> => {
+export const cloudConnections = async (database: DatabaseSync, raw: string, credentials: CredentialStore | undefined): Promise<CommandResponse | undefined> => {
   let sent: { actionId?: unknown; operation?: unknown; input?: unknown } = {};
   try { sent = JSON.parse(raw) as typeof sent; } catch { return undefined; }
   const input = typeof sent.input === "object" && sent.input !== null && !Array.isArray(sent.input) ? sent.input as Input : undefined;
   if (input === undefined) return undefined;
   if (sent.actionId === "connections.offer" && sent.operation === "commit") return await offer(database, input);
-  if (sent.actionId === "connections.wants" && sent.operation === "query") return only(input, []) ? answer(200, { wants: await takeCloudWants() }) : invalid("Send connections.wants with an empty input.");
-  if (sent.actionId === "connections.lease" && sent.operation === "commit") return lease(input);
+  if (sent.actionId === "connections.wants" && sent.operation === "query") return only(input, []) ? answer(200, { wants: await withRefresh(credentials) }) : invalid("Send connections.wants with an empty input.");
+  if (sent.actionId === "connections.lease" && sent.operation === "commit") return await lease(input, credentials);
   return undefined;
 };
 

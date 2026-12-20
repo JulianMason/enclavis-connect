@@ -29,6 +29,7 @@ import { pairCloud, type Reach } from "./reach-commands.js";
 import { browserProof, linkRedeemed, notePlan, recordBrowserChange, refusedSetup, remoteChangeAnswer, sessionEnded } from "./browser-access.js";
 import { noteCloudPaired, pairedDeviceKind, pairedDeviceName } from "../persistence/paired-device-store.js";
 import { cloudConnections } from "./cloud-connections.js";
+import { connectionKeys } from "./connection-keys.js";
 import { brainSync } from "./brain-sync.js";
 import { loosensMemoryMode } from "./memory-commands.js";
 import { phoneAllows, phoneAnswersOneCall, phoneAsksChange, phonePairsCloud } from "./phone-actions.js";
@@ -369,7 +370,9 @@ export const startBrowserServer = async (projection: ProductProjection, database
     phoneAction: async (raw, deviceId) => {
       // The Enclavis team cloud reaches only Brain sync and the accounts it offers, never the phone's list.
       const kind = pairedDeviceKind(database.database, deviceId);
-      if (kind === "cloud") return await cloudConnections(database.database, raw) ?? brainSync(database.database, raw);
+      const keyed = await connectionKeys(database.database, credentials, raw, kind);
+      if (keyed !== undefined) return keyed;
+      if (kind === "cloud") return await cloudConnections(database.database, raw, credentials) ?? brainSync(database.database, raw);
       // Only a phone kind link, confirmed with its six digits, pairs the team cloud.
       if (phonePairsCloud(raw)) {
         if (kind !== "phone" || reach === undefined) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
