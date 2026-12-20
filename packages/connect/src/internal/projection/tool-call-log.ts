@@ -139,6 +139,12 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       // Logins rows are reads and syncs of browser logins (logins-browsers.ts): counts and sites, never a value.
       tool: { kind: "tool", operationKey: String(row.action), label: String(row.label) }, account: row.action === "logins" ? { connectionId: "logins", label: "Logins" } : { connectionId: "sessions", label: "Past sessions" }, outcome: row.refused ? "failed" : "succeeded",
     }));
-  const all = [...sessions, ...withBuiltToolEvents(database, agents, entries, query), ...unrevoked, ...trustActivity(database, agents, query), ...webhookActivity(database, query), ...harnessUpdateActivity(database, query)].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
+  // Each use of a key or a leased token from Enclavis (credentials/key-uses.ts): who ran the call, whose key, which tool. Never a value.
+  const keyUses: ToolCallLogEntryV1[] = query.waiting ? [] : (database.prepare("SELECT seq, at, connection_id, said, who, action, status, status GLOB '[23][0-9][0-9]' OR status = 'answered' AS ok FROM key_uses WHERE (?1 = 0 OR NOT ok) AND (instr(lower(said), ?2) > 0 OR instr(lower(who), ?2) > 0) ORDER BY seq DESC LIMIT ?3")
+    .all(query.failed ? 1 : 0, query.tool?.trim().toLowerCase() ?? "", (query.offset ?? 0) + (query.limit ?? 500)) as { seq: number; at: string; connection_id: string; said: string; who: string; action: string; status: string; ok: number }[]).map((row) => ({
+      invocationId: `key-use-${row.seq}`, occurredAt: row.at, agent: { attachmentId: "harness", label: row.who }, tool: { kind: "tool", operationKey: "key_use", label: row.said }, account: { connectionId: row.connection_id, label: "Enclavis" },
+      ...(row.ok ? { outcome: "succeeded" as const } : { outcome: "failed" as const, failure: { reason: "key_use", message: row.status === "no_answer" ? `${row.action} got no answer.` : `${row.action} got ${row.status}.` } }),
+    }));
+  const all = [...sessions, ...keyUses, ...withBuiltToolEvents(database, agents, entries, query), ...unrevoked, ...trustActivity(database, agents, query), ...webhookActivity(database, query), ...harnessUpdateActivity(database, query)].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
   return { schema: "ToolCallLogV1", matched: all.length, entries: all.slice(offset, offset + limit) };
 };

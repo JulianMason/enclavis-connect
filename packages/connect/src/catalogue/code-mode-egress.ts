@@ -1,7 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { cloudAddressRefusal, cloudBearer, cloudConnectionOf, cloudHeaders, cloudHosts } from "../internal/credentials/cloud-lease.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
+import { noteKeyUse } from "../internal/credentials/key-uses.js";
 import { keyAddressRefusal, keyConnectionOf, keyHosts, keyParts, keyPlacement, keyTermsOf, keyValue, placeKey } from "../internal/credentials/enclavis-keys.js";
 import { connectionSecretField, listCatalogueToolsForConnection, listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import type { CredentialEgress, EgressScope } from "../internal/upstream/credential-egress.js";
@@ -15,6 +17,8 @@ const noteCloudUse = (database: DatabaseSync, runId: string, connectionId: strin
   database.prepare(`UPDATE invocations SET policy_context = json_set(policy_context, '$.cloudUses', json(json_insert(coalesce(json_extract(policy_context, '$.cloudUses'), '[]'), '$[#]', ?1)))
     WHERE invocation_id = ?2 AND json_valid(policy_context) AND length(policy_context) < 3900 AND NOT EXISTS (SELECT 1 FROM json_each(policy_context, '$.cloudUses') WHERE value = ?1)`).run(connectionId, runId);
 };
+/** Marks the call whose send read a key or leased token, so the use is noted with how the call went. */
+const placing = new AsyncLocalStorage<{ placed: boolean }>();
 const hostOf = (address: unknown): string[] => {
   try { return typeof address === "string" ? [new URL(address).host] : []; } catch { return []; }
 };
@@ -71,6 +75,8 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
       const still = listToolConnections(database).find((row) => row.connectionId === connection.connectionId && row.generation === connection.generation && row.lifecycleState === "connected");
       if (still === undefined || gate(still) !== undefined) return undefined;
       const terms = keyTerms(still);
+      const call = placing.getStore();
+      if (call !== undefined) call.placed = true;
       if (cloud === undefined) return terms === undefined ? readConnectionSecret(credentials, still) : keyValue(terms.auth, await readConnectionSecret(credentials, still));
       // fetch checked the address against the offer's apiBases before the egress asks for this.
       const bearer = await cloudBearer(cloud, still.label);
@@ -103,13 +109,18 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
         const still = listToolConnections(database).find(row => row.connectionId === connection.connectionId && row.generation === connection.generation && row.lifecycleState === "connected");
         return still !== undefined && gate(still) === undefined;
       };
-      const answer = await egress.send(
+      const call = { placed: false };
+      const answer = await placing.run(call, () => egress.send(
         { runId, signal, withdrawn: () => !currentSource(), beforeSend: () => {
           if (!currentSource()) throw refusal("This call can no longer use that connection.");
           beforeSend?.();
         }, connectionId: connection.connectionId, generation: connection.generation, ...(limit?.(connection, declaredHosts(database, connection)) ?? { hosts: declaredHosts(database, connection), readOnly: true }), ...(terms === undefined ? {} : { placements: [keyPlacement(terms.auth)], parts: keyParts(terms.auth) }), budgetMs: deadlineAtMs - Date.now() },
         { method: typeof record.method === "string" ? record.method : "GET", url: placed.url, headers: Object.fromEntries(Object.entries(sent).map(([name, value]) => [name.toLowerCase(), String(value)])), ...(typeof record.body === "string" ? { body: record.body } : {}) },
-      );
+      ));
+      // A use is a call that left with the key or token on it, answered or not.
+      if (call.placed && database.isOpen && (answer.ok || answer.code === "egress_failed")) {
+        noteKeyUse(database, runId, connection, "catalogue.fetch", answer.ok ? String(answer.status) : "no_answer");
+      }
       if (!answer.ok) throw refusal(answer.message);
       return { status: answer.status, headers: answer.headers, body: answer.body };
     },

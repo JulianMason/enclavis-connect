@@ -30,6 +30,7 @@ import { HARNESS_DETACHED, toolScopeRefusal } from "../internal/persistence/tool
 import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, approvalLifetimeMs, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusePendingApprovals, refusedInvocationApproval, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, answeredApproval, waitingProgramOf } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readCallCredential, readConnectionSecret } from "../internal/credentials/connection-secret.js";
+import { noteKeyUse } from "../internal/credentials/key-uses.js";
 import { recipeTarget } from "../internal/credentials/cloud-lease.js";
 import { isClientCredentialsAccountLabel, isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
@@ -490,6 +491,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         recordUpstreamWait(database, invocationId, Date.now() - sentAt);
         const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
         const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
+        if (secret !== undefined) noteKeyUse(database, invocationId, connection, offered.operationKey, answer.outcome);
         // The source said its tools changed, so they are read again now rather than at the next periodic check.
         if (answer.outcome === "answered" && answer.toolsChanged === true) void checkOnce(connection);
         if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);

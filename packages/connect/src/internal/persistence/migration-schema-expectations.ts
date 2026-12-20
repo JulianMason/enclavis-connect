@@ -20,6 +20,7 @@ import { skillLibraryColumns, skillSourcesColumns } from "./migration-v113-skill
 import { modelDebugRecordsColumns, modelDebugWindowsColumns } from "./migration-v114-connection-rules.js";
 import { mailboxTriggers } from "./migration-v138-mail.js";
 import { brainObservedColumns, memoryChangeTriggers, memoryChangesColumns } from "./migration-v140-brain-sync.js";
+import { keyUsesColumns, keyUsesTriggers } from "./migration-v141-key-uses.js";
 import { projectChoicesColumns, projectScopesColumns, projectsColumns } from "./migration-v116-projects.js";
 import { builtToolVersionsColumnsV117, npmPackagesColumns } from "./migration-v117-tool-packages.js";
 import { agentFeedbackColumns, approvalAnswersV119Columns, pairedDevicesV119Columns, projectScopesV119Columns, setOwnerKeysColumns, skillLibraryEventsColumns, toolInputRulesColumns, toolkitAgentApprovalsColumns } from "./migration-v119-governance.js";
@@ -659,8 +660,8 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v133Expectation,
   // v134 rebuilds approval_answers with the same columns, so only the version moves.
   { ...v133Expectation, version: 134 },
-  ...[135, 136, 137, 138, 139, 140].map((version) => ({ ...v133Expectation, version,
-    triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : []), ...(version >= 140 ? memoryChangeTriggers : [])], tables: [
+  ...[135, 136, 137, 138, 139, 140, 141].map((version) => ({ ...v133Expectation, version,
+    triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : []), ...(version >= 140 ? memoryChangeTriggers : []), ...(version >= 141 ? keyUsesTriggers : [])], tables: [
     ...v133Expectation.tables.map((table) => version >= 139 && table.name === "memory_state" ? { name: table.name, columns: [...table.columns, "chosen_observer", "chosen_reflector"] } : table),
     { name: "project_claims", columns: ["project_id", "grant_key", "attachment", "run_id", "task", "files", "expires_at"] },
     { name: "project_handoffs", columns: ["seq", "project_id", "grant_key", "recipient", "sender", "message", "at", ...(version >= 136 ? ["recipient_run"] : [])] },
@@ -669,6 +670,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "private_messages", columns: ["sender", "request_id", "recipient", "digest", "message", "sent"] },
     ]),
     ...(version < 140 ? [] : [{ name: "memory_changes", columns: [...memoryChangesColumns] }, { name: "brain_observed", columns: [...brainObservedColumns] }]),
+    ...(version < 141 ? [] : [{ name: "key_uses", columns: [...keyUsesColumns] }]),
     ...(version < 137 ? [] : [
       { name: "shared_sources", columns: ["conversation", "project", "folder", "agent", "session"] },
       { name: "shared_events", columns: ["conversation", "sequence", "agent", "digest"] },

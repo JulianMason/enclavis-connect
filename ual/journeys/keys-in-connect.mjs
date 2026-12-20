@@ -31,16 +31,16 @@ const refusedAddress = "so Connect did not send this call";
 const notConnected = "This connection is not connected.";
 
 /** Every secret of the run, by name, for hiding them from evidence and for the final search. */
-const secretsOf = (state) => ({ acmeKey: state.acmeKey, weatherKey: state.weatherKey, ledgerPassword: state.ledgerPassword, ledgerBasic: Buffer.from(`${user}:${state.ledgerPassword}`).toString("base64"), cloudKey: state.cloudKey, refreshFirst: state.refreshFirst, refreshRotated: state.refreshRotated, refreshNotes: state.refreshNotes, crmToken: state.crmToken });
+export const secretsOf = (state) => ({ acmeKey: state.acmeKey, weatherKey: state.weatherKey, ledgerPassword: state.ledgerPassword, ledgerBasic: Buffer.from(`${user}:${state.ledgerPassword}`).toString("base64"), cloudKey: state.cloudKey, refreshFirst: state.refreshFirst, refreshRotated: state.refreshRotated, refreshNotes: state.refreshNotes, crmToken: state.crmToken });
 const hidden = (state, value) => JSON.parse(Object.entries(secretsOf(state)).reduce((text, [name, secret]) => text.split(secret).join(`[${name}, not written]`), JSON.stringify(value ?? null)));
 
 /** One control action from the member's Enclavis web over its own link. Evidence keeps it with every secret hidden. */
-const web = async (ctx, state, name, actionId, operation, input) => {
+export const web = async (ctx, state, name, actionId, operation, input) => {
   const answer = await state.browser.evaluate(`control(${JSON.stringify(actionId)}, ${JSON.stringify(operation)}, ${JSON.stringify(input)})`);
   return { ...answer, path: ctx.save(`${name}.json`, `${JSON.stringify(hidden(state, { from: "the member's Enclavis web (kind phone)", sent: { actionId, operation, input }, answer }), null, 2)}\n`) };
 };
 /** One control action from the team cloud's server over its own link. The input goes by environment; evidence hides every secret. */
-const cloud = async (ctx, state, name, actionId, operation, input) => {
+export const cloud = async (ctx, state, name, actionId, operation, input) => {
   const typed = await ctx.type(`node '${client}' call '${state.first.dir}' ${actionId} ${operation} "$INPUT"`, { env: { INPUT: JSON.stringify(input) }, timeoutMs: 120_000 });
   const answer = JSON.parse(typed.out.trim().split("\n").at(-1) || "{}");
   return { ...answer, path: ctx.save(`${name}.json`, `${JSON.stringify(hidden(state, { from: "the team cloud (kind cloud)", sent: { actionId, operation, input }, answer, exit: typed.code }), null, 2)}\n`) };

@@ -103,6 +103,8 @@ export const recipeTarget = (recipe: string | undefined): string | undefined => 
 
 /** The headers the offer says every call under its apiBases carries. */
 export const cloudHeaders = (connectionId: string): Readonly<Record<string, string>> => offers.get(connectionId)?.headers ?? {};
+/** The service key the offer names, for a key use. */
+export const cloudService = (connectionId: string): string | undefined => offers.get(connectionId)?.service;
 /** The hosts of the offer's apiBases. */
 export const cloudHosts = (connectionId: string): readonly string[] => offers.get(connectionId)?.apiBases.map((base) => new URL(base).host) ?? [];
 

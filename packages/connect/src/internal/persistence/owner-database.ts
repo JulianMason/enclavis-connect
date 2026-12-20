@@ -154,6 +154,7 @@ export const plannedTableNames = [
   "phone_remote",
   "phone_actions",
   "phone_passkeys",
+  "key_uses",
 ] as const;
 
 export const dataDirectory = (): string =>

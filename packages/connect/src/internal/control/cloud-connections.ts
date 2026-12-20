@@ -4,7 +4,7 @@
  * calls need, and connections.lease answers one. Each offered account is a source in Connections,
  * "<serviceName>: <account>, from Enclavis". A Google account has its API's tools (Gmail, Calendar, Drive, Sheets
  * or Docs); any account is reached through code mode's catalogue.fetch. Its calls carry a leased token, only under
- * its apiBases (credentials/cloud-lease.ts).
+ * its apiBases (credentials/cloud-lease.ts). activity.key_uses pages the uses Connect noted (credentials/key-uses.ts).
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -147,7 +147,18 @@ const withRefresh = async (credentials: CredentialStore | undefined): Promise<re
   return refreshToken === undefined ? want : { ...want, refreshToken };
 }));
 
-/** The cloud's three connections actions, or undefined for any other, which Brain sync answers. */
+/** Key uses after the cursor, oldest first, like brain.changes. An unknown cursor starts again from the beginning. */
+const keyUses = (database: DatabaseSync, input: Input): CommandResponse => {
+  const { after = null, limit = 200 } = input;
+  if (!only(input, ["after", "limit"]) || !(after === null || text(after, 32)) || !Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 500) return invalid("Send after as a cursor or null, and a limit from 1 to 500.");
+  const top = (database.prepare("SELECT coalesce(max(seq), 0) AS top FROM key_uses").get() as { top: number }).top;
+  const from = after === null ? 0 : /^\d{1,15}$/.test(after) ? Number(after) : Number.NaN;
+  const start = from <= top ? from : 0;
+  const rows = database.prepare("SELECT seq, connection_id AS connectionId, service, at, who, action, status FROM key_uses WHERE seq > ? ORDER BY seq LIMIT ?").all(start, limit as number) as { seq: number }[];
+  return answer(200, { uses: rows.map(({ seq: _seq, ...use }) => ({ ...use, where: "computer" })), next: String(rows.at(-1)?.seq ?? start) });
+};
+
+/** The cloud's connections actions and its key use query, or undefined for any other, which Brain sync answers. */
 export const cloudConnections = async (database: DatabaseSync, raw: string, credentials: CredentialStore | undefined): Promise<CommandResponse | undefined> => {
   let sent: { actionId?: unknown; operation?: unknown; input?: unknown } = {};
   try { sent = JSON.parse(raw) as typeof sent; } catch { return undefined; }
@@ -156,6 +167,7 @@ export const cloudConnections = async (database: DatabaseSync, raw: string, cred
   if (sent.actionId === "connections.offer" && sent.operation === "commit") return await offer(database, credentials, input);
   if (sent.actionId === "connections.wants" && sent.operation === "query") return only(input, []) ? answer(200, { wants: await withRefresh(credentials) }) : invalid("Send connections.wants with an empty input.");
   if (sent.actionId === "connections.lease" && sent.operation === "commit") return await lease(input, credentials);
+  if (sent.actionId === "activity.key_uses" && sent.operation === "query") return keyUses(database, input);
   return undefined;
 };
 
