@@ -31,6 +31,8 @@ export const isToolCall = (address: string): string => `(json_extract(${address}
 
 /** "github.createIssue" also answers to "create issue", the way the Activity page names it. */
 const words = (key: string): string => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_./:-]+/g, " ").toLowerCase();
+/** The Enclavis accounts a code run drew a lease for, from its own ledger row. */
+const cloudUsesOf = (context: string): string[] => { try { const used = (JSON.parse(context) as { cloudUses?: unknown }).cloudUses; return Array.isArray(used) ? used.filter((id): id is string => typeof id === "string") : []; } catch { return []; } };
 const terminal = new Set(["succeeded", "failed", "effect_unknown"]);
 const outcomeOf = (state: string): ToolCallOutcomeV1 =>
   state === "succeeded" || state === "failed" || state === "effect_unknown" ? state : state === "approval_pending" ? "waiting_for_approval" : "running";
@@ -88,7 +90,8 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     // A harness's own call names itself: its tool, what it did, and whose tools it used.
     const own = address.schema === HARNESS_TOOL_SCHEMA;
     const operationKey = code ? "execute" : own && typeof address.tool === "string" ? address.tool : typeof address.operationKey === "string" ? address.operationKey : "unknown";
-    const connectionId = own ? "harness" : typeof address.connectionId === "string" ? address.connectionId : undefined;
+    const used = code ? cloudUsesOf(row.policy_context) : [];
+    const connectionId = own ? "harness" : typeof address.connectionId === "string" ? address.connectionId : used[0];
     const label = own ? (typeof address.label === "string" ? address.label : undefined) : code || connectionId === undefined ? undefined : toolLabels.get(`${connectionId}\u0000${operationKey}`);
     const outcome = outcomeOf(row.lifecycle_state);
     if (query.failed === true && outcome !== "failed" && outcome !== "effect_unknown") continue;
@@ -110,7 +113,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(terminal.has(row.lifecycle_state) ? { settledAt: row.updated_at } : {}),
       agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) },
       tool: { kind: code ? "code" : "tool", operationKey, ...(label === undefined ? {} : { label }) },
-      ...(connectionId === undefined ? {} : { account: { connectionId, label: own && typeof address.accountLabel === "string" ? address.accountLabel : accountLabels.get(connectionId) ?? "Removed account" } }),
+      ...(connectionId === undefined ? {} : { account: { connectionId, label: own && typeof address.accountLabel === "string" ? address.accountLabel : used.length > 0 ? used.map((id) => accountLabels.get(id) ?? "Removed account").join(", ") : accountLabels.get(connectionId) ?? "Removed account" } }),
       outcome,
       ...(row.failure_reason === null || row.failure_message === null ? {} : { failure: { reason: row.failure_reason, message: row.failure_message } }),
       ...(row.effect_reason === null ? {} : { failure: { reason: row.effect_reason, message: "Connect does not know whether this call finished." } }),

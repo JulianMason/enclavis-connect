@@ -7,10 +7,11 @@
 // to another host or another path. A refusal, no lease within 20 s, a lease past its expiresAt minus 60 s, a new offer
 // without the account and the cloud's removal each end the token, in plain words. No token is written anywhere.
 // Every call to the cloud sends the control envelope {schema, actionId, operation, input} over the cloud's own link.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { openWindow } from "../lib/browser.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { attach, connectModelAndNotes } from "../lib/setup.mjs";
@@ -36,9 +37,10 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** OpenCode is asked to call one tool with exact arguments; the stand in model makes the call, then says what came back. */
 const asking = (tool, input) => `opencode run -m enclavis-connect/echo 'Use the tool named ${tool} with these exact JSON arguments: ${JSON.stringify(input)}. Do not merely describe the call.'`;
 const gmailAsk = asking("execute", { code: `try { return await catalogue.invoke({ path: "${path}", input: { userId: "me" } }); } catch (error) { return String(error && error.message || error); }` });
-const offerOf = (state, google, acme) => ({ connections: [
+const ledgerLabel = `Acme Ledger: ${acmeAccount}, from Enclavis`;
+const offerOf = (state, google, acme, acmeName = "Acme Books") => ({ connections: [
   { connectionId: conn, service: "google", serviceName: "Google", account, apiBases: [google.origin], scopes: ["https://www.googleapis.com/auth/gmail.readonly"], state },
-  { connectionId: acmeConn, service: "acme-books", serviceName: "Acme Books", account: acmeAccount, apiBases: [`${acme.origin}/v2`], scopes: ["invoices.read"], headers: { "acme-tenant-id": tenant }, state: "ready" },
+  { connectionId: acmeConn, service: "acme-books", serviceName: acmeName, account: acmeAccount, apiBases: [`${acme.origin}/v2`], scopes: ["invoices.read"], headers: { "acme-tenant-id": tenant }, state: "ready" },
 ] });
 
 /** A loopback stand in API. answer(url, request) gives [status, body]; every request is kept with which bearer it carried. */
@@ -83,6 +85,16 @@ const wantOf = async (ctx, answer, ask, connectionId = conn) => {
   if (answer.status === 200 && answer.body.wants.length === 1 && want.connectionId === connectionId && /^w_/.test(want.wantId)) return want;
   const done = await ask;
   fail("The held connections.wants did not answer with one want for the account.", answer.path, said(ctx, "opencode-without-want", done));
+};
+/** Every table of Connect's database, hashed, so a write to any row shows. phone_actions is the door's append only record of
+ *  every call a paired device makes, so it is counted on its own. */
+const fingerprint = (ctx) => {
+  const database = new DatabaseSync(join(ctx.data, "connect.sqlite"), { readOnly: true });
+  const plain = (key, value) => typeof value === "bigint" ? String(value) : value instanceof Uint8Array ? Buffer.from(value).toString("hex") : value;
+  try {
+    const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name);
+    return Object.fromEntries(tables.map((name) => [name, name === "phone_actions" ? Number(database.prepare("SELECT count(*) AS n FROM phone_actions").get().n) : createHash("sha256").update(database.prepare(`SELECT * FROM "${name}"`).all().map((row) => JSON.stringify(row, plain)).sort().join("\n")).digest("hex").slice(0, 16)]));
+  } finally { database.close(); }
 };
 const listed = async (ctx, name) => {
   const status = await ctx.check(name, "enclavis-connect control product.status query '{}'");
@@ -238,6 +250,46 @@ export const steps = [
     },
   },
   {
+    user: "The live cloud sends connections.offer every 40 s. It sends the same snapshot three times. Then the owner asks OpenCode for the Gmail labels again, and the cloud holds no query.",
+    see: "Each offer answers {\"accepted\":2} and changes nothing: the window's change count stays put, and every table of Connect's database reads the same before and after, but for the door's own record of each call. The Gmail call goes through at once with the token Connect kept, so no want was raised and the lease was not dropped.",
+    run: async (ctx, state) => {
+      const revision = async (name) => { const read = await ctx.check(name, "enclavis-connect control product.changes query '{}'"); return { path: read.path, at: JSON.stringify(JSON.parse(read.out).revision ?? JSON.parse(read.out)) }; };
+      const shownBefore = await revision("changes-before-same-offers");
+      const before = fingerprint(ctx);
+      const offers = [];
+      for (const round of [1, 2, 3]) offers.push(await cloud(ctx, state, `offer-same-${round}`, "connections.offer", "commit", offerOf("ready", state.google, state.acme)));
+      const after = fingerprint(ctx);
+      const shownAfter = await revision("changes-after-same-offers");
+      if (shownAfter.at !== shownBefore.at) fail("The same offer told the window that Connections changed.", shownBefore.path, shownAfter.path);
+      const changed = Object.keys({ ...before, ...after }).filter((table) => table !== "phone_actions" && before[table] !== after[table]);
+      const doorRows = after.phone_actions - before.phone_actions;
+      const tables = ctx.save("database-around-same-offers.json", `${JSON.stringify({ tables: Object.keys(after).length, changed, doorRecordRowsAdded: doorRows, before, after }, null, 2)}\n`);
+      if (offers.some((offer) => offer.status !== 200 || offer.body?.accepted !== 2)) fail("Connect did not accept the repeated offer.", ...offers.map((offer) => offer.path));
+      if (changed.length > 0) fail(`The same offer wrote to ${changed.join(", ")}.`, tables);
+      // Only the door's own record grew: asked and answered for each of the three calls, as for every device call.
+      if (doorRows !== 6) fail(`The door recorded ${doorRows} rows for three calls, not six.`, tables);
+      const calls = state.google.calls.length;
+      const started = Date.now();
+      const done = await askOpenCode(ctx);
+      const waited = Date.now() - started;
+      const answer = said(ctx, "opencode-after-same-offers", done);
+      if (!done.out.includes("Ana inbox from the stand in") || state.google.calls.length !== calls + 1 || state.google.calls.at(-1).bearer !== "the leased token" || waited > 15_000) fail("The kept token did not carry the call after the repeated offers.", answer, tables);
+      return [shownBefore.path, ...offers.map((offer) => offer.path), tables, shownAfter.path, answer];
+    },
+  },
+  {
+    user: "The member renames the service in Enclavis, so the cloud's next offer names Acme Books as Acme Ledger. The owner looks at Connections.",
+    see: `Connections shows ${ledgerLabel} in place of ${acmeLabel}, on the same row.`,
+    run: async (ctx, state) => {
+      const renamed = await cloud(ctx, state, "offer-renamed", "connections.offer", "commit", offerOf("ready", state.google, state.acme, "Acme Ledger"));
+      const shown = await listed(ctx, "connections-after-rename");
+      if (renamed.status !== 200 || !shown.labels.includes(ledgerLabel) || shown.labels.includes(acmeLabel) || shown.idOf(ledgerLabel) !== state.acmeId) fail("The new service name did not replace the old label on the same row.", renamed.path, shown.path);
+      await state.browser.click("Connections");
+      await state.browser.see(ledgerLabel, { name: "no-renamed-row" });
+      return [renamed.path, shown.path, await state.browser.shot("connections-renamed")];
+    },
+  },
+  {
     user: "The member stops sharing the accounts: the cloud sends an offer with no connections. Then shares them again with a second offer. The owner asks OpenCode again, and the cloud refuses the want as revoked.",
     see: `The empty offer takes ${label} and ${acmeLabel} out of Connections. Shared again, the call asks for a new want, so the kept token went with the first offer. OpenCode reads that ${account} was disconnected in Enclavis.`,
     run: async (ctx, state) => {
@@ -261,11 +313,12 @@ export const steps = [
   },
   {
     user: "Types: enclavis-connect log",
-    see: `Activity shows OpenCode's Gmail calls as Used ${account} from Enclavis, done and failed, and no token.`,
+    see: `Activity shows OpenCode's Gmail calls as Used ${account} from Enclavis, done and failed, and the code run that read Acme as Used ${acmeAccount} from Enclavis. No token.`,
     run: async (ctx) => {
       const log = await ctx.check("activity", "enclavis-connect log --limit 40", [`Used ${account} from Enclavis`]);
       const rows = log.out.split("\n").filter((line) => line.includes(`Used ${account} from Enclavis`));
       if (!rows.some((line) => line.includes("OpenCode") && line.includes("done")) || !rows.some((line) => line.includes("failed"))) fail("Activity does not show OpenCode's done and failed calls with the account.", log.path);
+      if (!log.out.split("\n").some((line) => line.includes(`OpenCode  |  Run code  |  Used ${acmeAccount} from Enclavis  |  done`))) fail("Activity does not name the Acme account on the code run that used it.", log.path);
       return log.path;
     },
   },

@@ -9,6 +9,11 @@ import { notReady } from "./local-owner-parts.js";
 const refusal = (message: string): Error => Object.assign(new Error(message), { name: "ConnectRefusal" });
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
+/** A run that drew an Enclavis lease names that account on its own ledger row, so Activity says whose account it used. */
+const noteCloudUse = (database: DatabaseSync, runId: string, connectionId: string): void => {
+  database.prepare(`UPDATE invocations SET policy_context = json_set(policy_context, '$.cloudUses', json(json_insert(coalesce(json_extract(policy_context, '$.cloudUses'), '[]'), '$[#]', ?1)))
+    WHERE invocation_id = ?2 AND json_valid(policy_context) AND length(policy_context) < 3900 AND NOT EXISTS (SELECT 1 FROM json_each(policy_context, '$.cloudUses') WHERE value = ?1)`).run(connectionId, runId);
+};
 const hostOf = (address: unknown): string[] => {
   try { return typeof address === "string" ? [new URL(address).host] : []; } catch { return []; }
 };
@@ -66,6 +71,7 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
         // fetch checked the address against the offer's apiBases before the egress asks for this.
         const bearer = await cloudBearer(cloud, still.label);
         if ("refused" in bearer) throw refusal(bearer.refused);
+        noteCloudUse(database, runId, still.connectionId);
         return bearer.secret;
       };
       const value = egress.mint({ runId, connectionId: connection.connectionId, generation: connection.generation, field: name }, read);

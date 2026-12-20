@@ -93,7 +93,13 @@ const offer = async (database: DatabaseSync, input: Input): Promise<CommandRespo
     let changed = endMissing(database, new Set(connections.map((each) => each.connectionId)));
     // ponytail: Google's own tools are Gmail's only; its other APIs, like every other service, go through catalogue.fetch.
     for (const each of connections) {
-      if (offeredRows(database).some((row) => cloudConnectionOf(row.accountLabel) === each.connectionId)) continue;
+      const held = offeredRows(database).find((row) => cloudConnectionOf(row.accountLabel) === each.connectionId);
+      // A later offer may rename the service or the account; the row shows the newest name.
+      if (held !== undefined && held.label !== cloudLabel(each.serviceName, each.account)) {
+        database.prepare("UPDATE tool_connections SET label = ?, updated_at = ? WHERE connection_id = ?").run(cloudLabel(each.serviceName, each.account), new Date().toISOString(), held.connectionId);
+        changed = true;
+      }
+      if (held !== undefined) continue;
       changed = (each.service === "google" && await addGoogle(database, each)) || addService(database, each) || changed;
     }
     if (changed) projectionChanged(database);
