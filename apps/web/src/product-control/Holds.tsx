@@ -54,6 +54,8 @@ export interface Holds {
   phones(): Promise<PhoneStatus>;
   /** Sets the relay, turns the remote on or off, shows a pairing link, checks the six digits, stops a pairing or removes a phone. A refusal throws with Connect's reason. */
   changePhone(change: PhoneChange): Promise<{ readonly link?: string; readonly expiresAt?: string }>;
+  /** Opens an https page in the person's own browser. Throws with a plain reason when it cannot. */
+  openPage(url: string): Promise<void>;
   /** The versions Connect keeps from before its updates, newest first, with when each was set aside, and the other service version it can switch to in one step. */
   updates(): Promise<{ readonly kept: readonly { readonly version: string; readonly at: string }[]; readonly other: { readonly version: string; readonly newer: boolean; readonly refused?: string } | null }>;
   /** Whether Connect updates each harness by itself, to any release from the oldest version it has proved. */
@@ -213,6 +215,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     },
     phones: async () => transport.action({ schema: "connect.control.v1", actionId: "devices.read", operation: "query", input: {} }),
     changePhone: async (change) => transport.action({ schema: "connect.control.v1", operation: "commit", ...change.op === "team" ? { actionId: "devices.team", input: change.team === "allow" ? { op: "allow", keyId: change.keyId } : { op: change.team } } : change.op === "remove" ? { actionId: "devices.remove", input: { deviceId: change.deviceId } } : change.op === "relay" ? { actionId: "devices.relay", input: { url: change.url } } : { actionId: "devices.phone", input: { ...change } } }),
+    openPage: async (url) => { await transport.openAuthorization(url); },
     updates: async () => transport.action({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} }),
     harnessUpdates: async () => (await transport.action<{ on: boolean }>({ schema: "connect.control.v1", actionId: "product.harness_updates", operation: "query", input: {} })).on,
     setHarnessUpdates: async (on) => {

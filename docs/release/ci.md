@@ -90,7 +90,7 @@ The script:
 1. Checks that the folder is clean and at the draft's commit on `main`, that gh is signed in, that the key files exist, that the release key is `RELEASE_KEY` in `scripts/install.sh`, and that `ci.yml`, `linux.yml` and `windows.yml` passed for that commit.
 2. Downloads the draft into `~/.cache/enclavis-work/release/` and checks it against its `SHA256SUMS`.
 3. Builds the Mac app with `pnpm run release:c5`, which signs the app with the stable identity and signs the update file, then runs `pnpm run validate:c5`.
-4. Replaces the arm64 DMG, adds its `.sig` and `latest.json`, puts the new DMG hash in the Homebrew cask, and checks the update signature with Connect's own check.
+4. Replaces the arm64 DMG, adds a copy named `Enclavis-Connect-macos-arm64.dmg` so https://github.com/JulianMason/enclavis-connect/releases/latest/download/Enclavis-Connect-macos-arm64.dmg always gets the newest, adds its `.sig` and `latest.json`, puts the new DMG hash in the Homebrew cask, and checks the update signature with Connect's own check.
 5. Writes `SHA256SUMS` again over the final files, signs it, and checks the signature with the key in `scripts/install.sh`.
 6. Serves the final files on 127.0.0.1 and runs `scripts/install.sh` against them with a scratch home and app folder. It stops when the installer refuses, or when the installed app lacks the release signature.
 7. Uploads the changed files, renames the draft, and reads the uploads back. It never publishes.

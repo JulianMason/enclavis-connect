@@ -8,6 +8,7 @@ import type { SetUpLineV1 } from "../../../../packages/connect/src/contracts/set
 import { findNow, flip, ticked, waitingForAccess, type SetUpView } from "../product-control/setup-run";
 import { ICONS } from "./icons";
 import { Mark } from "./Mark";
+import { EnclavisEntry } from "./Phone";
 import { ModelChoices, offersReconnect } from "./SetUpChoices";
 import { FoundTile, needsReconnect } from "./SetUpTile";
 
@@ -172,6 +173,7 @@ export function FirstRun({ view, stale, allow, signedIn, hasModel, needsProvider
             </li>
           ))}</ul>
         ) : null}
+        <EnclavisEntry group />
       </div>
       <footer className="welcome-foot">
         <button type="button" className="btn main" aria-disabled={!ink.act || undefined} aria-busy={running || (stale ? check === "checking" : looking) || undefined} aria-describedby="set-up-said" onClick={ink.act}>

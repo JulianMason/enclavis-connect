@@ -56,6 +56,8 @@ done
 [ "$(node --version)" = v24.19.0 ] || stop "This needs Node 24.19.0, and node --version says $(node --version)."
 version="$(node -p 'require("./packages/connect/package.json").version')"
 dmg="Enclavis-Connect-$version-macos-arm64.dmg"
+# The same DMG under a name that never changes, so .../releases/latest/download/<this name> always works.
+stable_dmg="Enclavis-Connect-macos-arm64.dmg"
 tarballs=("enclavis-connect-$version.tgz" "enclavis-connect-sdk-$version.tgz")
 
 case "$manifest_url" in
@@ -131,13 +133,14 @@ ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" 
 
 # 4. Put the signed DMG, its update signature and latest.json in the release.
 cp "artifacts/$dmg" "artifacts/$dmg.sig" artifacts/latest.json "$files/"
+cp "artifacts/$dmg" "$files/$stable_dmg"
 new_sha="$(shasum -a 256 "$files/$dmg" | cut -d ' ' -f 1)"
 cask=homebrew-cask-enclavis-connect.rb
 [ "$(grep -c "$old_sha" "$files/$cask")" = 1 ] || stop "$cask does not name the draft's arm64 DMG once."
 sed -i '' "s/$old_sha/$new_sha/" "$files/$cask"
 
 # 5. Recompute SHA256SUMS over the final files, sign it and check the signature with the key in scripts/install.sh.
-{ sed 's/^[0-9a-f]* [ *]//' "$files/SHA256SUMS"; printf '%s\n' "$dmg.sig" latest.json; } | sort -u >"$work/names"
+{ sed 's/^[0-9a-f]* [ *]//' "$files/SHA256SUMS"; printf '%s\n' "$dmg.sig" latest.json "$stable_dmg"; } | sort -u >"$work/names"
 (cd "$files" && while read -r name; do shasum -a 256 "$name"; done <"$work/names" >"$work/SHA256SUMS")
 mv "$work/SHA256SUMS" "$files/SHA256SUMS"
 (cd "$files" && shasum -a 256 -c --quiet SHA256SUMS) || stop "The new SHA256SUMS does not match the files."
@@ -146,6 +149,8 @@ for name in "${tarballs[@]}" "$dmg" "$dmg.sig" latest.json; do
   require_checksum "$name"
   cmp -s "artifacts/$name" "$files/$name" || stop "$name differs from the validated C5 release."
 done
+require_checksum "$stable_dmg"
+cmp -s "artifacts/$dmg" "$files/$stable_dmg" || stop "$stable_dmg differs from the validated C5 release."
 rm -f "$files/SHA256SUMS.sig"
 say "Type the passphrase of the release key $install_key at the prompt below."
 ssh-keygen -Y sign -q -f "$install_key" -n "$namespace" "$files/SHA256SUMS"
@@ -183,7 +188,7 @@ codesign --verify --deep --strict --test-requirement="=$requirement" "$check/App
 say "The installer accepted the release, and the installed app carries the release signature."
 
 # 7. Upload, then read the uploaded files and retained tarballs back.
-uploads=("$dmg" "$dmg.sig" latest.json "$cask" SHA256SUMS SHA256SUMS.sig)
+uploads=("$dmg" "$stable_dmg" "$dmg.sig" latest.json "$cask" SHA256SUMS SHA256SUMS.sig)
 if [ "$dry_run" = 1 ]; then
   say "Dry run: nothing was uploaded."
 else

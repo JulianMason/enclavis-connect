@@ -3,7 +3,7 @@ import { encode } from "uqr";
 
 import { THIS_MAC } from "../data/platform";
 import { clock, dayName } from "../data/say";
-import { useHolds, type PhoneStatus } from "../product-control/Holds";
+import { useHolds, type Holds, type PhoneStatus } from "../product-control/Holds";
 import { onLan } from "../product-control/transport";
 import { Confirm } from "./AccountSheets";
 import { ICONS } from "./icons";
@@ -15,6 +15,18 @@ import { useOnce } from "./use-once";
 /** The relay Enclavis runs. Pairing fills it in when none is set, so the person never types an address. */
 const RELAY = "wss://relay.enclavis.io/relay";
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
+/** The Enclavis web takes a pairing link after #connect-link= and drops it from the address at once. */
+const ENCLAVIS_LINK = "https://app.enclavis.io/#connect-link=";
+const WEB = "Enclavis web";
+const LINK_SAY = "Opens Enclavis in your browser and links this computer.";
+
+/** A one time pairing link. The press that asks for it is the owner's yes: it sets the relay if none is set and turns the phone remote on. */
+const newPairing = async (holds: Holds) => {
+  const status = await holds.phones();
+  if (!status.relayUrl) await holds.changePhone({ op: "relay", url: RELAY });
+  if (!status.phone) await holds.changePhone({ op: "on" });
+  return holds.changePhone({ op: "pair" });
+};
 
 /** The phone remote and the devices still paired with it, read once each time a page opens, and again after a change. */
 export function usePhones(): [PhoneStatus | undefined, () => void] {
@@ -57,10 +69,7 @@ export function PairPhone({ onClose, onPaired, waiting = false }: { onClose: () 
     if (!holds) return;
     setRefused(undefined); setDigits("");
     try {
-      const status = await holds.phones();
-      if (!status.relayUrl) await holds.changePhone({ op: "relay", url: RELAY });
-      if (!status.phone) await holds.changePhone({ op: "on" });
-      const answer = await holds.changePhone({ op: "pair" });
+      const answer = await newPairing(holds);
       if (answer.link && answer.expiresAt) { setPairing({ link: answer.link, until: Date.parse(answer.expiresAt) }); setNow(Date.now()); }
     } catch (error) { setRefused(said(error)); }
   };
@@ -121,6 +130,7 @@ export function PhoneSettings() {
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState<"off" | "trust" | "untrust" | PhoneStatus["devices"][number]>();
   const [refused, setRefused] = useState<string>();
+  const linking = useLinkEnclavis(reread);
   if (!holds || status === undefined) return null;
   const change = async (input: Parameters<typeof holds.changePhone>[0]) => {
     try { await holds.changePhone(input); setRefused(undefined); } catch (error) { setRefused(said(error)); }
@@ -143,9 +153,14 @@ export function PhoneSettings() {
             </span>
           ))}
         </div>
+        <div className="set wrap" data-find="set-enclavis">{ICONS.enclavis}<span>{WEB}<small>{LINK_SAY}</small></span>
+          <span className="act-row"><button type="button" className="btn" disabled={linking.working} onClick={linking.press}>Link Enclavis</button></span>
+          {linking.refused ? <span className="changed quiet"><span className="grow">{linking.refused}</span></span> : null}
+        </div>
         {status.team ? <TeamRow team={status.team} seen={seen} ask={setAsking} allow={(keyId) => void change({ op: "team", team: "allow", keyId })} /> : null}
       </div>
       {open ? <PairPhone onClose={() => { setOpen(false); reread(); }} onPaired={reread} /> : null}
+      {linking.sheet}
       {asking === "off" ? <Confirm title="Turn off the phone remote?" say="Paired phones lose the remote at once. They stay paired for next time." act="Turn off" onConfirm={() => change({ op: "off" })} onClose={() => setAsking(undefined)} /> : null}
       {typeof asking === "object" ? <Confirm title={`Remove ${shown(asking)}?`} say={asking.kind === "cloud" ? "Brain stops syncing to it at once. To sync again, pair it again from Enclavis." : "It loses the phone remote at once. To use it again, pair it again."} act="Remove" onConfirm={() => change({ op: "remove", deviceId: asking.deviceId })} onClose={() => setAsking(undefined)} /> : null}
       {asking === "trust" && status.team ? <Confirm title={`Trust ${status.team.teamName}?`} say={`Members of ${status.team.teamName} can then link their browsers to ${THIS_MAC}. Trust it only if Settings, Team in your browser shows ${status.team.fingerprint}.`} act="Trust" onConfirm={() => change({ op: "team", team: "trust" })} onClose={() => setAsking(undefined)} /> : null}
@@ -173,7 +188,7 @@ function TeamRow({ team, seen, ask, allow }: { team: NonNullable<PhoneStatus["te
 export function PhoneEntry() {
   const [status, reread] = usePhones();
   const [open, setOpen] = useState(false);
-  if (status === undefined || status.devices.some((device) => device.kind === "phone") && !open) return null;
+  if (status === undefined || status.devices.some((device) => device.kind === "phone" && device.name !== WEB) && !open) return null;
   return (
     <>
       <p className="banner quiet">{ICONS.phone}<span>Use Connect from your phone</span>
@@ -182,6 +197,43 @@ export function PhoneEntry() {
       {open ? <PairPhone onClose={() => { setOpen(false); reread(); }} onPaired={reread} /> : null}
     </>
   );
+}
+
+/**
+ * Link Enclavis: one press makes a one time pairing link and opens the Enclavis web with it in the
+ * person's browser. The web then shows six digits, and the sheet here takes them.
+ */
+function useLinkEnclavis(reread: () => void): { press: () => void; working: boolean; refused?: string; sheet: ReactNode } {
+  const holds = useHolds();
+  const [waiting, setWaiting] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  const { working, once } = useOnce();
+  const press = () => once(async () => {
+    if (!holds) return;
+    setRefused(undefined);
+    try {
+      const { link } = await newPairing(holds);
+      if (!link) throw new Error("Connect gave no pairing link. Try again.");
+      await holds.openPage(ENCLAVIS_LINK + encodeURIComponent(link))
+        .catch(async (error: unknown) => { await holds.changePhone({ op: "cancel" }).catch(() => undefined); throw error; });
+      setWaiting(true);
+    } catch (error) { setRefused(said(error)); }
+    reread();
+  });
+  return { press, working, refused, sheet: waiting ? <PairPhone waiting onClose={() => { setWaiting(false); reread(); }} onPaired={reread} /> : null };
+}
+
+/** One quiet line on Home and the first run until the Enclavis web is linked. The first run sets it apart as a group of its own. */
+export function EnclavisEntry({ group = false }: { group?: boolean }) {
+  const [status, reread] = usePhones();
+  const linking = useLinkEnclavis(reread);
+  if (status === undefined || status.devices.some((device) => device.name === WEB) && !linking.sheet) return null;
+  const line = (
+    <p className="banner quiet">{ICONS.enclavis}<span>{linking.refused ?? LINK_SAY}</span>
+      <span className="act-row"><button type="button" className="btn sm" disabled={linking.working} onClick={linking.press}>Link Enclavis</button></span>
+    </p>
+  );
+  return <>{group ? <section className="tiles-group act-col" aria-label="Enclavis">{line}</section> : line}{linking.sheet}</>;
 }
 
 /**
