@@ -2,8 +2,9 @@
  * The accounts a member connected in Enclavis, offered to this Mac by the Enclavis team cloud, a paired device
  * of kind cloud. connections.offer lists them, connections.wants is the cloud's held query for the tokens tool
  * calls need, and connections.lease answers one. Each offered account is a source in Connections,
- * "<serviceName>: <account>, from Enclavis". A Google account has its Gmail tools; any account is reached through
- * code mode's catalogue.fetch. Its calls carry a leased token, only under its apiBases (credentials/cloud-lease.ts).
+ * "<serviceName>: <account>, from Enclavis". A Google account has its API's tools (Gmail, Calendar, Drive, Sheets
+ * or Docs); any account is reached through code mode's catalogue.fetch. Its calls carry a leased token, only under
+ * its apiBases (credentials/cloud-lease.ts).
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -57,9 +58,18 @@ const addService = (database: DatabaseSync, offer: CloudOffer): boolean => {
   return true;
 };
 
-/** A new Google account's Gmail tools, read from Google's Discovery document, as one settled tool source. */
-const addGoogle = async (database: DatabaseSync, offer: CloudOffer): Promise<boolean> => {
-  const source = `${apiOf("gmail").base}/$discovery/rest?version=v1`;
+/** Each Nango Google integration key's Discovery document, served from the host its rootUrl names. */
+const googleDiscovery = (service: string): string | undefined => new Map([
+  ["google", `${apiOf("gmail").base}/$discovery/rest?version=v1`],
+  ["google-mail", `${apiOf("gmail").base}/$discovery/rest?version=v1`],
+  ["google-calendar", `${apiOf("google").base}/discovery/v1/apis/calendar/v3/rest`],
+  ["google-drive", `${apiOf("google").base}/discovery/v1/apis/drive/v3/rest`],
+  ["google-sheet", "https://sheets.googleapis.com/$discovery/rest?version=v4"],
+  ["google-docs", "https://docs.googleapis.com/$discovery/rest?version=v1"],
+]).get(service);
+
+/** A new Google account's tools for its API, read from Google's Discovery document, as one settled tool source. */
+const addGoogle = async (database: DatabaseSync, offer: CloudOffer, source: string): Promise<boolean> => {
   const found = await createGoogleDiscoveryProtocolAdapter().discoverTools(source, undefined);
   if (found === undefined || found.tools.length === 0 || offeredRows(database).some((row) => cloudConnectionOf(row.accountLabel) === offer.connectionId)) return false;
   const id = randomUUID(), at = new Date().toISOString();
@@ -91,7 +101,6 @@ const offer = async (database: DatabaseSync, input: Input): Promise<CommandRespo
   const run = offering.then(async () => {
     setCloudOffers(connections);
     let changed = endMissing(database, new Set(connections.map((each) => each.connectionId)));
-    // ponytail: Google's own tools are Gmail's only; its other APIs, like every other service, go through catalogue.fetch.
     for (const each of connections) {
       const held = offeredRows(database).find((row) => cloudConnectionOf(row.accountLabel) === each.connectionId);
       // A later offer may rename the service or the account; the row shows the newest name.
@@ -100,7 +109,8 @@ const offer = async (database: DatabaseSync, input: Input): Promise<CommandRespo
         changed = true;
       }
       if (held !== undefined) continue;
-      changed = (each.service === "google" && await addGoogle(database, each)) || addService(database, each) || changed;
+      const source = googleDiscovery(each.service);
+      changed = (source !== undefined && await addGoogle(database, each, source)) || addService(database, each) || changed;
     }
     if (changed) projectionChanged(database);
   });
