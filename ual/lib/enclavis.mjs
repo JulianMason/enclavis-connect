@@ -5,6 +5,7 @@
 // hooks: a POST to a public address goes to Connect as webhook.deliver, and answers with Connect's webhook.result.
 //   A POST with a validationToken query answers the token as text, as the backend spec asks for Microsoft.
 // gmail and graph: the provider calls Connect makes with the owner's connection key. Each call is kept in calls.
+// projects: given, the socket also offers room wake and lists these Projects, so the Account page shows them.
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -21,7 +22,7 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 // Connect's canonical JSON: keys sorted, no spaces.
 export const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(",")}]` : value !== null && typeof value === "object" ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}` : JSON.stringify(value);
 
-export const startEnclavis = () => new Promise((resolve) => {
+export const startEnclavis = ({ projects } = {}) => new Promise((resolve) => {
   const state = { sockets: [], kinds: [], routes: new Map(), gmail: { calls: [], historyId: 5000, added: [] }, graph: { calls: [], subscriptions: new Map() } };
   const authorizations = new Map();
   const waiting = new Map();
@@ -123,8 +124,9 @@ export const startEnclavis = () => new Promise((resolve) => {
       if (kind === "handshake") {
         socket.generation = frame.socketGeneration;
         socket.readyAt = Date.now() + 1_000;
-        return reply(requestId, "response", { schema: "RemoteAuthorityHandshakeResultV1", protocolVersion, principal: account.account_id, accountSessionGeneration: account.security_generation, capabilities, maximumInflight: 16, heartbeatMs: 15_000, maximumFrameBytes: 1_048_576 });
+        return reply(requestId, "response", { schema: "RemoteAuthorityHandshakeResultV1", protocolVersion, principal: account.account_id, accountSessionGeneration: account.security_generation, capabilities: projects ? [...capabilities, "room-wake.v1", "room-wake.project.v1"] : capabilities, maximumInflight: 16, heartbeatMs: 15_000, maximumFrameBytes: 1_048_576 });
       }
+      if (kind === "projects.list" && projects) return reply(requestId, "response", { schema: "RoomWakeProjectsV1", projects });
       if (kind === "ping") return reply(requestId, "pong", { schema: "RemoteAuthorityPongV1", sentAt: payload.sentAt });
       if (kind === "registration.declare") return reply(requestId, "response", { schema: "RemoteAuthorityRegistrationResultV1", attachmentId: payload.attachmentId, referenceCount: 1 });
       if (kind === "webhook.route") {
