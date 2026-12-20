@@ -67,8 +67,9 @@ const talk = (ctx, command, args, turn) => new Promise((resolve, reject) => {
 });
 const appsOf = (said) => said.features?.find((feature) => feature.name === "apps");
 const transcript = (said) => `exit ${JSON.stringify(said.exit)}\ncodex child ${JSON.stringify(said.codex)}, left after the stop ${JSON.stringify(said.left)}\nconfig features ${JSON.stringify(said.config?.features)}\nconfig model_reasoning_effort ${JSON.stringify(said.config?.model_reasoning_effort)}\napps feature ${JSON.stringify(appsOf(said))}\nhooks ${(said.hooks ?? []).map((hook) => `${connects(hook) ? "Connect" : "person"} ${hook.eventName} ${hook.trustStatus}`).join(", ")}\n--- stdout\n${said.lines.join("\n")}\n--- stderr\n${said.stderr}`;
+// `settings` are the arguments after `codex`, in the place Codex reads them.
 const refused = async (ctx, file, settings, reason) => {
-  const said = await talk(ctx, "enclavis-connect", ["run", "codex", "app-server", ...settings], false);
+  const said = await talk(ctx, "enclavis-connect", ["run", "codex", ...settings], false);
   const path = ctx.save(file, `${JSON.stringify(said.hello)}\n${transcript(said)}`);
   if (said.hello.result !== undefined || said.exit.code !== 1 || said.lines.some((line) => line.length > 0)) fail(`Connect started Codex on ${settings.join(" ")}.`, path);
   if (said.stderr.trim() !== reason) fail(`Connect refused ${settings.join(" ")} without saying why in plain words.`, path);
@@ -133,12 +134,12 @@ export const steps = [
   {
     user: "The runner starts: enclavis-connect run codex app-server -c model_provider=\"elsewhere\"",
     see: "Connect does not start Codex on a setting that moves the model route, and says why. Nothing reaches stdout, and the exit is 1.",
-    run: (ctx) => refused(ctx, "wrapper-refused.txt", ["-c", 'model_provider="elsewhere"'], "Connect runs Codex with its own model provider, so -c model_provider is not allowed here."),
+    run: (ctx) => refused(ctx, "wrapper-refused.txt", ["app-server", "-c", 'model_provider="elsewhere"'], "Connect runs Codex with its own model provider, so -c model_provider is not allowed here."),
   },
   {
-    user: "The runner starts: enclavis-connect run codex app-server -p work",
+    user: "The runner starts: enclavis-connect run codex -p work app-server",
     see: "Connect does not start Codex on a profile, since a profile can move the model route or turn hooks off, and says why. Nothing reaches stdout, and the exit is 1.",
-    run: (ctx) => refused(ctx, "wrapper-profile-refused.txt", ["-p", "work"], "A Codex profile can change the model provider or turn hooks off, so -p is not allowed here."),
+    run: (ctx) => refused(ctx, "wrapper-profile-refused.txt", ["-p", "work", "app-server"], "A Codex profile can change the model provider or turn hooks off, so -p is not allowed here."),
   },
   {
     setup: "Codex calls Gmail through ChatGPT: its hooks get the PreToolUse and PostToolUse input Codex 0.172 builds for a codex_apps call, run as Connect's hook command in hooks.json.",
