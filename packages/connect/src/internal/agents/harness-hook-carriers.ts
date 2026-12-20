@@ -54,6 +54,15 @@ export const withConnectHooks = (hooks: unknown, harness: string): Hooks | undef
 
 /** Claude Code: Connect's hooks go in the same settings file as its other lines. */
 export const claudeHooks = (held: Record<string, unknown>): { readonly hooks?: Hooks } => { const hooks = withConnectHooks(held.hooks, "claude-code"); return hooks === undefined ? {} : { hooks }; };
+/** Claude Code, attached before Connect had its hooks: Connect's hooks go into the settings file beside its other lines. */
+export const followClaudeHooks = (configPath: string): void => {
+  const before = text(configPath);
+  let held: unknown;
+  try { held = JSON.parse(before ?? "") as unknown; } catch { return; }
+  if (!record(held)) return;
+  const after = `${JSON.stringify({ ...held, ...claudeHooks(held) }, null, /\n([ \t]+)"/.exec(before!)?.[1] ?? "  ")}${before!.endsWith("\n") ? "\n" : ""}`;
+  if (after !== before) replaceOwnedFile(configPath, after, before);
+};
 export const claudeWithoutHooks = (kept: Record<string, unknown>): void => { const hooks = withoutConnectHooks(kept.hooks, "claude-code"); if (hooks === undefined) delete kept.hooks; else kept.hooks = hooks; };
 
 const text = (path: string): string | undefined => { try { return readOwnedFile(path); } catch { return undefined; } };

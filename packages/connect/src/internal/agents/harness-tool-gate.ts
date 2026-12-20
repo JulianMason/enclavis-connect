@@ -14,7 +14,7 @@ import { HARNESS_ASKS, harnessAskAllowed, setTrust } from "../trust/trust-settin
 import { HARNESS_HOLD_MS } from "./approval-wait.js";
 import { trustConnectHooks } from "./adapters/codex-hook-trust.js";
 import { askHarnessQuestion } from "./harness-questions.js";
-import { carrierState, codexHooksText, refreshCodexHooks } from "./harness-hook-carriers.js";
+import { carrierState, codexHooksText, followClaudeHooks, followCodexHooks, refreshCodexHooks } from "./harness-hook-carriers.js";
 
 /*
  * One deterministic gate for every harness's own tool calls: the shell, file, web and MCP calls a
@@ -321,9 +321,14 @@ export const settledHarnessCall = async (db: DatabaseSync, invocationId: string)
   return (stillRunning(db, invocationId) ? undefined : replayInvocation(db, invocationId)) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "provider_timeout" };
 };
 
+// The last state Activity holds for each harness, so a restart does not say it again. A harness
+// with no "watched" or "needs_trust" row never had Connect's hook in place: it was attached before
+// Connect had one, so a hook missing there was never taken out, and Connect puts it in.
 const seen = new Map<string, string>();
+const placed = new Set<string>();
+const remember = (agentId: string, state: string): void => { seen.set(agentId, state); if (state !== "removed") placed.add(agentId); };
 const note = (db: DatabaseSync, agentId: string, state: string, text: string): void => {
-  seen.set(agentId, state);
+  remember(agentId, state);
   db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES (?, 'harness_hook', ?, 'harness', ?, ?)").run(`harness:${agentId}`, JSON.stringify(state), text, new Date().toISOString());
   console.log(text);
 };
@@ -334,7 +339,7 @@ const trustChecked = new Map<string, string | undefined>();
 const trusting = new Set<string>();
 const followCodexTrust = (db: DatabaseSync, configPath: string, binaryPath: string): boolean => {
   if (trusting.has(configPath)) return true;
-  refreshCodexHooks(configPath);
+  if (placed.has("codex")) refreshCodexHooks(configPath); else followCodexHooks(configPath, true);
   const hooks = codexHooksText(configPath);
   if (carrierState("codex", configPath) === "removed" || trustChecked.get(configPath) === hooks) return false;
   trusting.add(configPath);
@@ -360,8 +365,7 @@ export const watchHarnessHooks = (db: DatabaseSync): void => {
     const state = carrierState(agentId, configPath);
     const was = seen.get(agentId);
     if (state === undefined || state === was) continue;
-    seen.set(agentId, state);
-    if (was === undefined && state === "watched") continue;
+    if (state === "removed" && !placed.has(agentId)) { if (agentId === "claude-code") followClaudeHooks(configPath); continue; }
     const name = names[agentId]!;
     note(db, agentId, state, state === "watched" ? `Connect sees ${name}'s own tools ${was === "removed" ? "again" : "now"}` : state === "needs_trust" ? `${name} has not trusted Connect's hooks yet, so Connect does not see its own tools` : `Connect's hook was taken out of ${name}, so Connect no longer sees its own tools`);
     changed = true;
@@ -369,6 +373,7 @@ export const watchHarnessHooks = (db: DatabaseSync): void => {
   if (changed) projectionChanged(db);
 };
 export const startWatchingHarnessHooks = (clock: BackgroundClock, db: DatabaseSync): void => {
+  for (const row of db.prepare("SELECT scope, value_json FROM trust_changes WHERE key = 'harness_hook' ORDER BY seq").all() as { scope: string; value_json: string }[]) remember(row.scope.replace(/^harness:/, ""), JSON.parse(row.value_json) as string);
   clock.every({ name: "harness_hooks_watch", everyMs: 2_000, now: true, run: () => watchHarnessHooks(db) });
 };
 /** What the harness card says about its own tools, from the same reading the watcher makes. Nothing while Connect still trusts Codex's hook. */

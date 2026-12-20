@@ -97,6 +97,8 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Codex's own tools seen with no setup in Codex: Connect trusts its own hook and nothing else | Codex on the loopback stand in | harness-own-tools-codex | covered |
 | A Connect update that moves its helper writes its Codex hook anew in the same place, trusted again with no old trust left | Codex | harness-own-tools-codex | covered |
 | Detaching Codex takes Connect's hook and its trust out of Codex, with no empty trust table left | Codex, owner terminal | harness-own-tools-codex | covered |
+| A Codex or Claude Code attach made before Connect had its hook gets the hook on the next start, said once in Activity, and a restart says nothing again | Codex on the loopback stand in, Claude Code settings, owner terminal | codex-hook-stranded | covered |
+| A hook the person took out after it was in place stays out, said once | Codex, Claude Code settings, owner terminal | codex-hook-stranded | covered |
 | The Enclavis runner starts Codex's app server through Connect: the runner's own settings arrive, stdout holds only Codex's JSON-RPC, a stop reaches Codex and its exit comes back, and Connect's hooks see the session | Codex app server on the loopback stand in | codex-apps | covered |
 | ChatGPT apps are off in a Codex session Connect starts | Codex app server | codex-apps | covered |
 | A Codex call to Gmail through ChatGPT shows in Activity in plain words | Codex hook input | codex-apps | covered |
