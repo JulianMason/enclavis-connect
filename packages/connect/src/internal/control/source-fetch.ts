@@ -1,8 +1,10 @@
 /*
  * Connect reads a connected Gmail and Google Calendar for Brain, with the token the Enclavis team cloud
  * leases for each call. The first read goes back the source's days; after that one cursor per source
- * follows what changed: Gmail's history id, and Calendar's sync token per calendar. Reading is plain
- * code; the only model call is Brain's own learning step, so Connect reads only while Brain can learn.
+ * follows what changed: Gmail's history id, and Calendar's sync token per calendar. Each run reads at most
+ * PAGES pages and keeps its page token, so the next run goes on from there; the history id and the sync
+ * token move on only after the last page. Reading is plain code; the only model call is Brain's own
+ * learning step, so Connect reads only while Brain can learn.
  */
 import type { DatabaseSync } from "node:sqlite";
 import { apiOf, call } from "../../catalogue/webhook-registration.js";
@@ -19,13 +21,17 @@ import { trustAmount } from "../trust/trust-settings.js";
 import { keepServiceItems, type ServiceItemV1 } from "./brain-sources.js";
 import { offeredRows } from "./cloud-connections.js";
 
-type Cursor = { history?: string; calendars?: Record<string, string> };
+/** history: the Gmail id followed. next: the id to follow once the pages now read end. page: Gmail's page token.
+ *  after: the first read's start, in seconds. calendars and calendarPages: each calendar's sync and page token. */
+type Cursor = { history?: string; next?: string; page?: string; after?: number; calendars?: Record<string, string>; calendarPages?: Record<string, string> };
 type Source = { connection_id: string; service: string; back_days: number; filters_json: string; cursor_json: string };
 type Read = { items: ServiceItemV1[]; cursor: Cursor };
 type Get = (provider: "gmail" | "google", path: string) => Promise<{ status: number; json: any }>;
 
 const PAGES = 20;
 const ok = (status: number): boolean => status >= 200 && status < 300;
+const pageOf = (json: any): string | undefined => typeof json?.nextPageToken === "string" ? json.nextPageToken : undefined;
+const paged = (page: string | undefined): string => page === undefined ? "" : `&pageToken=${encodeURIComponent(page)}`;
 
 /** A mail's own words: plain text first, quoted replies and the signature cut. */
 const plainMail = (payload: any): string => {
@@ -48,33 +54,35 @@ const header = (message: any, name: string): string => String((Array.isArray(mes
 const mail = async (get: Get, source: Source, since: number, labels: readonly string[] | undefined): Promise<Read> => {
   const cursor = JSON.parse(source.cursor_json) as Cursor;
   const ids: string[] = [];
-  let history = cursor.history;
-  if (history !== undefined) {
-    let page: string | undefined;
-    for (let pages = 0; pages < PAGES; pages += 1) {
-      const answer = await get("gmail", `/gmail/v1/users/me/history?startHistoryId=${history}&historyTypes=messageAdded${page === undefined ? "" : `&pageToken=${encodeURIComponent(page)}`}`);
-      // Gmail no longer holds that history: read the source's days again; items already kept are skipped.
-      if (answer.status === 404) { history = undefined; ids.length = 0; break; }
-      if (!ok(answer.status)) throw new Error(`Gmail answered ${answer.status} for its history.`);
-      for (const entry of Array.isArray(answer.json?.history) ? answer.json.history : []) for (const added of Array.isArray(entry?.messagesAdded) ? entry.messagesAdded : []) if (typeof added?.message?.id === "string") ids.push(added.message.id);
-      if (/^\d{1,20}$/.test(String(answer.json?.historyId))) cursor.history = String(answer.json.historyId);
-      page = typeof answer.json?.nextPageToken === "string" ? answer.json.nextPageToken : undefined;
-      if (page === undefined) break;
-    }
+  let pages = 0;
+  for (; cursor.history !== undefined && pages < PAGES; pages += 1) {
+    const answer = await get("gmail", `/gmail/v1/users/me/history?startHistoryId=${cursor.history}&historyTypes=messageAdded${paged(cursor.page)}`);
+    // Gmail no longer holds that history: read the source's days again; items already kept are skipped.
+    if (answer.status === 404) { ids.length = 0; pages = 0; delete cursor.history; delete cursor.next; delete cursor.page; break; }
+    if (!ok(answer.status)) throw new Error(`Gmail answered ${answer.status} for its history.`);
+    for (const entry of Array.isArray(answer.json?.history) ? answer.json.history : []) for (const added of Array.isArray(entry?.messagesAdded) ? entry.messagesAdded : []) if (typeof added?.message?.id === "string") ids.push(added.message.id);
+    if (/^\d{1,20}$/.test(String(answer.json?.historyId))) cursor.next = String(answer.json.historyId);
+    cursor.page = pageOf(answer.json);
+    if (cursor.page === undefined) { cursor.history = cursor.next ?? cursor.history; delete cursor.next; break; }
   }
-  if (history === undefined) {
+  let floor = since;
+  if (cursor.history === undefined) {
     // The history id is taken first, so mail that comes during the first read is read again after it, once.
-    const profile = await get("gmail", "/gmail/v1/users/me/profile");
-    if (!ok(profile.status) || !/^\d{1,20}$/.test(String(profile.json?.historyId))) throw new Error(`Gmail answered ${profile.status} for the profile.`);
-    cursor.history = String(profile.json.historyId);
-    let page: string | undefined;
-    // ponytail: twenty pages of a hundred mails for the first read; ask Gmail for more pages if a source needs it.
-    for (let pages = 0; pages < PAGES && since < Date.now(); pages += 1) {
-      const answer = await get("gmail", `/gmail/v1/users/me/messages?maxResults=100&q=${encodeURIComponent(`after:${Math.floor(since / 1000)}`)}${page === undefined ? "" : `&pageToken=${encodeURIComponent(page)}`}`);
+    if (cursor.next === undefined) {
+      const profile = await get("gmail", "/gmail/v1/users/me/profile");
+      if (!ok(profile.status) || !/^\d{1,20}$/.test(String(profile.json?.historyId))) throw new Error(`Gmail answered ${profile.status} for the profile.`);
+      cursor.next = String(profile.json.historyId);
+      cursor.after = Math.floor(since / 1000);
+      delete cursor.page;
+    }
+    // A first read that goes on over runs keeps the start it began with, as Gmail's page token needs the same query.
+    floor = Math.min(since, (cursor.after ?? 0) * 1000);
+    for (; pages < PAGES; pages += 1) {
+      const answer = await get("gmail", `/gmail/v1/users/me/messages?maxResults=100&q=${encodeURIComponent(`after:${cursor.after}`)}${paged(cursor.page)}`);
       if (!ok(answer.status)) throw new Error(`Gmail answered ${answer.status} for the mail list.`);
       for (const each of Array.isArray(answer.json?.messages) ? answer.json.messages : []) if (typeof each?.id === "string") ids.push(each.id);
-      page = typeof answer.json?.nextPageToken === "string" ? answer.json.nextPageToken : undefined;
-      if (page === undefined) break;
+      cursor.page = pageOf(answer.json);
+      if (cursor.page === undefined) { cursor.history = cursor.next; delete cursor.next; delete cursor.after; break; }
     }
   }
   const items: ServiceItemV1[] = [];
@@ -84,7 +92,7 @@ const mail = async (get: Get, source: Source, since: number, labels: readonly st
     if (!ok(answer.status)) throw new Error(`Gmail answered ${answer.status} for a mail.`);
     const message = answer.json, at = Number(message?.internalDate);
     // ponytail: labels are checked on each mail read, so a filtered source still reads mail outside them.
-    if (!Number.isFinite(at) || at < since || labels !== undefined && !labels.some((label) => (message.labelIds ?? []).includes(label))) continue;
+    if (!Number.isFinite(at) || at < floor || labels !== undefined && !labels.some((label) => (message.labelIds ?? []).includes(label))) continue;
     const from = header(message, "from");
     items.push({ connectionId: source.connection_id, service: source.service, itemId: id, at: new Date(at).toISOString(), kind: "email", title: header(message, "subject").slice(0, 300), text: `${from === "" ? "" : `From: ${from}\n\n`}${plainMail(message.payload)}`.slice(0, 8000), link: `https://mail.google.com/mail/u/0/#all/${id}` });
   }
@@ -93,32 +101,34 @@ const mail = async (get: Get, source: Source, since: number, labels: readonly st
 
 const events = async (get: Get, source: Source, since: number, calendars: readonly string[]): Promise<Read> => {
   const cursor = JSON.parse(source.cursor_json) as Cursor;
-  const tokens = { ...cursor.calendars };
+  const tokens = { ...cursor.calendars }, pages = { ...cursor.calendarPages };
   const items: ServiceItemV1[] = [];
+  let read = 0;
   for (const calendar of calendars) {
-    let token: string | undefined = tokens[calendar], page: string | undefined, next: string | undefined;
-    const found: any[] = [];
-    for (let pages = 0; pages < PAGES; pages += 1) {
+    while (read < PAGES) {
+      read += 1;
       // A sync token takes no other filter, so the first read lists all and keeps what changed in the source's days.
-      const answer = await get("google", `/calendar/v3/calendars/${encodeURIComponent(calendar)}/events?maxResults=250${token === undefined ? "" : `&syncToken=${encodeURIComponent(token)}`}${page === undefined ? "" : `&pageToken=${encodeURIComponent(page)}`}`);
-      if (answer.status === 410 && token !== undefined) { token = undefined; page = undefined; found.length = 0; continue; }
+      const token = tokens[calendar];
+      const answer = await get("google", `/calendar/v3/calendars/${encodeURIComponent(calendar)}/events?maxResults=250${token === undefined ? "" : `&syncToken=${encodeURIComponent(token)}`}${paged(pages[calendar])}`);
+      if (answer.status === 410 && token !== undefined) { delete tokens[calendar]; delete pages[calendar]; continue; }
       if (!ok(answer.status)) throw new Error(`Calendar answered ${answer.status} for its events.`);
-      found.push(...(Array.isArray(answer.json?.items) ? answer.json.items : []));
-      page = typeof answer.json?.nextPageToken === "string" ? answer.json.nextPageToken : undefined;
-      if (page === undefined) { next = typeof answer.json?.nextSyncToken === "string" ? answer.json.nextSyncToken : undefined; break; }
-    }
-    if (next !== undefined) tokens[calendar] = next;
-    for (const event of found) {
-      const updated = Date.parse(String(event?.updated));
-      if (typeof event?.id !== "string" || event.status === "cancelled" || !(updated >= since)) continue;
-      const when = (value: any): string => String(value?.dateTime ?? value?.date ?? "");
-      const said = [`When: ${when(event.start)} to ${when(event.end)}`, event.location ? `Where: ${event.location}` : "", typeof event.description === "string" ? event.description : ""].filter((line) => line !== "").join("\n\n");
-      const link = typeof event.htmlLink === "string" && event.htmlLink.startsWith("https://") ? event.htmlLink : "https://calendar.google.com/calendar/";
-      // A changed event is a new item, so Brain reads what changed.
-      items.push({ connectionId: source.connection_id, service: source.service, itemId: `${event.id}@${new Date(updated).toISOString()}`.slice(0, 256), at: new Date(updated).toISOString(), kind: "event", title: String(event.summary ?? "").slice(0, 300), text: said.slice(0, 8000), link });
+      for (const event of Array.isArray(answer.json?.items) ? answer.json.items : []) {
+        const updated = Date.parse(String(event?.updated));
+        if (typeof event?.id !== "string" || event.status === "cancelled" || !(updated >= since)) continue;
+        const when = (value: any): string => String(value?.dateTime ?? value?.date ?? "");
+        const said = [`When: ${when(event.start)} to ${when(event.end)}`, event.location ? `Where: ${event.location}` : "", typeof event.description === "string" ? event.description : ""].filter((line) => line !== "").join("\n\n");
+        const link = typeof event.htmlLink === "string" && event.htmlLink.startsWith("https://") ? event.htmlLink : "https://calendar.google.com/calendar/";
+        // A changed event is a new item, so Brain reads what changed.
+        items.push({ connectionId: source.connection_id, service: source.service, itemId: `${event.id}@${new Date(updated).toISOString()}`.slice(0, 256), at: new Date(updated).toISOString(), kind: "event", title: String(event.summary ?? "").slice(0, 300), text: said.slice(0, 8000), link });
+      }
+      const page = pageOf(answer.json);
+      if (page !== undefined) { pages[calendar] = page; continue; }
+      delete pages[calendar];
+      if (typeof answer.json?.nextSyncToken === "string") tokens[calendar] = answer.json.nextSyncToken;
+      break;
     }
   }
-  return { items, cursor: { ...cursor, calendars: tokens } };
+  return { items, cursor: { ...cursor, calendars: tokens, calendarPages: pages } };
 };
 
 /** Whether Brain may learn now: a model it can use, spend left today, and its connected services not private. */
