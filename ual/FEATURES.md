@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 104 covered, 65 missing, 6 pending live evidence.
+Totals: 107 covered, 65 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -96,6 +96,9 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Codex's own tools seen with no setup in Codex: Connect trusts its own hook and nothing else | Codex on the loopback stand in | harness-own-tools-codex | covered |
 | A Connect update that moves its helper writes its Codex hook anew in the same place, trusted again with no old trust left | Codex | harness-own-tools-codex | covered |
 | Detaching Codex takes Connect's hook and its trust out of Codex, with no empty trust table left | Codex, owner terminal | harness-own-tools-codex | covered |
+| The Enclavis runner starts Codex's app server through Connect: the runner's own settings arrive, stdout holds only Codex's JSON-RPC, a stop reaches Codex and its exit comes back, and Connect's hooks see the session | Codex app server on the loopback stand in | codex-apps | covered |
+| ChatGPT apps are off in a Codex session Connect starts | Codex app server | codex-apps | covered |
+| A Codex call to Gmail through ChatGPT shows in Activity in plain words | Codex hook input | codex-apps | covered |
 | Always allow on a harness's own ask lets that harness make that kind of call with no card and no prompt of its own, while another harness is still asked | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
 | Never ask, allow everything lets every kind of call from every harness through with no card, and Activity says the setting allowed it | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
 | Turning Never ask off brings the asking back | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |

@@ -10,7 +10,7 @@ import { PROJECT_SEAT_ENV, ROOM_TOKEN_ENV } from "../internal/control/control-cl
 import { launchLeafIsSound, launchEnvironmentFor } from "../internal/agents/agent-adapter.js";
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { claudeConnectSettings, claudeConnectTools } from "../internal/agents/adapters/claude.js";
-import { codexConnectOverrides, codexConnectTools } from "../internal/agents/adapters/codex.js";
+import { codexAppsOff, codexConnectOverrides, codexConnectTools } from "../internal/agents/adapters/codex.js";
 import { versionOf } from "../internal/agents/adapters/agent-binary.js";
 import { scheduledTurn, type ScheduledTurn } from "../internal/agents/scheduled-turn.js";
 import { hasOpenCodeCanaryReply } from "../internal/agents/adapters/opencode.js";
@@ -157,7 +157,7 @@ export const roomWakeArguments = (agentId: string, prompt: string, format: RoomW
     `url=${JSON.stringify(attached.toolUrl)}`, `bearer_token_env_var="${ROOM_TOKEN_ENV}"`, `enabled_tools=${JSON.stringify(roomTools)}`,
     `default_tools_approval_mode="approve"`, "required=true",
   ].flatMap(value => ["-c", `mcp_servers.enclavis-connect.${value}`]);
-  if (agentId === "codex" && codex !== undefined && provider !== undefined && tools !== undefined) return ["exec", ...(repo ? [] : ["--skip-git-repo-check"]), ...codex, ...kept, ...provider, ...tools, "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
+  if (agentId === "codex" && codex !== undefined && provider !== undefined && tools !== undefined) return ["exec", ...(repo ? [] : ["--skip-git-repo-check"]), ...codex, ...kept, ...provider, ...tools, ...codexAppsOff, "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
   return undefined;
 };
 /** The argv as the log shows it: an override or settings value is named, never written out. */

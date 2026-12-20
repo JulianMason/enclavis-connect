@@ -78,6 +78,21 @@ export const codexConnectTools = (toolUrl: string, helper: readonly string[]): r
   return [`url=${url}`, `http_headers_helper=${headers}`, `default_tools_approval_mode="approve"`].flatMap((value) => ["-c", `mcp_servers.${ownName}.${value}`]);
 };
 /**
+ * Codex's ChatGPT apps reach Gmail, Drive and the rest through ChatGPT, past
+ * Connect. A session Connect starts has them off; a later `-c features.apps=true`
+ * turns them back on for that run. `features.apps` is in Codex from 0.93 and on
+ * by default from 0.117, so every Codex Connect attaches reads it.
+ */
+export const codexAppsOff = ["-c", "features.apps=false"] as const;
+/** A `-c` key that moves the model or Connect's tool server, or turns Codex's hooks off. Quotes in a key are read as Codex reads them. */
+const routeKey = (entry: string): boolean => {
+  const [head, next] = entry.split("=")[0]!.replace(/["'\s]/g, "").split(".");
+  return ["model_provider", "model_providers", "profile", "profiles", "hooks"].includes(head!)
+    || (head === "mcp_servers" && (next === undefined || next === ownName))
+    || (head === "features" && (next === undefined || connectHooks.test(next)));
+};
+const connectHooks = /^(codex_)?hooks$/;
+/**
  * The tool server table an earlier Connect wrote, when Codex signed in to it
  * with OAuth: the whole table, from its header to the end of Connect's block.
  * Codex keeps that login and sends it ahead of any helper, so a file still
@@ -511,15 +526,24 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   };
 
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
-    // `-c` can replace the provider after Connect has issued the pass. Keep the
-    // launch route singular rather than handing that pass to an unknown route.
-    // A model is the owner's to pick, and Connect serves only the ones it has.
+    // A `-c` that replaces the provider or Connect's tool server would hand the
+    // pass to an unknown route, and one that turns hooks off would hide every
+    // call from Connect, so those refuse the launch. Any other `-c` passes
+    // through unchanged, so a runner can start `codex app-server` with its own
+    // settings. A model is the owner's to pick, and Connect serves only the ones it has.
     // No login override is added either: Codex 0.166 reads
     // `forced_login_method = "api"` over a ChatGPT login as a reason to sign
     // the owner out and stop. The provider's own pass command already carries
     // every model call to Connect, and the owner's login stays where it is.
-    if (supplied.some((value) => value === "-c" || value === "--config" || value.startsWith("--config="))) return undefined;
-    return supplied;
+    const refused = supplied.some((value, index) => {
+      const prior = supplied[index - 1];
+      if (prior === "-c" || prior === "--config") return routeKey(value);
+      if (prior === "--disable") return connectHooks.test(value);
+      return value.startsWith("--config=") ? routeKey(value.slice("--config=".length))
+        : value.startsWith("--disable=") ? connectHooks.test(value.slice("--disable=".length))
+        : /^-c[^-]/.test(value) && routeKey(value.slice(2));
+    });
+    return refused ? undefined : [...codexAppsOff, ...supplied];
   };
 
   /**

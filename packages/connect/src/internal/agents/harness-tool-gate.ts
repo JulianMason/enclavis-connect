@@ -62,6 +62,9 @@ const kindOf = (harness: string, tool: string, input: Record<string, unknown>): 
   return "read";
 };
 const previewOf = (tool: string, kind: Kind, input: Record<string, unknown>, cwd: string): string => {
+  // Codex's ChatGPT apps reach a service through ChatGPT, not through Connect: mcp__codex_apps__gmail__search_emails is Gmail through ChatGPT.
+  const app = /^mcp__codex_apps__([a-z0-9_]+?)__/.exec(tool)?.[1];
+  if (app !== undefined) return short(`${app.split("_").filter(Boolean).map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ")} through ChatGPT`);
   const patch = said(input.command) ?? said(input.patch) ?? said(input.patchText) ?? said(input.input);
   const files = tool === "apply_patch" || tool === "patch" ? [...(patch ?? "").matchAll(/\*\*\* (?:Add|Update|Delete) File: (.+)/g)].map((match) => match[1]!.trim()) : [];
   const named = kind === "shell" || kind === "delete" && files.length === 0 ? said(input.command) ?? said(input.cmd)

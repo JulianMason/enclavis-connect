@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import { closeSync, fstatSync, readSync } from "node:fs";
+import { constants } from "node:os";
 import { holdGrant, PROJECT_SEAT_ENV } from "../control/control-client.js";
 import { memoryModeNamed } from "../agents/memory-mode.js";
 import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "../agents/agent-adapter.js";
 import { CODEX_PROJECT_TOKEN_ENV, codexProjectArguments } from "../agents/adapters/codex.js";
 import { runDroidHosted } from "./droid-host.js";
+
+const forwarded: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 // A trusted owner launcher keeps a random 32-byte secret per conversation. Never pass it in argv, env or the project.
 function mailboxHeader(mode: string) {
@@ -79,8 +82,15 @@ export const runAgentCommand = async (argv: readonly string[]): Promise<void> =>
                   // The harness works in the folder the person ran this from, as if they had started it themselves.
                   const child = spawn(launch.argv[0], [...codexSeat === undefined ? [] : codexProjectArguments, ...launch.argv.slice(1)], { stdio: "inherit", cwd: process.cwd(), env });
                   handedOver = true;
+                  // A runner that starts the harness through this command stops it the same way: each stop reaches the harness, and its exit comes back as is.
+                  const forward = (signal: NodeJS.Signals) => { child.kill(signal); };
+                  for (const signal of forwarded) process.on(signal, forward);
                   child.on("error", () => { held.release(); console.error(`Connect could not start ${displayName}.`); process.exitCode = 1; });
-                  child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+                  child.on("close", (code, signal) => {
+                    held.release();
+                    for (const each of forwarded) process.off(each, forward);
+                    process.exitCode = code ?? 128 + (signal === null ? 0 : constants.signals[signal]);
+                  });
                 } catch {
                   console.error(`${displayName} launch profile could not be prepared.`);
                   process.exitCode = 1;
