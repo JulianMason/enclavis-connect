@@ -61,6 +61,7 @@ import { migrationV133 } from "./migration-v133-phone-remote.js";
 import { migrationV134 } from "./migration-v134-allowed-by-setting.js";
 import { migrationV140 } from "./migration-v140-brain-sync.js";
 import { migrationV141 } from "./migration-v141-key-uses.js";
+import { migrationV142 } from "./migration-v142-brain-sources.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -175,6 +176,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 139, statements: ["ALTER TABLE memory_state ADD COLUMN chosen_observer TEXT", "ALTER TABLE memory_state ADD COLUMN chosen_reflector TEXT"] },
   migrationV140,
   migrationV141,
+  migrationV142,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

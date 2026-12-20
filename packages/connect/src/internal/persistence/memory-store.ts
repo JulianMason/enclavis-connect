@@ -6,6 +6,8 @@ import { TRUST, trustOn } from "../trust/trust-settings.js";
 export const memoryAgentId = "connect-memory";
 /** The pass the repair doctor asks the owner's model under. Brain never learns from it. */
 export const doctorAgentId = "connect-doctor";
+/** The caller a connected service's items are queued under, so its mode and Usage show as one. */
+export const servicesAgentId = "connected-services";
 
 /** Undefined while private, otherwise the last time learning resumed (empty if never interrupted).
  * Replay only this harness and home, in commit order: clearing an override can also make a harness private. */

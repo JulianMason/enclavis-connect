@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BackgroundClock } from "../background-clock.js";
-import { memoryAgentId, memoryLearningSince, memorySpentSince, readMemorySession, sha256 } from "../persistence/memory-store.js";
+import { memoryAgentId, memoryLearningSince, memorySpentSince, readMemorySession, servicesAgentId, sha256 } from "../persistence/memory-store.js";
 import { trustAmount } from "../trust/trust-settings.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
 import { agentDisplayName } from "./agent-adapter.js";
@@ -324,7 +324,8 @@ const unreadable = new WeakMap<DatabaseSync, { key: string; count: number }>();
  * call waits on this.
  */
 export const runMemoryOnce = async (database: DatabaseSync, unheld: BrainAsk, now = new Date()): Promise<void> => {
-  database.prepare("DELETE FROM memory_turns WHERE at < ?").run(new Date(now.getTime() - keepTurnsMs).toISOString());
+  // A connected service's backfill may reach 90 days back, so its queued items keep that long.
+  database.prepare("DELETE FROM memory_turns WHERE at < CASE WHEN agent_id = ? THEN ? ELSE ? END").run(servicesAgentId, new Date(now.getTime() - 91 * 86_400_000).toISOString(), new Date(now.getTime() - keepTurnsMs).toISOString());
   // SAFETY: the one row of memory_state.
   const state = database.prepare("SELECT backoff_until, failures FROM memory_state WHERE singleton = 1").get() as { backoff_until: string | null; failures: number };
   if (state.backoff_until !== null && state.backoff_until > now.toISOString()) return;

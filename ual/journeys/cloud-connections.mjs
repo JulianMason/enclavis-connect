@@ -52,7 +52,7 @@ const offerOf = (state, google, acme, acmeName = "Acme Books") => ({ connections
 
 const discoveryPaths = ["/$discovery/rest", "/discovery/v1/apis/calendar/v3/rest"];
 /** A loopback stand in API. answer(url, request) gives [status, body]; every request is kept with which bearer it carried. */
-const startApi = async (tokenOf, answer) => {
+export const startApi = async (tokenOf, answer) => {
   let port = await freePort();
   while (reserved.has(port)) port = await freePort();
   const api = { origin: `http://127.0.0.1:${port}`, calls: [] };
@@ -76,13 +76,13 @@ const calendarDocument = (origin) => ({ kind: "discovery#restDescription", name:
   resources: { calendarList: { methods: { list: { id: "calendar.calendarList.list", path: "users/me/calendarList", httpMethod: "GET", description: "Returns the calendars on the user's calendar list." } } } } });
 
 /** One call from the cloud's server over its own link. The input goes by environment, so no evidence file holds a token. */
-const cloud = async (ctx, state, name, actionId, operation, input, shown = input) => {
+export const cloud = async (ctx, state, name, actionId, operation, input, shown = input) => {
   const typed = await ctx.type(`node '${client}' call '${state.first.dir}' ${actionId} ${operation} "$INPUT"`, { env: { INPUT: JSON.stringify(input) }, timeoutMs: 120_000 });
   const answer = JSON.parse(typed.out.trim().split("\n").at(-1) || "{}");
   const path = ctx.save(`${name}.json`, `${JSON.stringify({ sent: { schema: "connect.control.v1", actionId, operation, input: shown }, answer, exit: typed.code, stderr: typed.err }, null, 2)}\n`);
   return { ...answer, path };
 };
-const lease = (ctx, state, name, want, minutes, token = state.token) => {
+export const lease = (ctx, state, name, want, minutes, token = state.token) => {
   const expiresAt = new Date(Date.now() + minutes * 60_000).toISOString();
   const input = { wantId: want.wantId, connectionId: want.connectionId, accessToken: token, expiresAt, scopes: want.scopes };
   return cloud(ctx, state, name, "connections.lease", "commit", input, { ...input, accessToken: "[the fake token, not written]" });

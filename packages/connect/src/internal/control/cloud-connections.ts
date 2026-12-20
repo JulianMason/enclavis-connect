@@ -111,6 +111,8 @@ const offer = async (database: DatabaseSync, credentials: CredentialStore | unde
     setCloudOffers(connections);
     let changed = await endMissing(database, credentials, new Set(connections.map((each) => each.connectionId)));
     for (const each of connections) {
+      // Brain learns from each source the first time it is offered, seven days back (control/brain-sources.ts).
+      database.prepare("INSERT INTO brain_sources (connection_id, service) VALUES (?, ?) ON CONFLICT DO NOTHING").run(each.connectionId, each.service);
       const held = offeredRows(database).find((row) => cloudConnectionOf(row.accountLabel) === each.connectionId);
       // A later offer may rename the service or the account; the row shows the newest name.
       if (held !== undefined && held.label !== cloudLabel(each.serviceName, each.account)) {

@@ -229,7 +229,7 @@ export const startFixtures = () => new Promise((resolve) => {
     request.on("data", (chunk) => { raw += chunk; });
     request.on("end", () => {
       const sent = raw ? JSON.parse(raw) : {};
-      if (request.method === "GET" && request.url.endsWith("/models")) return json(response, 200, { object: "list", data: [{ id: "echo", object: "model", owned_by: "ual" }] });
+      if (request.method === "GET" && request.url.endsWith("/models")) return json(response, 200, { object: "list", data: [...new Set(["echo", ...(state.model.ids ?? [])])].map((id) => ({ id, object: "model", owned_by: "ual" })) });
       if (request.method === "POST" && request.url.endsWith("/chat/completions")) { state.model.calls.push(sent); return answer(response, sent, sent.model ?? "echo", state.model); }
       if (request.method === "POST" && request.url.endsWith("/responses")) { state.model.calls.push(sent); return answerResponses(response, sent, sent.model ?? "echo", state.model); }
       if (request.method === "GET" && request.url === "/openapi.json") return json(response, 200, notesApi(state.origin));

@@ -50,6 +50,22 @@ export const parseBackfillChange = (item: WireObject): Extract<MemoryChangeV1, {
   return choices === undefined ? undefined : { op: "backfill_start", ...choices };
 };
 
+const names = (value: WireValue | undefined): value is readonly string[] => isWireArray(value) && value.length <= 20 && value.every((name) => isWireText(name) && name.length >= 1 && name.length <= 200);
+
+/** A source change from the wire: on or off, days back, and the labels or calendars it reads. */
+export const parseSourceChange = (item: WireObject): Extract<MemoryChangeV1, { readonly op: "source" }> | undefined => {
+  const { connectionId, enabled, back, filters } = item;
+  if (item.op !== "source" || !Object.keys(item).every((key) => ["op", "connectionId", "enabled", "back", "filters"].includes(key))) return undefined;
+  if (!isWireText(connectionId) || !/^conn_[A-Za-z0-9_-]{1,100}$/.test(connectionId) || enabled !== undefined && typeof enabled !== "boolean") return undefined;
+  if (back !== undefined && back !== 0 && back !== 7 && back !== 30 && back !== 90) return undefined;
+  const shaped = filters === undefined || isWireObject(filters) && Object.keys(filters).every((key) => key === "labels" || key === "calendars") && (filters.labels === undefined || names(filters.labels)) && (filters.calendars === undefined || names(filters.calendars));
+  if (!shaped) return undefined;
+  return { op: "source", connectionId, ...(enabled === undefined ? {} : { enabled }), ...(back === undefined ? {} : { back }), ...(filters === undefined ? {} : { filters: filters as { labels?: readonly string[]; calendars?: readonly string[] } }) };
+};
+
+/** Turning a source off takes power away, so only that needs no Connect window. */
+export const sourceNeedsSeat = (change: Readonly<Record<string, unknown>>): boolean => change.op === "source" && !(change.enabled === false && change.back === undefined && change.filters === undefined);
+
 /** The backfill choices a read asks totals for, when it asks. */
 export const parseBackfillQuery = (value: WireValue | undefined): MemoryBackfillChoicesV1 | null | undefined =>
   value === undefined ? null : isWireObject(value) && Object.keys(value).every((key) => choiceKeys.includes(key)) ? parseBackfillChoices(value) : undefined;

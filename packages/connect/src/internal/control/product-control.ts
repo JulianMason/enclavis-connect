@@ -8,7 +8,7 @@ import type { ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
 import type { BuiltToolSourceChangeV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { TrustChangeV1 } from "./trust-commands.js";
 import type { MemoryBackfillChoicesV1, MemoryChangeV1 } from "../../contracts/memory-types.js";
-import { parseBackfillChange, parseBackfillQuery, parseSessionChange } from "./memory-backfill-input.js";
+import { parseBackfillChange, parseBackfillQuery, parseSessionChange, parseSourceChange, sourceNeedsSeat } from "./memory-backfill-input.js";
 import type { SkillChangeV1, SkillReadQueryV1 } from "../../contracts/package-types.js";
 import { parseSkillChange, parseSkillRead } from "./skill-commands.js";
 import { parseToolSource } from "./built-tool-source-commands.js";
@@ -290,7 +290,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     if (item === undefined) return undefined;
     if (exact(item, ["op", "itemId"]) && item.op === "forget" && Number.isSafeInteger(item.itemId) && Number(item.itemId) >= 1) return { kind: "memory_change", change: { op: "forget", itemId: Number(item.itemId) } };
     if (exact(item, ["op"]) && item.op === "forget_all") return { kind: "memory_change", change: { op: "forget_all" } };
-    const change = parseSessionChange(item) ?? parseBackfillChange(item);
+    const change = parseSessionChange(item) ?? parseBackfillChange(item) ?? parseSourceChange(item);
     if (change !== undefined) return { kind: "memory_change", change };
     if (exact(item, ["op", "agentId", "mode"]) && item.op === "mode" && boundedId(item.agentId) && (item.mode === "on" || item.mode === "learn_only" || item.mode === "private")) return { kind: "memory_change", change: { op: "mode", agentId: item.agentId, mode: item.mode } };
     const modelId = (model: WireValue | undefined): boolean => model === null || isWireText(model) && model.length >= 1 && model.length <= 256;
@@ -516,7 +516,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     // What Brain knows is the person's own; a harness neither reads nor changes it here.
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     // Starting a backfill sends past history to a model and spends money, so it takes the Connect window as a looser Trust choice does.
-    if (typed.kind === "memory_change" && !seat && (typed.change.op === "backfill_start" || typed.change.op === "backfill_resume" || typed.change.op === "import" || (typed.change.op === "sessions" && typed.change.enabled))) return error(403, "connect_window_required");
+    if (typed.kind === "memory_change" && !seat && (typed.change.op === "backfill_start" || typed.change.op === "backfill_resume" || typed.change.op === "import" || (typed.change.op === "sessions" && typed.change.enabled) || sourceNeedsSeat(typed.change))) return error(403, "connect_window_required");
     return (await execute(typed.kind === "memory_read" ? "/memory/read" : "/memory/change", JSON.stringify(typed.kind === "memory_read" ? { search: typed.search, backfill: typed.backfill } : typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "schedules_change") {

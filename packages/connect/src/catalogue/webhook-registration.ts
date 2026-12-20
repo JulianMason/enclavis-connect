@@ -34,7 +34,7 @@ export const apiOf = (provider: WebhookProvider): { readonly base: string; reado
   try { const url = new URL(given ?? ""); if ((url.protocol === "http:" || url.protocol === "https:") && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)) return { base: url.origin, checked: false }; } catch { /* the real address */ }
   return { base: API[provider]!, checked: true };
 };
-const call = async (provider: WebhookProvider, token: string, method: "GET" | "POST" | "DELETE" | "PATCH", path: string, body?: unknown, form = false): Promise<Answer> => {
+export const call = async (provider: WebhookProvider, token: string, method: "GET" | "POST" | "DELETE" | "PATCH", path: string, body?: unknown, form = false): Promise<Answer> => {
   const { base, checked } = apiOf(provider);
   const auth = provider === "linear" && token.startsWith("lin_api_") ? token : `Bearer ${token}`;
   const headers: Record<string, string> = { authorization: auth, accept: provider === "github" ? "application/vnd.github+json" : "application/json", "user-agent": "Enclavis-Connect", ...(provider === "github" ? { "x-github-api-version": "2022-11-28" } : {}) };

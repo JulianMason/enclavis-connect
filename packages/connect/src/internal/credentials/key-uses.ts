@@ -11,15 +11,15 @@ import { keyConnectionOf, keyName, keyTermsOf } from "./enclavis-keys.js";
 
 type UsedRow = { readonly label: string; readonly accountLabel: string | undefined; readonly server?: string | undefined };
 
-/** Notes one use on the run's behalf, or nothing for a connection that is not from Enclavis. */
-export const noteKeyUse = (database: DatabaseSync, runId: string, connection: UsedRow, action: string, status: string): void => {
+/** Notes one use on the run's behalf, or by Connect's own named reader, or nothing for a connection that is not from Enclavis. */
+export const noteKeyUse = (database: DatabaseSync, runId: string, connection: UsedRow, action: string, status: string, by?: string): void => {
   const key = keyConnectionOf(connection.accountLabel), cloud = cloudConnectionOf(connection.accountLabel);
   const terms = keyTermsOf(connection.server);
   const use = key !== undefined && terms !== undefined ? { connectionId: key, service: terms.service, said: `Used ${keyName(terms)} key from Enclavis` }
     : cloud !== undefined ? { connectionId: cloud, service: cloudService(cloud) ?? "unknown", said: cloudUse(connection.label) } : undefined;
   if (use === undefined) return;
   const ran = database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get(runId) as { attachment_id: string } | undefined;
-  const who = ran === undefined ? "Unknown harness" : agentLabelResolver(database, { schema: "AgentSnapshotV1", status: "empty", agents: [] })(ran.attachment_id);
+  const who = by ?? (ran === undefined ? "Unknown harness" : agentLabelResolver(database, { schema: "AgentSnapshotV1", status: "empty", agents: [] })(ran.attachment_id));
   database.prepare("INSERT INTO key_uses (at, connection_id, service, said, who, action, status) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(new Date().toISOString(), use.connectionId, use.service, use.said.slice(0, 300), who.slice(0, 200), action.slice(0, 300), status.slice(0, 64));
 };

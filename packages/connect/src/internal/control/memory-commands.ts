@@ -15,6 +15,8 @@ import { memoryAgentId } from "../persistence/memory-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
 import { setTrust, trustAmount, trustOn } from "../trust/trust-settings.js";
+import { changeSource, readSources } from "./brain-sources.js";
+import { sourceNeedsSeat } from "./memory-backfill-input.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 type Row = { id: number; text: string; topic: string; priority: MemoryItemV1["priority"]; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; origin: MemoryItemV1["origin"] };
@@ -23,9 +25,9 @@ const two = (value: number): string => String(value).padStart(2, "0");
 const localDay = (iso: string): string => { const at = new Date(iso); return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`; };
 export const modeOf = (database: DatabaseSync, agentId: string): MemoryModeV1 => !trustOn(database, "memory_learn", { agentId }) ? "private" : trustOn(database, "memory_use", { agentId }) ? "on" : "learn_only";
 const looseness: Readonly<Record<string, number>> = { private: 0, learn_only: 1, on: 2 };
-/** Whether a memory.change sets a mode looser than the agent has now (private, then learn only, then on). */
+/** Whether a memory.change sets a mode looser than the agent has now (private, then learn only, then on), or lets a source read more. */
 export const loosensMemoryMode = (database: DatabaseSync, input: Readonly<Record<string, unknown>>): boolean =>
-  input.op === "mode" && typeof input.agentId === "string" && (looseness[String(input.mode)] ?? 0) > looseness[modeOf(database, input.agentId)]!;
+  input.op === "mode" && typeof input.agentId === "string" && (looseness[String(input.mode)] ?? 0) > looseness[modeOf(database, input.agentId)]! || sourceNeedsSeat(input);
 const counted = (keys: readonly string[]): { key: string; count: number }[] => {
   const counts = new Map<string, number>();
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -68,6 +70,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   return {
     schema: "MemoryReadV1",
     sessionReading: sessionSettings(database),
+    sources: readSources(database),
     items,
     days: counted(items.map((item) => item.day)).map(({ key, count }) => ({ day: key, count })),
     topics: counted(items.map((item) => item.topic)).map(({ key, count }) => ({ topic: key, count })).sort((left, right) => right.count - left.count || left.topic.localeCompare(right.topic)),
@@ -165,6 +168,7 @@ export const handleMemory = async (path: string, raw: string, database: Database
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };
   }
+  if (change.op === "source") return changeSource(database, change);
   if (change.op === "mode") {
     const at = new Date().toISOString();
     setTrust(database, `harness:${change.agentId}`, "memory_learn", change.mode !== "private", at);

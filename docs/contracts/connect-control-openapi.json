@@ -1408,6 +1408,49 @@
             "type": "object",
             "required": [
               "op",
+              "connectionId"
+            ],
+            "properties": {
+              "op": {
+                "const": "source"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "back": {
+                "enum": [
+                  0,
+                  7,
+                  30,
+                  90
+                ]
+              },
+              "filters": {
+                "type": "object",
+                "properties": {
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "calendars": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
               "projects",
               "agents",
               "from",

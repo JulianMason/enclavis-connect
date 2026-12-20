@@ -12,6 +12,7 @@ import { keepMemoryTurn, memoryLearningSince, sha256 } from "../persistence/memo
 import { projectContaining } from "../persistence/project-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
+import { observeService } from "./brain-sources.js";
 import { modeOf } from "./memory-commands.js";
 
 type Input = Readonly<Record<string, unknown>>;
@@ -129,7 +130,7 @@ export const brainSync = (database: DatabaseSync, raw: string): CommandResponse 
   try { sent = JSON.parse(raw) as typeof sent; } catch { /* refused below */ }
   const input = typeof sent.input === "object" && sent.input !== null && !Array.isArray(sent.input) ? sent.input as Input : undefined;
   if (input !== undefined && sent.actionId === "brain.changes" && sent.operation === "query") return changes(database, input);
-  if (input !== undefined && sent.actionId === "brain.observe" && sent.operation === "commit") return observe(database, input);
+  if (input !== undefined && sent.actionId === "brain.observe" && sent.operation === "commit") return input.source === "service" ? observeService(database, input) : observe(database, input);
   if (input !== undefined && sent.actionId === "brain.import" && sent.operation === "commit") return importItems(database, input);
   return answer(403, { error: "connect_local_only" });
 };

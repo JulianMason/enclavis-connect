@@ -59,6 +59,7 @@ import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { projectRunCleanup } from "../agents/project-work.js";
 import { protectExistingLinks } from "../agents/shared-session.js";
 import { startMemoryRunner } from "../agents/memory-runner.js";
+import { startSourceFetch } from "../control/source-fetch.js";
 import { startRepairDoctor } from "../../agent-access/repair-doctor.js";
 import { startModelEndpoint } from "../agents/model-endpoint.js";
 import { answerInsideExecute } from "../agents/mcp-resource.js";
@@ -452,6 +453,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     startModelPriceFeed(clock, database.database);
     startHarnessUpdates(clock, { database: database.database, adapters, agentAccess, acquisitionRoot, ready: agentsRecovered });
     startMemoryRunner(clock, database.database, () => startedAgent.origin, grants);
+    startSourceFetch(clock, database.database, credentials);
     startRepairDoctor(database.database, adapters, grants, () => startedAgent.origin);
     startEventSender(clock, database.database, credentials);
     await startTelemetryExport(clock, database.database, credentials);

@@ -46,6 +46,26 @@ export interface MemoryReadV1 {
   readonly cloudSyncedAt: string | null;
   /** A saved permission without a current folder can only be revoked. */
   readonly sessionReading: readonly { readonly project: string; readonly label: string; readonly enabled: boolean; readonly folder?: string }[];
+  /** Each connected service Brain may learn from. */
+  readonly sources: readonly MemorySourceV1[];
+}
+
+/** Which Gmail labels and which calendars a source reads. Absent reads all mail, and the main calendar. */
+export interface MemorySourceFiltersV1 { readonly labels?: readonly string[]; readonly calendars?: readonly string[] }
+
+/** One account the Enclavis team cloud offered, as a source Brain learns from. Its items stay on this Mac. */
+export interface MemorySourceV1 {
+  readonly connectionId: string;
+  readonly service: string;
+  readonly label: string;
+  readonly enabled: boolean;
+  /** Days read back the first time, before following new items. */
+  readonly back: 0 | 7 | 30 | 90;
+  readonly filters: MemorySourceFiltersV1;
+  /** Items it gave Brain so far. */
+  readonly items: number;
+  /** Cents spent learning from it; null until Connect counts spend per source. */
+  readonly spend: number | null;
 }
 
 /** What the owner picked to learn from past history. Nothing outside these lists is read. */
@@ -119,4 +139,6 @@ export type MemoryChangeV1 =
   /** Choose Brain's observer and reflector models; null goes back to Connect's default. */
   | { readonly op: "model"; readonly observer: string | null; readonly reflector: string | null }
   | { readonly op: "backfill_scan" | "backfill_pause" | "backfill_resume" | "backfill_cancel" }
+  /** Turn a connected service on or off for Brain, or change how far back and what it reads. */
+  | { readonly op: "source"; readonly connectionId: string; readonly enabled?: boolean; readonly back?: 0 | 7 | 30 | 90; readonly filters?: MemorySourceFiltersV1 }
   | ({ readonly op: "backfill_start" } & MemoryBackfillChoicesV1);

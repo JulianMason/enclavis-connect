@@ -8,9 +8,11 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { EMPTY_AGENTS } from "../../contracts/empty.js";
+import { cloudConnectionOf } from "../credentials/cloud-lease.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
 import { noteProgramChange, type ProgramPlan, type ProgramSetup } from "./browser-access.js";
+import { offeredRows } from "./cloud-connections.js";
 import type { CommandResponse } from "./connection-commands.js";
 import { toolkitLabel } from "./governance-commands.js";
 
@@ -49,6 +51,12 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
       const where = typeof input.scope === "string" && input.scope !== "home" ? ` for ${input.scope}` : "";
       return "preset" in input ? `Use ${label}` : typeof input.value === "boolean" ? `Turn ${input.value ? "on" : "off"} “${label}”${where}` : `Set “${label}” to ${JSON.stringify(input.value)}${where}`;
     }
+    if (actionId === "memory.change" && input.op === "source") {
+      const label = offeredRows(database).find((row) => cloudConnectionOf(row.accountLabel) === input.connectionId)?.label;
+      if (label === undefined) return { refused: "That source is not on this Mac." };
+      const back = typeof input.back === "number" ? `, ${input.back} days back` : "";
+      return input.enabled === false ? `Stop Brain learning from ${label}` : `Let Brain learn from ${label}${back}${input.filters === undefined ? "" : ", with new filters"}`;
+    }
     if (actionId === "memory.change") {
       const mode = ({ on: "On", learn_only: "Learn only" } as Readonly<Record<string, string>>)[String(input.mode)];
       return input.op === "mode" && typeof input.agentId === "string" && mode !== undefined ? `Set Brain for ${agentLabelFor(EMPTY_AGENTS, input.agentId)} to ${mode}` : { refused: "Name an agent and a looser Brain mode." };
@@ -67,7 +75,8 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
     name: async (asked) => {
       const line = await words(asked);
       if (typeof line !== "string") return line;
-      return { digest: createHash("sha256").update(JSON.stringify([asked.actionId, asked.operation, asked.input])).digest("hex"), lines: [line], asked, label: LABELS[asked.actionId] ?? asked.actionId };
+      const label = asked.actionId === "memory.change" && asked.input.op === "source" ? "Change what Brain learns from" : LABELS[asked.actionId] ?? asked.actionId;
+      return { digest: createHash("sha256").update(JSON.stringify([asked.actionId, asked.operation, asked.input])).digest("hex"), lines: [line], asked, label };
     },
     async run(plan, by) {
       const { actionId, operation, input, who } = plan.asked;
