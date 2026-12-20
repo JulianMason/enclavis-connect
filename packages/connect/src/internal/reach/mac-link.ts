@@ -730,7 +730,9 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       waiting = undefined;
       clearTimeout(held.timer);
       const at = new Date().toISOString();
-      const deviceId = addPairedDevice(database, held.name, held.key, at, undefined, "phone");
+      let deviceId: string;
+      // A refused pairing ends the waiting link, so the phone stops waiting for Connect.
+      try { deviceId = addPairedDevice(database, held.name, held.key, at, undefined, "phone"); } catch (error) { held.told.end(); throw error; }
       if (held.passkey !== undefined) savePhonePasskey(database, deviceId, held.passkey, at);
       held.told.send(Frame.Hello, 0, Buffer.from(JSON.stringify({ deviceId, route: held.route })));
       held.told.end();

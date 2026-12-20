@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { defaultToolkitId } from "../../contracts/types.js";
-import { inheritTrust } from "../trust/trust-settings.js";
+import { inheritTrust, setTrust, type TrustKey } from "../trust/trust-settings.js";
 import { findLiveAttachment, insertStagedAttachment, nextAttachmentGeneration, releaseLiveAttachment, settleStagedAttachment } from "./attachment-store.js";
 import { projectionChanged } from "./projection-changes.js";
 import { memberOfAgent } from "./team-store.js";
@@ -89,10 +89,27 @@ const notePhone = (db: DatabaseSync, label: "Paired a phone" | "Removed a phone"
 export const CLOUD_PAIRED = "Paired Enclavis team cloud";
 export const noteCloudPaired = (db: DatabaseSync, phone: string): void => { notePhone(db, CLOUD_PAIRED, phone, new Date().toISOString()); projectionChanged(db); };
 
+/**
+ * A key paired once comes back when a browser links again with its stable key. A live row of the same kind answers as it is,
+ * with its reach and grants kept. A removed row pairs afresh under its own device_id, so its history stays linked, with
+ * nothing it held before: reach goes back to reads, and its role, passkey and the owner's trust choices for it end.
+ */
 export const addPairedDevice = (db: DatabaseSync, name: string, publicKey: string, at: string, role?: "owner" | "admin" | "member", kind: DeviceKind = "device"): string => {
-  const deviceId = `device-${randomUUID()}`;
+  const held = db.prepare("SELECT device_id, kind, removed_at FROM paired_devices WHERE public_key = ?").get(publicKey) as { device_id: string; kind: DeviceKind; removed_at: string | null } | undefined;
+  if (held !== undefined && held.removed_at === null) {
+    if (held.kind !== kind) throw new Error(`That key is already paired as a ${held.kind}. Remove it in Connect first.`);
+    renamePairedDevice(db, held.device_id, name);
+    return held.device_id;
+  }
+  const deviceId = held?.device_id ?? `device-${randomUUID()}`;
   const added = inTransaction(db, () => {
-    db.prepare("INSERT INTO paired_devices (device_id, name, public_key, paired_at, reach, kind) VALUES (?, ?, ?, ?, 'reads', ?)").run(deviceId, name, publicKey, at, kind);
+    if (held === undefined) db.prepare("INSERT INTO paired_devices (device_id, name, public_key, paired_at, reach, kind) VALUES (?, ?, ?, ?, 'reads', ?)").run(deviceId, name, publicKey, at, kind);
+    else {
+      db.prepare("UPDATE paired_devices SET name = ?, paired_at = ?, removed_at = NULL, reach = 'reads', kind = ? WHERE device_id = ?").run(name, at, kind, deviceId);
+      db.prepare("DELETE FROM team_members WHERE device_id = ?").run(deviceId);
+      db.prepare("DELETE FROM phone_passkeys WHERE device_id = ?").run(deviceId);
+      for (const { key } of db.prepare("SELECT key FROM trust_settings WHERE scope = ? AND origin = 'person'").all(`harness:${deviceId}`) as { key: TrustKey }[]) setTrust(db, `harness:${deviceId}`, key, undefined, at);
+    }
     if (role !== undefined) db.prepare("INSERT INTO team_members (device_id, role, joined_at) VALUES (?, ?, ?)").run(deviceId, role, at);
     if (kind === "device") attachCaller(db, deviceId, defaultToolkitId, at);
     if (kind === "phone") notePhone(db, "Paired a phone", name, at);
