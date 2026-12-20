@@ -4,7 +4,7 @@ import { constants } from "node:os";
 import { holdGrant, PROJECT_SEAT_ENV } from "../control/control-client.js";
 import { memoryModeNamed } from "../agents/memory-mode.js";
 import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "../agents/agent-adapter.js";
-import { CODEX_PROJECT_TOKEN_ENV, codexProjectArguments } from "../agents/adapters/codex.js";
+import { CODEX_PROJECT_TOKEN_ENV, codexProjectArguments, codexRefusal } from "../agents/adapters/codex.js";
 import { runDroidHosted } from "./droid-host.js";
 
 const forwarded: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -49,6 +49,9 @@ export const runAgentCommand = async (argv: readonly string[]): Promise<void> =>
   } else {
       try {
         const supplied = args.slice(1);
+        // Arguments that would take Codex off Connect's route are refused here, with the reason, before any pass exists.
+        const refused = agentId === "codex" ? codexRefusal(supplied) : undefined;
+        if (refused !== undefined) { console.error(refused); process.exitCode = 1; return; }
         // The folder this runs in names the project the harness works in, when the person registered one that holds it.
         let mailbox: string | undefined;
         if (mail) {

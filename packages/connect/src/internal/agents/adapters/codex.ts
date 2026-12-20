@@ -84,14 +84,42 @@ export const codexConnectTools = (toolUrl: string, helper: readonly string[]): r
  * by default from 0.117, so every Codex Connect attaches reads it.
  */
 export const codexAppsOff = ["-c", "features.apps=false"] as const;
-/** A `-c` key that moves the model or Connect's tool server, or turns Codex's hooks off. Quotes in a key are read as Codex reads them. */
-const routeKey = (entry: string): boolean => {
-  const [head, next] = entry.split("=")[0]!.replace(/["'\s]/g, "").split(".");
-  return ["model_provider", "model_providers", "profile", "profiles", "hooks"].includes(head!)
-    || (head === "mcp_servers" && (next === undefined || next === ownName))
-    || (head === "features" && (next === undefined || connectHooks.test(next)));
+/** Why a setting key would take Codex off Connect's route, or undefined when it would not. Quotes in a key are read as Codex reads them. */
+const keyRefusal = (key: string): ((shown: string) => string) | undefined => {
+  const [head, next] = key.replace(/["'\s]/g, "").split(".");
+  if (head === "model_provider" || head === "model_providers") return (shown) => `Connect runs Codex with its own model provider, so ${shown} is not allowed here.`;
+  if (head === "mcp_servers" && (next === undefined || next === ownName)) return (shown) => `Connect runs Codex with its own tool server, so ${shown} is not allowed here.`;
+  if (head === "profile" || head === "profiles") return (shown) => `A Codex profile can change the model provider or turn hooks off, so ${shown} is not allowed here.`;
+  if (head === "hooks" || (head === "features" && (next === undefined || /^(codex_)?hooks$/.test(next)))) return (shown) => `Connect sees each Codex call through its hooks, so ${shown} is not allowed here.`;
+  return undefined;
 };
-const connectHooks = /^(codex_)?hooks$/;
+/**
+ * Why Connect will not start Codex with these arguments, in plain words, or
+ * undefined when it will. A `-c` that moves the model provider or Connect's tool
+ * server would hand the pass to an unknown route; a profile can do either, or
+ * turn hooks off; hooks off would hide every call from Connect. Any other
+ * argument passes through unchanged. Nothing after `--` is a flag.
+ */
+export const codexRefusal = (supplied: readonly string[]): string | undefined => {
+  const end = supplied.indexOf("--");
+  const flags = end < 0 ? supplied : supplied.slice(0, end);
+  for (const [index, value] of flags.entries()) {
+    const prior = flags[index - 1];
+    // [what the person typed, without any value; the setting key it touches]
+    const setting = (flag: string, entry: string): [string, string] => [`${flag} ${entry.split("=")[0]!.trim()}`, entry.split("=")[0]!];
+    const [shown, key] = prior === "-c" || prior === "--config" ? setting(prior, value)
+      : value.startsWith("--config=") ? setting("--config", value.slice("--config=".length))
+      : /^-c[^-]/.test(value) ? setting("-c", value.slice(2))
+      : prior === "--disable" ? [`--disable ${value}`, `features.${value}`]
+      : value.startsWith("--disable=") ? [`--disable ${value.slice("--disable=".length)}`, `features.${value.slice("--disable=".length)}`]
+      : value === "--profile" || value.startsWith("--profile=") ? ["--profile", "profile"]
+      : /^-p($|[^-])/.test(value) ? ["-p", "profile"]
+      : [undefined, undefined];
+    const refusal = key === undefined ? undefined : keyRefusal(key);
+    if (refusal !== undefined) return refusal(shown!);
+  }
+  return undefined;
+};
 /**
  * The tool server table an earlier Connect wrote, when Codex signed in to it
  * with OAuth: the whole table, from its header to the end of Connect's block.
@@ -526,24 +554,14 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   };
 
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
-    // A `-c` that replaces the provider or Connect's tool server would hand the
-    // pass to an unknown route, and one that turns hooks off would hide every
-    // call from Connect, so those refuse the launch. Any other `-c` passes
-    // through unchanged, so a runner can start `codex app-server` with its own
-    // settings. A model is the owner's to pick, and Connect serves only the ones it has.
+    // Any `-c` codexRefusal allows passes through unchanged, so a runner can start
+    // `codex app-server` with its own settings. A model is the owner's to pick,
+    // and Connect serves only the ones it has.
     // No login override is added either: Codex 0.166 reads
     // `forced_login_method = "api"` over a ChatGPT login as a reason to sign
     // the owner out and stop. The provider's own pass command already carries
     // every model call to Connect, and the owner's login stays where it is.
-    const refused = supplied.some((value, index) => {
-      const prior = supplied[index - 1];
-      if (prior === "-c" || prior === "--config") return routeKey(value);
-      if (prior === "--disable") return connectHooks.test(value);
-      return value.startsWith("--config=") ? routeKey(value.slice("--config=".length))
-        : value.startsWith("--disable=") ? connectHooks.test(value.slice("--disable=".length))
-        : /^-c[^-]/.test(value) && routeKey(value.slice(2));
-    });
-    return refused ? undefined : [...codexAppsOff, ...supplied];
+    return codexRefusal(supplied) === undefined ? [...codexAppsOff, ...supplied] : undefined;
   };
 
   /**
