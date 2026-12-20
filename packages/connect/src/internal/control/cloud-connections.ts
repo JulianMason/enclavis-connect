@@ -10,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { apiOf } from "../../catalogue/webhook-registration.js";
 import { CLOUD_ACCOUNT_PREFIX, cloudConnectionOf, cloudLabel, dropCloudLeases, setCloudOffers, settleCloudLease, takeCloudWants, type CloudOffer } from "../credentials/cloud-lease.js";
-import { refreshLocator } from "../credentials/enclavis-keys.js";
+import { dropRefreshTokens, refreshLocator, rotateRefreshToken } from "../credentials/enclavis-keys.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../persistence/authority-revision.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -44,10 +44,12 @@ export const endSource = (database: DatabaseSync, id: string): void => {
   try { replaceCatalogueTools(database, id, [], at); disconnectToolConnection(database, { connectionId: id, revision: nextAuthorityRevision(database), ...plan() }, at); database.exec("COMMIT"); } catch (error) { database.exec("ROLLBACK"); throw error; }
 };
 
-/** Ends the offered sources the snapshot no longer holds. */
-const endMissing = (database: DatabaseSync, keep: ReadonlySet<string>): boolean => {
+/** Ends the offered sources the snapshot no longer holds, and deletes their refresh tokens at once. */
+const endMissing = async (database: DatabaseSync, credentials: CredentialStore | undefined, keep: ReadonlySet<string>): Promise<boolean> => {
   const gone = offeredRows(database).filter((row) => !keep.has(cloudConnectionOf(row.accountLabel)!));
   for (const row of gone) endSource(database, row.connectionId);
+  const ids = gone.map((row) => cloudConnectionOf(row.accountLabel)!);
+  if (credentials !== undefined) await dropRefreshTokens(database, credentials, "cloud", (id) => ids.includes(id));
   return gone.length > 0;
 };
 
@@ -91,7 +93,7 @@ const addGoogle = async (database: DatabaseSync, offer: CloudOffer, source: stri
 // One offer at a time, so two snapshots read from Google at once cannot both add the same account.
 let offering: Promise<unknown> = Promise.resolve();
 
-const offer = async (database: DatabaseSync, input: Input): Promise<CommandResponse> => {
+const offer = async (database: DatabaseSync, credentials: CredentialStore | undefined, input: Input): Promise<CommandResponse> => {
   const { connections } = input;
   const shape = (each: unknown): each is CloudOffer => {
     const item = typeof each === "object" && each !== null && !Array.isArray(each) ? each as Input : undefined;
@@ -105,7 +107,7 @@ const offer = async (database: DatabaseSync, input: Input): Promise<CommandRespo
   }
   const run = offering.then(async () => {
     setCloudOffers(connections);
-    let changed = endMissing(database, new Set(connections.map((each) => each.connectionId)));
+    let changed = await endMissing(database, credentials, new Set(connections.map((each) => each.connectionId)));
     for (const each of connections) {
       const held = offeredRows(database).find((row) => cloudConnectionOf(row.accountLabel) === each.connectionId);
       // A later offer may rename the service or the account; the row shows the newest name.
@@ -135,9 +137,7 @@ const lease = async (input: Input, credentials: CredentialStore | undefined): Pr
     ? { wantId: wantId as string, connectionId: input.connectionId as string, accessToken: accessToken as string, expiresAt: expiresAt as string }
     : { wantId: wantId as string, connectionId: input.connectionId as string, refused: refused as "reauth_needed" });
   if (!settled) return answer(404, { error: "unknown_want" });
-  // A rotated refresh token replaces the one Connect holds. With none held, Connect keeps none.
-  const locator = refreshLocator(input.connectionId as string);
-  if (granted && typeof input.refreshToken === "string" && credentials !== undefined && await credentials.present(locator)) await credentials.put(locator, input.refreshToken);
+  if (granted && typeof input.refreshToken === "string" && credentials !== undefined) await rotateRefreshToken(credentials, input.connectionId as string, input.refreshToken);
   return answer(200, {});
 };
 
@@ -153,14 +153,16 @@ export const cloudConnections = async (database: DatabaseSync, raw: string, cred
   try { sent = JSON.parse(raw) as typeof sent; } catch { return undefined; }
   const input = typeof sent.input === "object" && sent.input !== null && !Array.isArray(sent.input) ? sent.input as Input : undefined;
   if (input === undefined) return undefined;
-  if (sent.actionId === "connections.offer" && sent.operation === "commit") return await offer(database, input);
+  if (sent.actionId === "connections.offer" && sent.operation === "commit") return await offer(database, credentials, input);
   if (sent.actionId === "connections.wants" && sent.operation === "query") return only(input, []) ? answer(200, { wants: await withRefresh(credentials) }) : invalid("Send connections.wants with an empty input.");
   if (sent.actionId === "connections.lease" && sent.operation === "commit") return await lease(input, credentials);
   return undefined;
 };
 
-/** The cloud was removed: its tokens go at once, and so do the sources it offered. */
-export const forgetCloudConnections = (database: DatabaseSync): void => {
+/** The cloud was removed: its tokens go at once, every refresh token held for it, and the sources it offered. */
+export const forgetCloudConnections = async (database: DatabaseSync, credentials: CredentialStore): Promise<void> => {
   dropCloudLeases();
-  if (endMissing(database, new Set())) projectionChanged(database);
+  const ended = await endMissing(database, credentials, new Set());
+  await dropRefreshTokens(database, credentials, "cloud", () => true);
+  if (ended) projectionChanged(database);
 };

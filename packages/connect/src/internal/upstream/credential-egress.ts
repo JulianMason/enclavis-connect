@@ -52,6 +52,8 @@ export interface EgressScope {
   readonly generation: number;
   readonly hosts: readonly string[];
   readonly placements?: readonly CredentialPlacement[];
+  /** Parts of a sealed value that are secret on their own, hidden in the answer as the whole value is. */
+  readonly parts?: ((value: string) => readonly string[]) | undefined;
   /** Code mode reads only in this build; writes wait for the approval gate. */
   readonly readOnly?: boolean;
   /** The sentence a refused write gets, when the caller is not code mode. */
@@ -180,7 +182,7 @@ export const createCredentialEgress = (now: () => number = Date.now, send: (requ
       }));
       for (const [name, value] of [...url.searchParams]) if (carries(value)) url.searchParams.set(name, swap(value));
       if (body !== undefined && carries(body)) body = swapJson(body);
-      const pairs = [...values].map(([handle, value]) => ({ value, replacement: handle }));
+      const pairs = [...values].flatMap(([handle, value]) => [value, ...scope.parts?.(value) ?? []].map((each) => ({ value: each, replacement: handle })));
       const scrub = (text: string): string => redactValues(text, pairs);
       // Stop can arrive while a key is being read. Once sent, wait for the actual receipt.
       scope.signal?.throwIfAborted();

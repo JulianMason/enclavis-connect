@@ -59,9 +59,6 @@ export const setCloudOffers = (next: readonly CloudOffer[]): void => {
   queued = queued.filter((want) => offers.has(want.connectionId));
 };
 
-/** The service the cloud's current offer names for a connection. */
-export const offeredService = (connectionId: string): string | undefined => offers.get(connectionId)?.service;
-
 /** The cloud was removed: nothing it offered or leased stays. */
 export const dropCloudLeases = (): void => setCloudOffers([]);
 

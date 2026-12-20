@@ -608,7 +608,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     const cloud = pairedDeviceKind(database, deviceId) === "cloud";
     const removed = removePairedDevice(database, deviceId, new Date().toISOString(), by);
     cut(deviceId, code);
-    if (removed && cloud) forgetCloudConnections(database);
+    if (removed && cloud) void forgetCloudConnections(database, credentials).catch(() => undefined);
     if (removed) options.runner?.end();
     return removed;
   };

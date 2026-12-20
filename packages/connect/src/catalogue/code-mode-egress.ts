@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { cloudAddressRefusal, cloudBearer, cloudConnectionOf, cloudHeaders, cloudHosts } from "../internal/credentials/cloud-lease.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
-import { keyAddressRefusal, keyConnectionOf, keyHosts, keyPlacement, keyTermsOf, keyValue, placeKey } from "../internal/credentials/enclavis-keys.js";
+import { keyAddressRefusal, keyConnectionOf, keyHosts, keyParts, keyPlacement, keyTermsOf, keyValue, placeKey } from "../internal/credentials/enclavis-keys.js";
 import { connectionSecretField, listCatalogueToolsForConnection, listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import type { CredentialEgress, EgressScope } from "../internal/upstream/credential-egress.js";
 import { notReady } from "./local-owner-parts.js";
@@ -107,7 +107,7 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
         { runId, signal, withdrawn: () => !currentSource(), beforeSend: () => {
           if (!currentSource()) throw refusal("This call can no longer use that connection.");
           beforeSend?.();
-        }, connectionId: connection.connectionId, generation: connection.generation, ...(limit?.(connection, declaredHosts(database, connection)) ?? { hosts: declaredHosts(database, connection), readOnly: true }), ...(terms === undefined ? {} : { placements: [keyPlacement(terms.auth)] }), budgetMs: deadlineAtMs - Date.now() },
+        }, connectionId: connection.connectionId, generation: connection.generation, ...(limit?.(connection, declaredHosts(database, connection)) ?? { hosts: declaredHosts(database, connection), readOnly: true }), ...(terms === undefined ? {} : { placements: [keyPlacement(terms.auth)], parts: keyParts(terms.auth) }), budgetMs: deadlineAtMs - Date.now() },
         { method: typeof record.method === "string" ? record.method : "GET", url: placed.url, headers: Object.fromEntries(Object.entries(sent).map(([name, value]) => [name.toLowerCase(), String(value)])), ...(typeof record.body === "string" ? { body: record.body } : {}) },
       );
       if (!answer.ok) throw refusal(answer.message);

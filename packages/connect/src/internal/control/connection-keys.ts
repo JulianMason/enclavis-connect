@@ -6,8 +6,8 @@
  */
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { cloudConnectionOf, dropToken, offeredService } from "../credentials/cloud-lease.js";
-import { basicSecret, KEY_ACCOUNT_PREFIX, keyAuth, keyConnectionOf, keyLabel, keyTermsOf, refreshKeys, refreshLocator, type KeyTerms } from "../credentials/enclavis-keys.js";
+import { cloudConnectionOf } from "../credentials/cloud-lease.js";
+import { basicSecret, dropRefreshTokens, heldRefreshTokens, holdRefreshToken, KEY_ACCOUNT_PREFIX, keyAuth, keyConnectionOf, keyLabel, keyName, keyTermsOf, noteKey, type KeyTerms } from "../credentials/enclavis-keys.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../persistence/authority-revision.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -17,12 +17,9 @@ import type { CommandResponse } from "./connection-commands.js";
 
 const keyActions = new Set(["connection.key.store", "connection.key.forget", "connection.key.list"]);
 const service = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
+const serviceName = (value: unknown): boolean => value === undefined || (typeof value === "string" && /^[^\x00-\x1f\x7f]{1,80}$/.test(value) && value.trim() === value);
 
-const keyRows = (database: DatabaseSync) => listToolConnections(database).filter((row) => row.lifecycleState !== "disconnected" && keyConnectionOf(row.accountLabel) !== undefined);
-const note = (database: DatabaseSync, from: "browser" | "cloud", done: "added" | "removed", name: string): void => {
-  database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES (?, 'key_change', ?, 'person', ?, ?)")
-    .run(from, JSON.stringify(done), `${done === "added" ? "Added" : "Removed"} ${name} key from Enclavis`, new Date().toISOString());
-};
+const keyRows = (database: DatabaseSync) => listToolConnections(database).filter((row) => keyConnectionOf(row.accountLabel) !== undefined);
 
 /** Removes one API key row and its secret. */
 const endKey = async (database: DatabaseSync, credentials: CredentialStore, row: ReturnType<typeof keyRows>[number]): Promise<void> => {
@@ -36,16 +33,14 @@ const store = async (database: DatabaseSync, credentials: CredentialStore, input
   const bases = Array.isArray(apiBases) && apiBases.length >= 1 && apiBases.length <= 8 && apiBases.every(apiBase);
   const apiKey = credentialKind === "api_key" && bases && keyAuth(auth) && text(secret, 8192) && (auth.place !== "basic" || basicSecret(secret) !== undefined);
   const oauth = credentialKind === "oauth" && (apiBases === undefined || bases) && auth === undefined && text(secret, 8192);
-  if (!only(input, ["connectionId", "service", "credentialKind", "secret", "apiBases", "auth"]) || !connectionId(input.connectionId) || !service(input.service) || (!apiKey && !oauth)) {
-    return invalid("Send connectionId conn_…, a service key, credentialKind api_key or oauth, the secret, 1 to 8 https apiBases, and for api_key an auth: { place: \"header\", name, prefix }, { place: \"query\", name } or { place: \"basic\" } with the secret as JSON {username, password}.");
+  if (!only(input, ["connectionId", "service", "serviceName", "credentialKind", "secret", "apiBases", "auth"]) || !connectionId(input.connectionId) || !service(input.service) || !serviceName(input.serviceName) || (!apiKey && !oauth)) {
+    return invalid("Send connectionId conn_…, a service key, an optional serviceName up to 80 characters, credentialKind api_key or oauth, the secret, 1 to 8 https apiBases, and for api_key an auth: { place: \"header\", name, prefix }, { place: \"query\", name } or { place: \"basic\" } with the secret as JSON {username, password}.");
   }
-  const cloudId = input.connectionId as string, name = input.service as string;
-  if (oauth) {
-    await credentials.put(refreshLocator(cloudId), secret as string);
-    refreshKeys.set(cloudId, name);
-    dropToken(cloudId);
-  } else {
-    const terms = JSON.stringify({ service: name, apiBases: apiBases as string[], auth: auth as KeyTerms["auth"] } satisfies KeyTerms);
+  const cloudId = input.connectionId as string, named = { service: input.service as string, ...(input.serviceName === undefined ? {} : { serviceName: input.serviceName as string }) };
+  const name = keyName(named);
+  if (oauth) await holdRefreshToken(credentials, cloudId, named.service, name, secret as string);
+  else {
+    const terms = JSON.stringify({ ...named, apiBases: apiBases as string[], auth: auth as KeyTerms["auth"] } satisfies KeyTerms);
     if (terms.length > 2048) return invalid("The apiBases and auth together must fit in 2048 characters.");
     // A key stored again for the same connection replaces the old one.
     for (const row of keyRows(database).filter((each) => keyConnectionOf(each.accountLabel) === cloudId)) await endKey(database, credentials, row);
@@ -61,18 +56,8 @@ const store = async (database: DatabaseSync, credentials: CredentialStore, input
     } catch (error) { database.exec("ROLLBACK"); await credentials.remove(locator); throw error; }
     projectionChanged(database);
   }
-  note(database, "browser", "added", name);
+  noteKey(database, "browser", "added", name);
   return answer(200, { stored: cloudId });
-};
-
-/** The refresh tokens Connect holds: stored since it started, or kept for a connection the cloud offers. */
-const heldRefresh = async (database: DatabaseSync, credentials: CredentialStore): Promise<Map<string, string>> => {
-  const held = new Map(refreshKeys);
-  for (const row of offeredRows(database)) {
-    const id = cloudConnectionOf(row.accountLabel)!;
-    if (!held.has(id) && await credentials.present(refreshLocator(id))) held.set(id, offeredService(id) ?? row.label.split(":")[0]!);
-  }
-  return held;
 };
 
 const forget = async (database: DatabaseSync, credentials: CredentialStore, input: Input, from: "browser" | "cloud"): Promise<CommandResponse> => {
@@ -81,28 +66,23 @@ const forget = async (database: DatabaseSync, credentials: CredentialStore, inpu
   const some = only(input, ["connectionIds"]) && Array.isArray(ids) && ids.length >= 1 && ids.length <= 50 && ids.every(connectionId);
   if (!all && !some) return invalid("Send connectionIds, 1 to 50 conn_… ids, or all: true.");
   const wanted = (id: string): boolean => all || (ids as string[]).includes(id);
-  const removed: string[] = [];
+  let removed = 0;
   for (const row of keyRows(database).filter((each) => wanted(keyConnectionOf(each.accountLabel)!))) {
     await endKey(database, credentials, row);
-    removed.push(keyTermsOf(row.server)?.service ?? row.label);
+    noteKey(database, from, "removed", keyTermsOf(row.server) === undefined ? row.label : keyName(keyTermsOf(row.server)!));
+    removed += 1;
   }
-  for (const [id, name] of await heldRefresh(database, credentials)) {
-    if (!wanted(id)) continue;
-    await credentials.remove(refreshLocator(id));
-    refreshKeys.delete(id);
-    dropToken(id);
-    for (const row of offeredRows(database).filter((each) => cloudConnectionOf(each.accountLabel) === id)) endSource(database, row.connectionId);
-    removed.push(name);
-  }
-  if (removed.length > 0) projectionChanged(database);
-  for (const name of removed) note(database, from, "removed", name);
-  return answer(200, { removed: removed.length });
+  const dropped = await dropRefreshTokens(database, credentials, from, wanted);
+  removed += dropped.length;
+  for (const row of offeredRows(database).filter((each) => dropped.includes(cloudConnectionOf(each.accountLabel)!))) endSource(database, row.connectionId);
+  if (removed > 0) projectionChanged(database);
+  return answer(200, { removed });
 };
 
 const list = async (database: DatabaseSync, credentials: CredentialStore): Promise<CommandResponse> => {
   const keys = keyRows(database).map((row) => ({ connectionId: keyConnectionOf(row.accountLabel)!, service: keyTermsOf(row.server)?.service ?? row.label, credentialKind: "api_key", status: row.lifecycleState === "connected" ? "ready" : "off" }));
   const offered = new Set(offeredRows(database).map((row) => cloudConnectionOf(row.accountLabel)!));
-  for (const [id, name] of await heldRefresh(database, credentials)) keys.push({ connectionId: id, service: name, credentialKind: "oauth", status: offered.has(id) ? "ready" : "waiting_for_offer" });
+  for (const [id, held] of Object.entries(await heldRefreshTokens(credentials))) keys.push({ connectionId: id, service: held.service, credentialKind: "oauth", status: offered.has(id) ? "ready" : "waiting_for_offer" });
   return answer(200, { keys });
 };
 
