@@ -375,5 +375,14 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   };
   /** A settings change from a paired device: never run, only asked of the person. */
   const askRemoteChange = (raw: string, who: string, deviceId: string): Promise<CommandResponse> => deviceAsk(remoteAsk, { ...(JSON.parse(raw) as { actionId: string; operation: string; input: Readonly<Record<string, unknown>> }), who }, deviceId);
-  return { execute, executeEnvelope, askRemoteChange };
+  /** The same change from the Enclavis web link. The link is the seat, so it runs now as the window, and Activity says it came over the link. */
+  const linkedChange = async (raw: string, who: string, deviceId: string): Promise<CommandResponse> => {
+    if (remoteAsk === undefined) return unavailable("nothing_to_ask");
+    const plan = await remoteAsk.name({ ...(JSON.parse(raw) as { actionId: string; operation: string; input: Readonly<Record<string, unknown>> }), who });
+    if (typeof plan === "string") return { status: 409, body: JSON.stringify({ error: plan }) };
+    if ("refused" in plan) return { status: 409, body: JSON.stringify({ error: "ask_refused", message: plan.refused }) };
+    try { return { status: 200, body: JSON.stringify({ state: "approved", result: await remoteAsk.run(plan, `over the Enclavis link ${deviceId}`) }) }; }
+    catch (error) { return { status: 409, body: JSON.stringify({ error: "change_failed", message: error instanceof Error ? error.message : String(error) }) }; }
+  };
+  return { execute, executeEnvelope, askRemoteChange, linkedChange };
 };

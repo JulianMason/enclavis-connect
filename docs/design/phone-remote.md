@@ -97,6 +97,23 @@ with `--confirm` as the headless stand in. Before, any local caller could open a
 7. Later links use Noise `IK` with prologue `enclavis-connect-link-v1 <route>`, as every paired
    device does. The Mac checks the phone key against `paired_devices`.
 
+### The Enclavis web link
+
+A Link Enclavis press, in the window or in the companion, asks for the pairing with
+`devices.phone pair` and `"enclavis": true`. When the owner confirms that phone's six digits, the Mac
+writes a `trust_changes` row, scope `device`, key `enclavis_link`, with the device id. Activity does
+not show it. `linkedToEnclavis` (`paired-device-store.ts`) is true only for a live phone with that
+row written at or after its pairing. The name the phone offers never counts, and an ordinary pairing
+never makes the mark.
+
+The link is the owner's seat. A change any other phone asks the owner for (`phoneAsksChange`:
+choose a model, turn a model on or off, a trust change, agent approvals, a looser Brain mode, a
+source, and `devices.pair_computer` with a new key) runs at once as the window. So do a Brain import,
+`sessions`, `backfill_start` and `backfill_resume` (`linkSeatChange`), which any other phone gets as
+`403` `connect_local_only`. The answer is `{"state":"approved","result":...}`, the same as an approved
+`remote_change.read`. Activity writes the usual row, "<change>. Asked by <link name>, approved by you
+over the Enclavis link <device id>", and the `phone_actions` row keeps the device id.
+
 ## The phone door
 
 A phone link carries HTTP shaped requests in sealed frames, as every paired device link does:
@@ -196,8 +213,8 @@ and says the harness asks on the Mac after that.
 
 A reply to such a request is never a new path. The Mac turns it into the item's own
 `invocations.resume` envelope (`replyToWaiting`) and sends it through the `/phone/control` path
-above, so the same passkey check applies. A yes to a harness's own ask always needs the passkey, as
-every yes to a harness permission from the phone does. An item that no longer waits gets `409`
+above, so the same passkey check applies. A yes to a harness's own ask needs the passkey only when
+the window would ask for Touch ID or the owner's press, as for a Connect call. An item that no longer waits gets `409`
 `phone_not_waiting`. Once an item stops waiting, its request leaves, and a `ses_wait` session moves to
 the archive.
 
@@ -224,8 +241,8 @@ by you in the app" or "approved by you on your phone “<device name>”". Every
 
 ### The re-check for a yes
 
-Every yes to a harness permission from the phone, "Always allow" too, needs a fresh Face ID for
-that one request. The challenge is bound to the session and the request id, and the phone sends the
+Every yes to a permission a harness asks in its own session on the phone, "Always allow" too, needs
+a fresh Face ID for that one request. The challenge is bound to the session and the request id, and the phone sends the
 same reply again with header `x-enclavis-presence`: the assertion below as base64url JSON. A reject
 never asks.
 

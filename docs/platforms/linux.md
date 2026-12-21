@@ -96,7 +96,8 @@ backend:
    The name has 1 to 64 characters. A cloud link gets HTTP 403 `connect_local_only`, and a device link,
    the guest included, gets HTTP 403 at the link.
 3. Connect asks the owner "Pair your cloud computer" and answers `{"state":"waiting","askId":"..."}`.
-   Nothing is paired yet. The owner approves in the window or on the phone.
+   Nothing is paired yet. The owner approves in the window or on the phone. Over the Enclavis web link
+   there is no ask: the answer is at once `{"state":"approved","result":<ComputerPairingV1>}`.
 4. The phone reads `remote_change.read` with that askId. Once approved, the answer is
    `{"state":"approved","result":<ComputerPairingV1>}`. Only the phone that asked can read it, until the
    ask expires.

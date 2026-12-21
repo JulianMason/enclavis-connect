@@ -27,13 +27,13 @@ import { createSurfaceSessionAuthority, type SurfaceCallerV1, type SurfaceSessio
 import type { WireObject } from "../agents/wire-value.js";
 import { cloudComputerByKey, pairCloud, pairComputer, parseReachAction, type Reach } from "./reach-commands.js";
 import { browserProof, linkRedeemed, notePlan, recordBrowserChange, refusedSetup, remoteChangeAnswer, sessionEnded } from "./browser-access.js";
-import { noteCloudPaired, pairedDeviceKind, pairedDeviceName } from "../persistence/paired-device-store.js";
+import { linkedToEnclavis, noteCloudPaired, pairedDeviceKind, pairedDeviceName } from "../persistence/paired-device-store.js";
 import { cloudConnections } from "./cloud-connections.js";
 import { connectStatus } from "./connect-status.js";
 import { connectionKeys } from "./connection-keys.js";
 import { brainSync } from "./brain-sync.js";
 import { loosensMemoryMode } from "./memory-commands.js";
-import { phoneAllows, phoneAnswersOneCall, phoneAsksChange, phonePairsCloud, phonePairsComputer } from "./phone-actions.js";
+import { linkSeatChange, phoneAllows, phoneAnswersOneCall, phoneAsksChange, phonePairsCloud, phonePairsComputer } from "./phone-actions.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
@@ -373,13 +373,16 @@ export const startBrowserServer = async (projection: ProductProjection, database
       const kind = pairedDeviceKind(database.database, deviceId);
       const keyed = await connectionKeys(database.database, credentials, raw, kind);
       if (keyed !== undefined) return keyed;
+      // The Enclavis web link is the seat: a change any other phone asks the owner for runs now, and Activity says it came over the link.
+      const linked = linkedToEnclavis(database.database, deviceId);
+      const change = (unnamed: string): Promise<CommandResponse> => (linked ? commands.linkedChange : commands.askRemoteChange)(raw, pairedDeviceName(database.database, deviceId) ?? unnamed, deviceId);
       if (phonePairsComputer(raw)) {
         if (kind !== "phone" || reach === undefined) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
         const { operation, input } = JSON.parse(raw) as { operation: string; input: WireObject };
         if (parseReachAction("devices.pair_computer", operation, input) === undefined) return { status: 422, body: JSON.stringify({ error: "reach_refused", message: "Send devices.pair_computer as a commit with an X25519 publicKey and a name of 1 to 64 characters." }) };
-        // The cloud computer already paired with this key answers at once. A new key is the owner's to approve.
+        // The cloud computer already paired with this key answers at once. A new key is the owner's to approve, or the Enclavis link's.
         if (cloudComputerByKey(database.database, String(input.publicKey)) !== undefined) return await pairComputer(reach.link, database.database, input);
-        return await commands.askRemoteChange(raw, pairedDeviceName(database.database, deviceId) ?? "A phone", deviceId);
+        return await change("A phone");
       }
       if (kind === "cloud") return connectStatus(raw) ?? await cloudConnections(database.database, raw, credentials) ?? brainSync(database.database, raw);
       // Only a phone kind link, confirmed with its six digits, pairs the team cloud.
@@ -390,10 +393,10 @@ export const startBrowserServer = async (projection: ProductProjection, database
         if (paired.status === 200) noteCloudPaired(database.database, pairedDeviceName(database.database, deviceId) ?? "A phone");
         return paired;
       }
-      if (!phoneAllows(raw)) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
+      if (!phoneAllows(raw) && !(linked && linkSeatChange(raw))) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
       const sent = JSON.parse(raw) as { actionId: string; input: { askId?: unknown } & Readonly<Record<string, unknown>> };
       if (sent.actionId === "remote_change.read") return remoteChangeAnswer(sent.input.askId, deviceId);
-      if (phoneAsksChange(raw) || sent.actionId === "memory.change" && loosensMemoryMode(database.database, sent.input)) return await commands.askRemoteChange(raw, pairedDeviceName(database.database, deviceId) ?? "A paired device", deviceId);
+      if (phoneAsksChange(raw) || linkSeatChange(raw) || sent.actionId === "memory.change" && loosensMemoryMode(database.database, sent.input)) return await change("A paired device");
       if (phoneAnswersOneCall(raw)) return await commands.executeEnvelope(raw, "desktop-window", { kind: "local-control", window: true });
       phoneSurface ??= presentation.register();
       return await commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: phoneSurface.surfaceSessionId, generation: phoneSurface.generation, identity: phoneSurface.surfaceSessionId }) ?? { status: 404, body: JSON.stringify({ error: "not_found" }) };

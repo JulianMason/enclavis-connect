@@ -93,7 +93,7 @@ export type PhoneStatus = { readonly relayUrl?: string; readonly phone: boolean;
 /** The team cloud a browser offered, or the one this Mac trusts, with the member keys that wait for a press. */
 export type TeamStatus = { readonly state: "offer"; readonly teamName: string; readonly fingerprint: string; readonly memberName: string }
   | { readonly state: "trusted"; readonly teamName: string; readonly fingerprint: string; readonly updatedAt: string; readonly stale: boolean; readonly waiting: readonly { readonly keyId: string; readonly name: string; readonly label: string }[] };
-export type PhoneChange = { readonly op: "on" | "off" | "pair" | "cancel" } | { readonly op: "team"; readonly team: "trust" | "untrust" } | { readonly op: "team"; readonly team: "allow"; readonly keyId: string } | { readonly op: "confirm"; readonly code: string } | { readonly op: "remove"; readonly deviceId: string } | { readonly op: "relay"; readonly url: string };
+export type PhoneChange = { readonly op: "on" | "off" | "pair" | "cancel" } | { readonly op: "pair"; readonly enclavis: true } | { readonly op: "team"; readonly team: "trust" | "untrust" } | { readonly op: "team"; readonly team: "allow"; readonly keyId: string } | { readonly op: "confirm"; readonly code: string } | { readonly op: "remove"; readonly deviceId: string } | { readonly op: "relay"; readonly url: string };
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 
 /* Each held removal has one toast with its Undo, for as long as its window

@@ -29,7 +29,7 @@ const routes: Record<string, { readonly operation: string; readonly path: ReachA
   "devices.remove": { operation: "commit", path: "/devices/remove", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
   "devices.reach": { operation: "commit", path: "/devices/reach", valid: (input) => keys(input, ["deviceId", "reach"]) && text(input.deviceId, 64) && (input.reach === "reads" || input.reach === "full") },
   "devices.rotate": { operation: "commit", path: "/devices/rotate", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
-  "devices.phone": { operation: "commit", path: "/devices/phone", valid: (input) => keys(input, ["op", "code", "name"], ["op"]) && ["on", "off", "pair", "confirm", "cancel", "awake-on", "awake-off"].includes(String(input.op)) && (input.op === "confirm" ? isWireText(input.code) && /^\d{6}$/.test(input.code) : input.code === undefined) && (input.name === undefined || input.op === "pair" && name(input.name)) },
+  "devices.phone": { operation: "commit", path: "/devices/phone", valid: (input) => keys(input, ["op", "code", "name", "enclavis"], ["op"]) && ["on", "off", "pair", "confirm", "cancel", "awake-on", "awake-off"].includes(String(input.op)) && (input.op === "confirm" ? isWireText(input.code) && /^\d{6}$/.test(input.code) : input.code === undefined) && (input.name === undefined || input.op === "pair" && name(input.name)) && (input.enclavis === undefined || input.op === "pair" && input.enclavis === true) },
   "devices.team": { operation: "commit", path: "/devices/team", valid: (input) => keys(input, ["op", "keyId"], ["op"]) && ["trust", "untrust", "allow"].includes(String(input.op)) && (input.op === "allow" ? text(input.keyId, 64) : input.keyId === undefined) },
   "devices.runner": { operation: "query", path: "/devices/runner", valid: (input) => keys(input, []) },
   "devices.runner_repair": { operation: "commit", path: "/devices/runner-repair", valid: (input) => keys(input, []) },
@@ -58,13 +58,13 @@ const answer = (value: unknown): CommandResponse => ({ status: 200, body: JSON.s
 const refused = (message: string): CommandResponse => ({ status: 422, body: JSON.stringify({ error: "reach_refused", message }) });
 const gone = (): CommandResponse => ({ status: 404, body: JSON.stringify({ error: "not_found", message: "That device is not paired." }) });
 
-/** The phone remote switch, and pairing a phone: the QR link it scans, then the code it shows, typed here. With no name given, the phone's own name stands. */
+/** The phone remote switch, and pairing a phone: the QR link it scans, then the code it shows, typed here. With no name given, the phone's own name stands. Link Enclavis pairs with `enclavis`, so that phone is the Enclavis web link. */
 const phone = async (link: MacLink, input: WireObject): Promise<unknown> => {
   if (input.op === "on" || input.op === "off") { link.setPhone(input.op === "on"); return { schema: "PairedDevicesV1", ...link.status() }; }
   if (input.op === "awake-on" || input.op === "awake-off") { link.setPhoneAwake(input.op === "awake-on"); return { schema: "PairedDevicesV1", ...link.status() }; }
   if (input.op === "confirm") return { schema: "PhonePairedV1", deviceId: link.confirmPhone(String(input.code)) };
   if (input.op === "cancel") { link.cancelPhone(); return { schema: "PairedDevicesV1", ...link.status() }; }
-  const { code, expiresAt } = await link.pair(input.name === undefined ? undefined : String(input.name).trim(), undefined, "phone");
+  const { code, expiresAt } = await link.pair(input.name === undefined ? undefined : String(input.name).trim(), undefined, "phone", input.enclavis === true);
   const address = await link.address();
   if (address === undefined) throw new Error("Set a relay first.");
   const { relay, route, key } = JSON.parse(Buffer.from(address, "base64url").toString("utf8")) as { relay: string; route: string; key: string };

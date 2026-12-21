@@ -3,11 +3,13 @@
  * deviceAsk). Connect names the change in its own words from what the device sent, and the window
  * shows who asked. Nothing runs before the owner's yes. On Approve Connect runs exactly that change as
  * the window, once; choosing a model is a prepare and then its commit. Activity says which device asked
- * and who approved or declined it: the window, or a paired phone.
+ * and who approved or declined it: the window, or a paired phone. The Enclavis web link's change runs with no
+ * ask (command-dispatcher.ts linkedChange), and Activity says it came over the link.
  */
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { EMPTY_AGENTS } from "../../contracts/empty.js";
+import { projectNameOf, sessionScope } from "../agents/memory-project.js";
 import { cloudConnectionOf } from "../credentials/cloud-lease.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
@@ -30,6 +32,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "memory.change": "Change Brain's mode",
   "devices.pair_computer": "Pair your cloud computer",
 };
+const MEMORY_LABELS: Readonly<Record<string, string>> = { source: "Change what Brain learns from", import: "Import a session", sessions: "Change what Brain reads", backfill_start: "Learn from past sessions", backfill_resume: "Learn from past sessions" };
 const body = (answer: CommandResponse): Record<string, unknown> => { try { return JSON.parse(answer.body) as Record<string, unknown>; } catch { return {}; } };
 
 export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow): ProgramSetup<Named, RemoteChangeV1> => {
@@ -58,6 +61,11 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
       const back = typeof input.back === "number" ? `, ${input.back} days back` : "";
       return input.enabled === false ? `Stop Brain learning from ${label}` : `Let Brain learn from ${label}${back}${input.filters === undefined ? "" : ", with new filters"}`;
     }
+    // Only the Enclavis web link sends these (phone-actions.ts linkSeatChange), and they run with no ask.
+    const project = projectNameOf(database, sessionScope(String(input.project)) ?? String(input.project));
+    if (actionId === "memory.change" && input.op === "import") return `Import the ${String(input.from)} session ${String(input.session)} into ${String(input.to)} in ${project}`;
+    if (actionId === "memory.change" && input.op === "sessions") return `${input.enabled === true ? "Let" : "Stop letting"} Brain read the sessions in ${project}`;
+    if (actionId === "memory.change" && (input.op === "backfill_start" || input.op === "backfill_resume")) return `${input.op === "backfill_start" ? "Start" : "Resume"} learning from past sessions`;
     if (actionId === "memory.change") {
       const mode = ({ on: "On", learn_only: "Learn only" } as Readonly<Record<string, string>>)[String(input.mode)];
       return input.op === "mode" && typeof input.agentId === "string" && mode !== undefined ? `Set Brain for ${agentLabelFor(EMPTY_AGENTS, input.agentId)} to ${mode}` : { refused: "Name an agent and a looser Brain mode." };
@@ -78,7 +86,7 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
     name: async (asked) => {
       const line = await words(asked);
       if (typeof line !== "string") return line;
-      const label = asked.actionId === "memory.change" && asked.input.op === "source" ? "Change what Brain learns from" : LABELS[asked.actionId] ?? asked.actionId;
+      const label = asked.actionId === "memory.change" ? MEMORY_LABELS[String(asked.input.op)] ?? LABELS[asked.actionId]! : LABELS[asked.actionId] ?? asked.actionId;
       return { digest: createHash("sha256").update(JSON.stringify([asked.actionId, asked.operation, asked.input])).digest("hex"), lines: [line], asked, label };
     },
     async run(plan, by) {

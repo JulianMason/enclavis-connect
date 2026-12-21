@@ -12,7 +12,7 @@ import WebSocket, { type RawData } from "ws";
 import type { GrantRegister } from "../agents/grants.js";
 import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
-import { addPairedDevice, listPairedDevices, pairedDeviceByKey, pairedDeviceKind, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceKind, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
+import { addPairedDevice, listPairedDevices, markEnclavisLink, pairedDeviceByKey, pairedDeviceKind, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceKind, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
 import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { forgetCloudConnections } from "../control/cloud-connections.js";
@@ -60,8 +60,8 @@ export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly
 export interface MacLink {
   status(): MacLinkStatus;
   setRelay(url: string | undefined): Promise<void>;
-  /** A new one time code. It replaces any code still open. A role makes the device a team member with that role. */
-  pair(name: string | undefined, role?: TeamRole, kind?: DeviceKind): Promise<{ readonly code: string; readonly expiresAt: string }>;
+  /** A new one time code. It replaces any code still open. A role makes the device a team member with that role. A phone paired with `enclavis` is the Enclavis web link. */
+  pair(name: string | undefined, role?: TeamRole, kind?: DeviceKind, enclavis?: boolean): Promise<{ readonly code: string; readonly expiresAt: string }>;
   /** Turns the phone remote on or off. Off ends every phone link at once, saying phone_remote_off first. */
   setPhone(on: boolean): void;
   /** Keeps this Mac awake on power for a paired phone while the remote is on, or lets it sleep as usual. */
@@ -213,7 +213,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   let listener: { readonly stop: () => void; listening: boolean } | undefined;
   let pairing: { readonly stop: () => void; readonly until: number; readonly kind: DeviceKind } | undefined;
   // A phone that finished the pairing handshake, held until the owner types the code it shows.
-  let waiting: { readonly name: string; readonly key: string; readonly passkey: PhonePasskeyV1 | undefined; readonly code: string; readonly route: string; readonly until: number; readonly told: SealedLink; readonly timer: NodeJS.Timeout; wrong: number } | undefined;
+  let waiting: { readonly name: string; readonly key: string; readonly enclavis: boolean; readonly passkey: PhonePasskeyV1 | undefined; readonly code: string; readonly route: string; readonly until: number; readonly told: SealedLink; readonly timer: NodeJS.Timeout; wrong: number } | undefined;
   let closed = false;
 
   const identity = (): { key_locator: string; relay_url: string | null } | undefined =>
@@ -624,7 +624,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
 
   const dropWaiting = (): void => { const held = waiting; waiting = undefined; if (held !== undefined) { clearTimeout(held.timer); held.told.end(); } };
   /** One pairing path: a new device, with a team role when given, a phone that then waits for the owner, or the device being rekeyed, which keeps its role. */
-  const openCode = async (name: string | undefined, role: TeamRole | undefined, rekeying: string | undefined, kind: DeviceKind = "device"): Promise<{ readonly code: string; readonly expiresAt: string }> => {
+  const openCode = async (name: string | undefined, role: TeamRole | undefined, rekeying: string | undefined, kind: DeviceKind = "device", enclavis = false): Promise<{ readonly code: string; readonly expiresAt: string }> => {
     const url = identity()?.relay_url;
     if (url === undefined || url === null) throw new Error("Set the relay this Mac listens on first.");
     if (kind === "phone" && options.phone?.on() !== true) throw new Error("Turn the phone remote on first.");
@@ -642,7 +642,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       // A code is used once, tried at most once a second, and ends after three wrong tries.
       if (used || Date.now() - lastTry < oneTryEveryMs || Date.now() > until) return;
       lastTry = Date.now();
-      void answerPairing(url, channel, psk, name, role, rekeying, kind, until, () => {
+      void answerPairing(url, channel, psk, name, role, rekeying, kind, enclavis, until, () => {
         failures += 1;
         if (pairing === mine && failures >= failuresEndCode) endPairing();
       }, () => {
@@ -664,7 +664,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     return { code: showCode(code), expiresAt: new Date(until).toISOString() };
   };
 
-  const answerPairing = async (url: string, channel: string, psk: Buffer, name: string | undefined, role: TeamRole | undefined, rekeying: string | undefined, kind: DeviceKind, until: number, failed: () => void, paired: () => void): Promise<void> => {
+  const answerPairing = async (url: string, channel: string, psk: Buffer, name: string | undefined, role: TeamRole | undefined, rekeying: string | undefined, kind: DeviceKind, enclavis: boolean, until: number, failed: () => void, paired: () => void): Promise<void> => {
     let opened: Awaited<ReturnType<typeof openRelay>>;
     try { opened = await openRelay(url, { type: "accept", channel }, "connected"); } catch { return; }
     const { socket } = opened;
@@ -691,7 +691,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         // The passkey came inside the sealed handshake. A key that is not COSE P-256 is not kept, and that phone cannot give the re-check.
         const { id, publicKey } = offered.passkey ?? {};
         const passkey = typeof id === "string" && /^[A-Za-z0-9_-]{1,1366}$/.test(id) && typeof publicKey === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(publicKey) && coseP256(Buffer.from(publicKey, "base64url")) !== undefined ? { credentialId: id, publicKey } : undefined;
-        waiting = { name: name ?? plain(offered.name) ?? "Phone", key, passkey, code: phoneMatchingCode(finished.handshakeHash), route: own.route, until, told, timer: setTimeout(dropWaiting, Math.max(0, until - Date.now())), wrong: 0 };
+        waiting = { name: name ?? plain(offered.name) ?? "Phone", key, enclavis, passkey, code: phoneMatchingCode(finished.handshakeHash), route: own.route, until, told, timer: setTimeout(dropWaiting, Math.max(0, until - Date.now())), wrong: 0 };
         log({ event: "reach_phone_waiting" });
         return;
       }
@@ -718,7 +718,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       dropWaiting();
       await startListening();
     },
-    pair: (name, role, kind) => openCode(name, role, undefined, kind),
+    pair: (name, role, kind, enclavis) => openCode(name, role, undefined, kind, enclavis),
     setPhone: (on) => {
       if (options.phone === undefined) throw new Error("This Connect has no phone remote.");
       options.phone.set(on);
@@ -743,6 +743,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       // A refused pairing ends the waiting link, so the phone stops waiting for Connect.
       try { deviceId = addPairedDevice(database, held.name, held.key, at, undefined, "phone"); } catch (error) { held.told.end(); throw error; }
       if (held.passkey !== undefined) savePhonePasskey(database, deviceId, held.passkey, at);
+      if (held.enclavis) markEnclavisLink(database, deviceId, at);
       held.told.send(Frame.Hello, 0, Buffer.from(JSON.stringify({ deviceId, route: held.route })));
       held.told.end();
       log({ event: "reach_device_paired" });

@@ -131,7 +131,7 @@ pub(crate) fn link() {
         let read = action("devices.read", "query", serde_json::json!({}))?;
         if read.get("relayUrl").and_then(serde_json::Value::as_str).is_none() { action("devices.relay", "commit", serde_json::json!({ "url": RELAY }))?; }
         if read.get("phone").and_then(serde_json::Value::as_bool) != Some(true) { action("devices.phone", "commit", serde_json::json!({ "op": "on" }))?; }
-        let pair = action("devices.phone", "commit", serde_json::json!({ "op": "pair" }))?;
+        let pair = action("devices.phone", "commit", serde_json::json!({ "op": "pair", "enclavis": true }))?;
         let link = pair.get("link").and_then(serde_json::Value::as_str).ok_or("Connect gave no pairing link")?;
         Ok::<_, String>(format!("{origin}/settings/connections#connect-link={}", component(link)))
     })();

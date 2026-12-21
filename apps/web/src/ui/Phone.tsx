@@ -20,12 +20,12 @@ const ENCLAVIS_LINK = "https://app.enclavis.io/#connect-link=";
 const WEB = "Enclavis web";
 const LINK_SAY = "Opens Enclavis in your browser and links this computer.";
 
-/** A one time pairing link. The press that asks for it is the owner's yes: it sets the relay if none is set and turns the phone remote on. */
-const newPairing = async (holds: Holds) => {
+/** A one time pairing link. The press that asks for it is the owner's yes: it sets the relay if none is set and turns the phone remote on. A Link Enclavis press marks it as the Enclavis web link. */
+const newPairing = async (holds: Holds, enclavis = false) => {
   const status = await holds.phones();
   if (!status.relayUrl) await holds.changePhone({ op: "relay", url: RELAY });
   if (!status.phone) await holds.changePhone({ op: "on" });
-  return holds.changePhone({ op: "pair" });
+  return holds.changePhone(enclavis ? { op: "pair", enclavis: true } : { op: "pair" });
 };
 
 /** The phone remote and the devices still paired with it, read once each time a page opens, and again after a change. */
@@ -212,7 +212,7 @@ function useLinkEnclavis(reread: () => void): { press: () => void; working: bool
     if (!holds) return;
     setRefused(undefined);
     try {
-      const { link } = await newPairing(holds);
+      const { link } = await newPairing(holds, true);
       if (!link) throw new Error("Connect gave no pairing link. Try again.");
       await holds.openPage(ENCLAVIS_LINK + encodeURIComponent(link))
         .catch(async (error: unknown) => { await holds.changePhone({ op: "cancel" }).catch(() => undefined); throw error; });

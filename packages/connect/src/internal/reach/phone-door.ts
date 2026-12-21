@@ -51,10 +51,10 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
 
   /**
    * A Connect control envelope from the phone, from its own list or a reply to a waiting ask. A yes
-   * the window would ask Touch ID for, and every yes to a harness's own ask, needs a fresh passkey
-   * answer first; the action itself never sees it.
+   * the window would ask Touch ID or the owner's press for needs a fresh passkey answer first, and a
+   * harness's own ask is no different; the action itself never sees it.
    */
-  const control = async (deviceId: string, body: Buffer, sent: WireItem, harnessAsk = false): Promise<{ readonly status: number; readonly body: string }> => {
+  const control = async (deviceId: string, body: Buffer, sent: WireItem): Promise<{ readonly status: number; readonly body: string }> => {
     const input = (typeof sent.input === "object" && sent.input !== null ? sent.input : {}) as { invocationId?: unknown; continuationId?: unknown; decision?: unknown };
     const actionId = String(sent.actionId ?? "").slice(0, 100);
     const invocationId = typeof input.invocationId === "string" ? input.invocationId.slice(0, 64) : "";
@@ -62,7 +62,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
     const action = { deviceId, operation: `control:${actionId}${sent.presence === undefined ? "" : " with passkey"}`, target: invocationId === "" ? actionId : `${actionId} ${invocationId}`, body };
     const answered = (status: number, value: unknown): { readonly status: number; readonly body: string } => { recordPhoneAction(database, action, "answered", status); return { status, body: JSON.stringify(value) }; };
     recordPhoneAction(database, action, "asked");
-    if (actionId === "invocations.resume" && input.decision === "approve" && (harnessAsk || options.presence.needed(invocationId))) {
+    if (actionId === "invocations.resume" && input.decision === "approve" && options.presence.needed(invocationId)) {
       if (sent.presence === undefined) {
         const asked = options.presence.ask(deviceId, invocationId, continuationId);
         if (asked === undefined) return answered(403, { error: { code: "phone_passkey_missing", message: "This phone has no passkey on this Mac. Pair it again." } });
@@ -89,7 +89,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
     const title = driver === undefined ? undefined : (await withinBound(signal, (bounded) => driver.session(wireId, bounded)))?.title;
     return typeof title === "string" ? title : undefined;
   };
-  const waiting = createWaitingDriver(database, allProjects, (deviceId, envelope, harnessAsk) => control(deviceId, Buffer.from(JSON.stringify(envelope)), envelope, harnessAsk), sessionName);
+  const waiting = createWaitingDriver(database, allProjects, (deviceId, envelope) => control(deviceId, Buffer.from(JSON.stringify(envelope)), envelope), sessionName);
   const wire = createPhoneWire({ database, presence: options.presence, drivers: [...harnesses, waiting, createProgramDriver(database, options.presence)] });
   // A program's ask says a phone may answer it while the remote is on and a phone with its passkey is paired.
   watchPhone(() => phoneCanAnswer(database));

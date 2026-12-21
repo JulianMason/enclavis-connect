@@ -96,6 +96,14 @@ const notePhone = (db: DatabaseSync, label: "Paired a phone" | "Removed a phone"
 export const CLOUD_PAIRED = "Paired Enclavis team cloud";
 export const noteCloudPaired = (db: DatabaseSync, phone: string): void => { notePhone(db, CLOUD_PAIRED, phone, new Date().toISOString()); projectionChanged(db); };
 
+/* The Enclavis web link is the phone a Link Enclavis press paired: the press marks its pairing, and the owner's six digits mark the phone, in a row Activity does not show. Never the name, which the phone offers. */
+export const markEnclavisLink = (db: DatabaseSync, deviceId: string, at: string): void => {
+  db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('device', 'enclavis_link', ?, 'person', NULL, ?)").run(JSON.stringify(deviceId), at);
+};
+/** Whether this live phone is the Enclavis web link. A link paired again later by an ordinary pairing is not. */
+export const linkedToEnclavis = (db: DatabaseSync, deviceId: string): boolean =>
+  db.prepare("SELECT 1 FROM paired_devices d JOIN trust_changes t ON t.scope = 'device' AND t.key = 'enclavis_link' AND t.value_json = json_quote(d.device_id) AND t.at >= d.paired_at WHERE d.device_id = ? AND d.kind = 'phone' AND d.removed_at IS NULL").get(deviceId) !== undefined;
+
 /**
  * A key paired once comes back when a browser links again with its stable key. A live row of the same kind answers as it is,
  * with its reach and grants kept. A removed row pairs afresh under its own device_id, so its history stays linked, with

@@ -10131,7 +10131,7 @@
         },
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Reach",
-        "x-connect-window-only": "Always. A paired phone may ask for it: a new key becomes the owner's ask, and remote_change.read answers the ComputerPairingV1 once approved. The key of the cloud computer paired now answers at once."
+        "x-connect-window-only": "Always. A paired phone may ask for it: a new key becomes the owner's ask, and remote_change.read answers the ComputerPairingV1 once approved. The key of the cloud computer paired now answers at once, and so does a new key over the Enclavis web link."
       },
       "devices.rename.commit": {
         "type": "object",
@@ -10381,6 +10381,10 @@
                     "minLength": 1,
                     "maxLength": 80,
                     "description": "What the phone is called here. When left out, the name the phone offers, else Phone."
+                  },
+                  "enclavis": {
+                    "const": true,
+                    "description": "Link Enclavis: the phone this pairs is the Enclavis web link, whose changes run with no ask in the window."
                   }
                 }
               },

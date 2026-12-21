@@ -17,8 +17,8 @@ import { askWants, HARNESS_TOOL_SCHEMA } from "../agents/harness-tool-gate.js";
 import { listWaitingItems, waitingReply } from "../control/waiting-items.js";
 import { PhoneRefusal, type PhoneDriver, type WireItem } from "./phone-wire.js";
 
-/** The door's control path: the passkey check, then the control action. A yes to a harness's own ask always needs the passkey, as any harness permission from the phone does. */
-export type PhoneResume = (deviceId: string, envelope: WireItem, harnessAsk: boolean) => Promise<{ readonly status: number; readonly body: string }>;
+/** The door's control path: the passkey check, then the control action. A yes to a harness's own ask needs the passkey only when the window would ask for Touch ID or the owner's press. */
+export type PhoneResume = (deviceId: string, envelope: WireItem) => Promise<{ readonly status: number; readonly body: string }>;
 /** The name of a harness session the phone lists, by its wire id, when a harness on this Mac knows it. */
 export type PhoneSessionName = (wireId: string, signal: AbortSignal) => Promise<string | undefined>;
 
@@ -148,7 +148,7 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
       if ("refused" in envelope) throw new PhoneRefusal(409, "phone_not_waiting", envelope.refused === "not_waiting" ? "That ask no longer waits. It was answered or went back to the harness." : "That answer is not offered for this ask.");
       let assertion: unknown;
       if (presence !== undefined) { try { assertion = JSON.parse(Buffer.from(presence, "base64url").toString("utf8")); } catch { assertion = null; } }
-      const answered = await resume(deviceId, { ...envelope, ...(assertion === undefined ? {} : { presence: assertion }) }, shown.item.kind === "harness_ask");
+      const answered = await resume(deviceId, { ...envelope, ...(assertion === undefined ? {} : { presence: assertion }) });
       if (answered.status >= 200 && answered.status < 300) return [204];
       let value: unknown;
       try { value = JSON.parse(answered.body); } catch { value = { error: { code: "control_failed", message: "Connect could not do that." } }; }
