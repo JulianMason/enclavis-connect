@@ -10,7 +10,7 @@ import { journeyModel, useDelegation } from "./delegation.mjs";
 export const repo = realpathSync(join(dirname(new URL(import.meta.url).pathname), "..", ".."));
 const artifacts = join(repo, "artifacts");
 const sidecarBuild = join(artifacts, "connectd-macos-arm64");
-const reserved = new Set([4180, 4193, 4792, 8741, 8795, 8798, 9334, 11434, 47990, 55432, 55440, 54838, 47411, 47412]);
+const reserved = new Set([3874, 4180, 4193, 4792, 8741, 8795, 8798, 9334, 11434, 47990, 49374, 55432, 55440, 54838, 47411, 47412, 56571]);
 
 export const freePort = () => new Promise((resolve, reject) => {
   const server = createServer();

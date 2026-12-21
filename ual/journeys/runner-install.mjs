@@ -247,7 +247,7 @@ export const steps = [
     },
   },
   {
-    user: "The companion menu, with the presence-stub desktop build. The runner stops and its link is taken away; the pin file is gone. Connect restarts and the app starts with no arguments, as at login. A stub press on the computer row. Then a pin for a newer runner is written and the row is pressed again.",
+    user: "The companion menu, with the presence-stub desktop build. The runner stops and its link is taken away; the pin file is gone. Connect restarts and the app starts with --companion and no web, so it runs in the menu bar only. A stub press on the computer row. Then a pin for a newer runner is written and the row is pressed again.",
     see: `The first press makes the row say "${notAvailable}" with no download. The second downloads once, links ~/.local/bin/enclavis to the newer runner and the row says Computer ready.`,
     run: async (ctx, state) => {
       if (!existsSync(desktop)) { const skipped = ctx.save("companion-not-run.txt", "The presence-stub desktop build is missing, so the companion path was not run. Build it with cargo build --features presence-stub in apps/desktop/src-tauri.\n"); fail("The presence-stub desktop build is missing.", skipped); }
@@ -262,7 +262,7 @@ export const steps = [
       chmodSync(state.window, 0o755);
       await ctx.start();
       const companion = join(ctx.data, "companion.log");
-      const app = ctx.spawn(state.window, [`--c0-data-dir=${ctx.data}`, `--c0-socket=${join(ctx.data, "connectd.sock")}`], { log: join(ctx.dir, "desktop.log") });
+      const app = ctx.spawn(state.window, [`--c0-data-dir=${ctx.data}`, `--c0-socket=${join(ctx.data, "connectd.sock")}`, "--companion"], { log: join(ctx.dir, "desktop.log") });
       const ended = new Promise((done) => app.once("exit", done));
       const menu = (from, words, ms = 60_000) => until(() => read(companion).slice(from).match(/menu: .*/g)?.find((line) => line.includes(words)), ms);
       const press = () => writeFileSync(join(ctx.data, "companion-stub-press"), "companion-computer\n", { flag: "a" });
