@@ -2,8 +2,9 @@
  * The local Enclavis runner, reached over the sealed link. Connect finds the runner's installed
  * command and home, checks that it answers as a runner before it sends any pass,
  * and holds one runner session for every device, in memory only: never on disk, in a log or in a
- * record. Each WebSocket gets a fresh ticket from that session. A device reaches the runner's /ws,
- * its public description and its two byte routes, attachment upload and asset read, and nothing else.
+ * record. Each WebSocket gets a fresh ticket from that session. A device reaches the runner's /ws, its
+ * live browser stream, its public description and its byte routes (attachment upload, asset read, and
+ * the browser stream's download and upload), and nothing else.
  */
 import { execFile } from "node:child_process";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -36,12 +37,17 @@ export const runnerBytesCap = 25 * 1024 * 1024;
 const token = "[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+";
 const uploadPath = new RegExp(`^/api/attachments/upload/${token}$`);
 const assetPath = new RegExp(`^/api/assets/${token}/[^/]+$`);
+// The browser stream's byte routes carry no signed token, so Connect adds its own ticket to each.
+const previewPrefix = "/api/preview-stream/";
+const previewUpload = `${previewPrefix}upload`;
+const previewDownload = `${previewPrefix}download`;
 /**
- * The runner's byte routes: true for POST of an attachment upload and GET or HEAD of an asset by
- * its token and name, false for anything else under their prefixes, undefined for any other path.
+ * The runner's byte routes: true for POST of an attachment or browser stream upload, GET or HEAD of an
+ * asset by its token and name, and GET of a browser stream download; false for anything else under
+ * their prefixes, undefined for any other path.
  */
-export const runnerBytesRoute = (method: string, path: string): boolean | undefined => !/^\/api\/(assets|attachments)(\/|$)/.test(path) ? undefined
-  : (method === "POST" && uploadPath.test(path)) || ((method === "GET" || method === "HEAD") && assetPath.test(path));
+export const runnerBytesRoute = (method: string, path: string): boolean | undefined => !/^\/api\/(assets|attachments|preview-stream)(\/|$)/.test(path) ? undefined
+  : (method === "POST" && (uploadPath.test(path) || path === previewUpload)) || ((method === "GET" || method === "HEAD") && assetPath.test(path)) || (method === "GET" && path === previewDownload);
 const bytesAsked = new Set(["content-type", "range", "if-range", "if-none-match", "if-modified-since"]);
 const bytesAnswered = ["content-type", "content-length", "content-range", "etag", "cache-control", "last-modified", "accept-ranges"];
 const tooLarge = JSON.stringify({ error: { message: "That is larger than 25 MB.", code: "too_large", limit: runnerBytesCap } });
@@ -74,6 +80,8 @@ export interface RunnerBridge {
   bytes(method: string, target: URL, asked: Readonly<Record<string, unknown>>, reply: BytesReply, who?: LinkMember): BytesRequest;
   /** Revokes Connect's runner session and closes every runner WebSocket at once. */
   end(): void;
+  /** How many runner WebSockets are open now, and when one last opened or closed. */
+  activity(): { readonly open: number; readonly lastAt?: string };
   /** As end, for Connect's stop: no runner WebSocket after it, and the revoke waits a few seconds at most. */
   close(): Promise<void>;
   /** Whether this Mac's runner answers: ready, installed but not answering, or no command at all. */
@@ -176,6 +184,7 @@ const ticketFor = async (port: number, token: string): Promise<string | 401 | un
 export const createRunnerBridge = (options: { readonly paused: () => boolean; readonly log?: (line: Record<string, string>) => void }): RunnerBridge => {
   const log = options.log ?? ((line) => console.error(JSON.stringify(line)));
   const sockets = new Set<WebSocket>();
+  let lastAt: string | undefined;
   let held: { readonly place: RunnerPlace; readonly token: string; readonly expiresAt: number } | undefined;
   // Each end starts a new generation, so a session or socket made while it ran is not kept.
   let generation = 0;
@@ -223,25 +232,32 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
     });
   };
 
+  /** A fresh WebSocket ticket from Connect's session, made again once when the runner refused the session as stale. */
+  const ticket = async (place: RunnerPlace, port: number): Promise<string | undefined> => {
+    let token = await session(place);
+    let made = token === undefined ? undefined : await ticketFor(port, token);
+    if (made === 401) { token = await session(place, token); made = token === undefined ? undefined : await ticketFor(port, token); }
+    return typeof made === "string" ? made : undefined;
+  };
+
   return {
-    paths: ["/ws"],
+    paths: ["/ws", `${previewPrefix}ws`],
     gets: [describePath],
     open: async (asked, protocols, who) => {
       const mine = generation;
       const place = off() ? undefined : await findRunner();
       const at = place === undefined ? undefined : await running(place);
       if (place === undefined || at === undefined) return undefined;
-      let token = await session(place);
-      let ticket = token === undefined ? undefined : await ticketFor(at.port, token);
-      if (ticket === 401) { token = await session(place, token); ticket = token === undefined ? undefined : await ticketFor(at.port, token); }
-      if (typeof ticket !== "string" || mine !== generation || off()) return undefined;
+      const pass = await ticket(place, at.port);
+      if (pass === undefined || mine !== generation || off()) return undefined;
       // The ticket is Connect's own: set replaces every one the device put in its path.
       const query = new URLSearchParams(asked.search);
-      query.set("wsTicket", ticket);
+      query.set("wsTicket", pass);
       const socket = loopbackSocket(`ws://127.0.0.1:${at.port}${asked.pathname}?${query}`, protocols, memberHeaders(who));
       sockets.add(socket);
+      lastAt = new Date().toISOString();
       socket.on("error", () => undefined);
-      socket.on("close", () => sockets.delete(socket));
+      socket.on("close", () => { sockets.delete(socket); lastAt = new Date().toISOString(); });
       return socket;
     },
     get: async () => {
@@ -250,18 +266,21 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       return at === undefined ? { status: 502, body: notRunning } : { status: 200, body: at.described };
     },
     bytes: (method, target, asked, reply, who) => {
-      const route = method === "POST" ? "upload" : "asset";
+      const mine = generation;
+      const posting = method === "POST";
+      const preview = target.pathname.startsWith(previewPrefix);
+      const route = preview ? (posting ? "preview_upload" : "preview_download") : posting ? "upload" : "asset";
       const answered = (status: number): void => log({ event: "runner_bytes", route, status: String(status) });
       const json = (status: number, body: string): void => { answered(status); reply.head(status, { "content-type": "application/json" }); reply.body(Buffer.from(body), () => undefined); reply.end(); };
       const headers: Record<string, string> = {};
       for (const [name, value] of Object.entries(asked)) if (bytesAsked.has(name.toLowerCase()) && typeof value === "string") headers[name.toLowerCase()] = value;
       const length = Object.entries(asked).find(([name]) => name.toLowerCase() === "content-length")?.[1];
-      const declared = route === "upload" && typeof length === "string" && /^\d{1,12}$/.test(length) ? Number(length) : route === "upload" ? undefined : 0;
+      const declared = posting && typeof length === "string" && /^\d{1,12}$/.test(length) ? Number(length) : posting ? undefined : 0;
       const ignored: BytesRequest = { write: () => undefined, end: () => undefined, destroy: () => undefined };
       // Refused before the runner is reached, so not one byte of a body too large is passed on.
       if (declared === undefined) { json(411, lengthRequired); return ignored; }
       if (declared > runnerBytesCap) { json(413, tooLarge); return ignored; }
-      if (route === "upload") headers["content-length"] = String(declared);
+      if (posting) headers["content-length"] = String(declared);
       Object.assign(headers, memberHeaders(who));
       let done = false;
       let headed = false;
@@ -277,7 +296,17 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
         const at = place === undefined ? undefined : await running(place);
         if (done) return;
         if (at === undefined || off()) { refuse(502, notRunning); return; }
-        const forwarded = out = httpRequest({ host: "127.0.0.1", port: at.port, method, path: `${target.pathname}${target.search}`, headers }, (response) => {
+        let search = target.search;
+        if (preview) {
+          const pass = await ticket(place!, at.port);
+          if (done) return;
+          if (pass === undefined || mine !== generation || off()) { refuse(502, notRunning); return; }
+          // As for a WebSocket, the ticket is Connect's own and replaces any the device sent.
+          const query = new URLSearchParams(target.search);
+          query.set("wsTicket", pass);
+          search = `?${query}`;
+        }
+        const forwarded = out = httpRequest({ host: "127.0.0.1", port: at.port, method, path: `${target.pathname}${search}`, headers }, (response) => {
           const size = Number(response.headers["content-length"] ?? 0);
           if (done) { response.destroy(); return; }
           if (size > runnerBytesCap) { refuse(502, tooLarge); return; }
@@ -317,6 +346,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       };
     },
     end: () => void end(),
+    activity: () => ({ open: sockets.size, ...(lastAt === undefined ? {} : { lastAt }) }),
     state,
     installOnce: async () => {
       const now = await state();
