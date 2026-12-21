@@ -18,20 +18,20 @@ import { fail } from "../lib/scratch.mjs";
 export const title = "Mac reach from a cloud guest";
 export const needs = [];
 
-const GUEST = "Cloud computer";
-const PORT = 8751;
-const DATA = "/workspace/.enclavis-connect-mac";
+export const GUEST = "Cloud computer";
+export const PORT = 8751;
+export const DATA = "/workspace/.enclavis-connect-mac";
 const PAGE = "https://example.com";
 // debian:bookworm-slim for linux/amd64, by digest, so the run never retags the local image.
-const DEBIAN = "debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b";
+export const DEBIAN = "debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b";
 // The public key in Browse's own manifest (anomalyco/browse public/manifest.json). With it Chrome gives the
 // unpacked extension the ID Browse's relay trusts, so it stands in for the store copy a member installs.
 const BROWSE_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjWdgsBDUPCHO2u5bq3/Us1sLm+kiehLZBL0HIu3stwivGW+bgCDsD8KAEMFJcY04u3iudffTeEGdEe8pQfL7BSNRvyslszmvJrsoP7bVUKXrnRTw3CUsRjnwbqMoMElwegiCFUXPnqQ9ZeA2NGEhmWMyDXqqZxOo0z2q66GTgz9McbXOBK2QXYBPjUWxud814wSrE1lIQ2G58nQVeZenI3/PXZ4f1SACn6SdkiCR44NZwz89I1ISxftongLDED/1dlnivqJBzAtN1s2i+jWplLtOmLJJkh1LQ2jP3gWvYY1zT2RHJIw874SSrrhFt4Hguvo/L0Ge7ixvGp5tDAP2wwIDAQAB";
 const UNPACKED_ID = "afeafocngkodbmaipcngoamamfmekgfo";
 const EXTENSION = "https://anoma.ly/release/browse/extension/stable/chromium";
-const docker = ["/opt/homebrew/bin/docker", "/usr/local/bin/docker"].find(existsSync);
+export const docker = ["/opt/homebrew/bin/docker", "/usr/local/bin/docker"].find(existsSync);
 // Docker reads its own context from the person's ~/.docker, so only docker gets the real home.
-const dockerEnv = { HOME: homedir(), PATH: `${docker ? dirname(docker) : "/usr/local/bin"}:/usr/local/bin:/usr/bin:/bin` };
+export const dockerEnv = { HOME: homedir(), PATH: `${docker ? dirname(docker) : "/usr/local/bin"}:/usr/local/bin:/usr/bin:/bin` };
 // Chrome 137 and later ignore --load-extension. Chrome for Testing still loads one.
 const chromium = () => {
   if (process.env.UAL_CHROMIUM) return process.env.UAL_CHROMIUM;
@@ -43,7 +43,7 @@ const browseEnv = (ctx) => ({ PATH: "/usr/bin:/bin", HOME: ctx.home, OPENCODE_BR
 const browse = (ctx) => join(ctx.data, "browser/browse");
 
 /** Runs a program to its end, with a time limit, and returns what it said. */
-const run = (command, args, env, timeoutMs = 180_000) => new Promise((resolve) => {
+export const run = (command, args, env, timeoutMs = 180_000) => new Promise((resolve) => {
   const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
   let out = ""; let err = "";
   child.stdout.on("data", (chunk) => { out += chunk; });
@@ -55,7 +55,7 @@ const run = (command, args, env, timeoutMs = 180_000) => new Promise((resolve) =
 
 // One MCP request from the guest, the way Codex makes it: initialize, then the call, on 127.0.0.1 with the bearer.
 // node:http, since the packaged connectd runs scripts with no WebAssembly, which fetch needs.
-const guestClient = `
+export const guestClient = `
 import { request as post } from "node:http";
 const asked = JSON.parse(process.argv[2]);
 let session;
@@ -85,7 +85,7 @@ console.log(JSON.stringify({ step: asked.method, ...answer, totalMs: Date.now() 
 `;
 
 /** One MCP request typed in the guest. Saves what it said and returns the parsed answer. */
-const guest = async (ctx, state, name, request) => {
+export const guest = async (ctx, state, name, request) => {
   const script = `ENCLAVIS_MAC_TOKEN=$(cat ${DATA}/mac-token) exec ${state.install}/connectd node-package /guest/mac-mcp.mjs "$1"`;
   const done = await run(docker, ["exec", state.container, "sh", "-c", script, "sh", JSON.stringify(request)], dockerEnv);
   const path = ctx.save(`guest-${name}.txt`, `guest$ ${script.replace('"$1"', `'${JSON.stringify(request)}'`)}\nexit ${done.code}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
@@ -94,13 +94,13 @@ const guest = async (ctx, state, name, request) => {
   return { said, path, text: JSON.stringify(said.body) };
 };
 /** The pages open in the member's browser. */
-const tabs = async (state) => (await (await fetch(`http://127.0.0.1:${state.devtools}/json/list`)).json()).filter((each) => each.type === "page").map((each) => each.url);
+export const tabs = async (state) => (await (await fetch(`http://127.0.0.1:${state.devtools}/json/list`)).json()).filter((each) => each.type === "page").map((each) => each.url);
 
 /**
  * Browser's navigate from the guest to a page of its own, while the Mac's status is watched. With an
  * ask expected the owner allows it once; with none, any approval that shows is denied and the step fails.
  */
-const navigate = async (ctx, state, step, asks) => {
+export const navigate = async (ctx, state, step, asks) => {
   const url = `${PAGE}/?step=${step}`;
   const asking = guest(ctx, state, `navigate-${step}`, { method: "tools/call", params: { name: "invoke", arguments: { path: state.navigate, input: { url } } } });
   let ended = false; let held; const evidence = [];
