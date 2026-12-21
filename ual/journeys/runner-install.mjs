@@ -1,0 +1,291 @@
+// Runner install: Set up this computer on a Mac with no enclavis command. A scratch Connect, with its own
+// HOME and data folder, takes its runner pin from a file (ENCLAVIS_CONNECT_TEST_RUNNER_PIN), never from the
+// shipped pin. A loopback http server serves stand in runner tarballs and counts every request. The stand in
+// has the runner's layout: enclavis-runner/bin/enclavis is a sh launcher that finds its own folder and runs
+// dist/bin.mjs. Its service install starts a loopback server that answers as a runner does. It never runs
+// launchctl, and no real runner runs. The last step runs the presence-stub desktop build's menu, if built.
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { pause } from "../lib/phone.mjs";
+import { fail, freePort, repo } from "../lib/scratch.mjs";
+import { asWindow, takeSeat } from "../lib/window-seat.mjs";
+
+export const title = "Runner install: Set up this computer puts the pinned runner on a Mac with none";
+export const needs = [];
+
+const notAvailable = "The Enclavis runner is not available for this Mac yet.";
+const leftAlone = "An enclavis command of your own is in ~/.local/bin, so Connect left it alone.";
+const desktop = join(repo, "apps/desktop/src-tauri/target/debug/enclavis-connect-desktop");
+const read = (path) => existsSync(path) ? readFileSync(path, "utf8") : "";
+const until = async (test, ms = 20_000) => { for (const deadline = Date.now() + ms; Date.now() < deadline; await pause(300)) { const found = await test(); if (found) return found; } return undefined; };
+const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+/** Every name under a folder, two levels down, or that there is none. */
+const tree = (folder) => !existsSync(folder) ? "(no folder)" : readdirSync(folder, { recursive: true }).filter((name) => name.split("/").length <= 2).sort().join("\n") || "(empty)";
+const linkFacts = (path) => { try { const facts = lstatSync(path); return facts.isSymbolicLink() ? `link to ${readlinkSync(path)}` : `file, mode ${(facts.mode & 0o777).toString(8)}`; } catch { return "nothing there"; } };
+
+// The stand in runner's program: each call is a line in argv.log. Service install pins the version as the runner
+// does, in <home>/runtime/versions/<version>/t3, but keeps a t3 that is already there; then it starts serve.
+const program = (log, version) => `import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+const self = fileURLToPath(import.meta.url);
+const args = process.argv.slice(2);
+const base = args.includes("--base-dir") ? args[args.indexOf("--base-dir") + 1] : join(process.env.HOME, ".enclavis");
+if (args[0] === "serve") {
+  createServer((request, response) => {
+    if (request.url !== "/.well-known/t3/environment") { response.writeHead(404); response.end(); return; }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ environmentId: "ual-standin-runner", serverVersion: "0.1.0-standin", capabilities: {} }));
+  }).listen(0, "127.0.0.1", function () {
+    mkdirSync(join(base, "userdata"), { recursive: true });
+    writeFileSync(join(base, "userdata", "server-runtime.json"), JSON.stringify({ pid: process.pid, port: this.address().port }));
+  });
+} else {
+  appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n");
+  if (args[0] === "service" && args[1] === "install") {
+    const pin = join(base, "runtime", "versions", ${JSON.stringify(version)});
+    if (existsSync(join(pin, "t3"))) console.log("already installed");
+    else { mkdirSync(pin, { recursive: true }); writeFileSync(join(pin, "t3"), "#!/bin/sh\\nexec '" + process.execPath + "' '" + join(dirname(dirname(self)), "dist", "bin.mjs") + "' \\"$@\\"\\n", { mode: 0o755 }); }
+    spawn(process.execPath, [self, "serve", "--base-dir", base], { detached: true, stdio: "ignore" }).unref();
+  }
+}
+`;
+
+/** One stand in tarball: the runner's layout, with an inner link that stays inside, plus what the variant adds. */
+const tarball = (state, name, version, extra) => {
+  const stage = join(state.stage, name);
+  const top = join(stage, "enclavis-runner");
+  for (const folder of ["bin", "dist", "node/bin", "node_modules/standin/bin", "node_modules/.bin"]) mkdirSync(join(top, folder), { recursive: true });
+  writeFileSync(join(top, "bin", "enclavis"), `#!/bin/sh\n# Stand in launcher with the runner's layout: it finds its own folder and runs dist/bin.mjs.\nhere=$(dirname "$(readlink -f "$0")")\nexec '${process.execPath}' "$here/../dist/bin.mjs" "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(top, "dist", "bin.mjs"), program(state.argv, version));
+  writeFileSync(join(top, "node", "bin", "README"), "The real runner bundles Node here. The stand in uses the journey's Node.\n");
+  writeFileSync(join(top, "node_modules", "standin", "bin", "standin.js"), "export {};\n");
+  symlinkSync("../standin/bin/standin.js", join(top, "node_modules", ".bin", "standin"));
+  const args = extra?.(stage, top) ?? [];
+  const file = join(state.served, `${name}.tar.gz`);
+  execFileSync("/usr/bin/tar", ["-czf", file, "-C", stage, ...args, "enclavis-runner", ...(args.length > 0 ? ["evil.txt"] : [])]);
+  return { file: basename(file), sha256: sha(file), version };
+};
+
+const writePin = (state, pin) => { writeFileSync(state.pin, JSON.stringify({ url: `http://127.0.0.1:${state.port}/${pin.file}`, sha256: pin.sha256, version: pin.version })); return ctxFacts(state, pin); };
+const ctxFacts = (state, pin) => `pin: ${pin.file}, version ${pin.version}, sha256 ${pin.sha256}\n`;
+const win = async (ctx, state, name, actionId, operation) => {
+  const answer = await asWindow(ctx, state.seat, actionId, operation, {});
+  let body; try { body = JSON.parse(answer.text); } catch { body = answer.text; }
+  return { status: answer.status, body, path: ctx.save(`${name}.json`, JSON.stringify({ sent: { actionId, operation }, status: answer.status, body }, null, 2)) };
+};
+const runnerState = async (ctx, state, name) => {
+  const said = await win(ctx, state, name, "devices.runner", "query");
+  if (said.status !== 200 || said.body?.schema !== "RunnerStateV1") fail("devices.runner did not answer RunnerStateV1.", said.path);
+  return said;
+};
+const setupLines = (ctx, from = 0) => read(join(ctx.dir, "daemon.log")).slice(from).split("\n").filter((line) => line.includes("\"runner_setup\"") || line.includes("\"runner_install\""));
+const seat = async (ctx, state) => {
+  state.seat = await takeSeat(ctx);
+  if (state.seat.status !== 200) fail("The stand in did not get the window seat.", ctx.save("seat.txt", `${state.seat.status}\n${state.seat.text ?? ""}`));
+};
+/** A new Connect process, so the next press is a new episode: Connect tries once each time the runner is not ready. */
+const restart = async (ctx, state) => { state.seat?.release?.(); await ctx.stopConnect({ graceful: true }); await ctx.start(); await seat(ctx, state); };
+/** One press that must refuse: the runner stays missing, nothing is kept and no link is made. */
+const refused = async (ctx, state, name, pin, reason) => {
+  const facts = writePin(state, pin);
+  const asked = state.requests.length;
+  const log = read(join(ctx.dir, "daemon.log")).length;
+  const before = await runnerState(ctx, state, `${name}-before`);
+  const pressed = await win(ctx, state, `${name}-repair`, "devices.runner_repair", "commit");
+  const lines = setupLines(ctx, log);
+  const saved = ctx.save(`${name}.txt`, `${facts}requests to the test server: ${asked} before, ${state.requests.length} after\nConnect log lines:\n${lines.join("\n")}\n--- runner folder\n${tree(join(ctx.data, "runner"))}\n--- ~/.local/bin/enclavis: ${linkFacts(state.link)}\n--- escape files: ${["escape.txt", "runner/escape.txt"].map((path) => existsSync(join(ctx.data, path))).join(", ")}\n`);
+  const evidence = [before.path, pressed.path, saved];
+  if (before.body.state !== "missing" || pressed.status !== 200 || pressed.body.state !== "missing" || pressed.body.note !== undefined) fail("The press did not leave the runner missing with no note.", evidence);
+  if (state.requests.length !== asked + 1) fail("The press did not download the tarball once.", evidence);
+  if (!lines.some((line) => line.includes("\"refused\"") && line.includes(`"${reason}"`))) fail(`Connect's log has no plain refusal with ${reason}.`, evidence);
+  if (existsSync(join(ctx.data, "runner", pin.version)) || readdirSync(join(ctx.data, "runner")).some((entry) => entry.startsWith(".unpack-")) || existsSync(join(ctx.data, "escape.txt")) || existsSync(join(ctx.data, "runner", "escape.txt"))) fail("Something of the refused tarball was kept.", evidence);
+  if (linkFacts(state.link) !== "nothing there") fail("A refused tarball left ~/.local/bin/enclavis.", evidence);
+  return evidence;
+};
+
+export const beforeStart = async (ctx, state) => {
+  // The stand in tarballs and the pin file live in the shared scratch folder, never the person's own.
+  const folder = join(homedir(), ".cache", "enclavis-work", "runner-install", basename(join(ctx.dir, "..")));
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  Object.assign(state, { folder, stage: join(folder, "stage"), served: join(folder, "served"), argv: join(folder, "argv.log"), pin: join(folder, "pin.json"), link: join(ctx.home, ".local", "bin", "enclavis"), runtime: join(ctx.home, ".enclavis", "userdata", "server-runtime.json"), requests: [] });
+  mkdirSync(state.served, { recursive: true });
+  state.good = tarball(state, "good", "0.1.0-standin");
+  state.dotdot = tarball(state, "dotdot", "0.1.0-dotdot", (stage) => { writeFileSync(join(stage, "evil.txt"), "outside\n"); return ["-s", ",^evil.txt,enclavis-runner/../escape.txt,"]; });
+  state.linkout = tarball(state, "linkout", "0.1.0-linkout", (_, top) => { symlinkSync("../../../../outside", join(top, "node", "lib")); return []; });
+  state.later = tarball(state, "later", "0.2.0-standin");
+  state.listing = ctx.save("tarballs.txt", ["good", "dotdot", "linkout"].map((name) => `--- ${name}.tar.gz\n${execFileSync("/usr/bin/tar", ["-tvzf", join(state.served, `${name}.tar.gz`)], { encoding: "utf8" })}`).join("\n"));
+  // The test server: loopback http, every request counted.
+  state.port = await freePort();
+  state.server = createServer((request, response) => {
+    state.requests.push(`${request.method} ${request.url}`);
+    const file = join(state.served, basename(request.url ?? ""));
+    if (request.method !== "GET" || !existsSync(file)) { response.writeHead(404); response.end(); return; }
+    response.writeHead(200, { "content-type": "application/gzip", "content-length": statSync(file).size });
+    response.end(readFileSync(file));
+  });
+  await new Promise((done) => state.server.listen(state.port, "127.0.0.1", done));
+  ctx.onStop(() => new Promise((done) => state.server.close(done)));
+  // The window stand in that holds the seat; the presence-stub build takes its place in the last step.
+  state.window = join(ctx.bin, "enclavis-connect-desktop");
+  writeFileSync(state.window, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  Object.assign(ctx.env, { ENCLAVIS_CONNECT_RUNNER: "discover", ENCLAVIS_CONNECT_WINDOW_PATH: state.window, ENCLAVIS_CONNECT_TEST_RUNNER_PIN: state.pin });
+  // The stand in runner outlives Connect, so the run stops it.
+  ctx.onStop(() => { try { process.kill(JSON.parse(read(state.runtime)).pid); } catch {} });
+};
+
+export const steps = [
+  {
+    setup: "A scratch Connect with no enclavis command and no .local/bin on its PATH. Its pin file names a loopback test server with the stand in tarballs. The window stand in takes its seat.",
+    run: async (ctx, state) => {
+      await seat(ctx, state);
+      ctx.onStop(() => state.seat?.release?.());
+      const facts = ctx.save("setup.txt", `HOME: ${ctx.home}\ndata folder: ${ctx.data}\nConnect PATH: ${ctx.env.PATH}\npin file: ${state.pin}\ntest server: http://127.0.0.1:${state.port}\nstand in folder: ${state.folder}\n`);
+      if (ctx.env.PATH.includes(".local/bin") || existsSync(state.link) || ctx.home === homedir()) fail("The scratch Connect is not isolated, or it already has a runner command.", facts);
+      return [facts, state.listing];
+    },
+  },
+  {
+    user: "Control 4: no pin for this Mac. The window asks devices.runner, then presses devices.runner_repair.",
+    see: `missing, and the press answers missing with the note "${notAvailable}" The test server saw zero requests, no runner folder and no link.`,
+    run: async (ctx, state) => {
+      rmSync(state.pin, { force: true });
+      const before = await runnerState(ctx, state, "c4-before");
+      const pressed = await win(ctx, state, "c4-repair", "devices.runner_repair", "commit");
+      const saved = ctx.save("c4.txt", `requests to the test server: ${state.requests.length}\nConnect log lines:\n${setupLines(ctx).join("\n")}\n--- runner folder\n${tree(join(ctx.data, "runner"))}\n--- ~/.local/bin/enclavis: ${linkFacts(state.link)}\n`);
+      const evidence = [before.path, pressed.path, saved];
+      if (before.body.state !== "missing" || pressed.status !== 200 || pressed.body.state !== "missing" || pressed.body.note !== notAvailable) fail("With no pin the press did not answer missing with the plain notice.", evidence);
+      if (state.requests.length !== 0 || existsSync(join(ctx.data, "runner")) || existsSync(state.link)) fail("With no pin Connect asked the test server, or made a runner folder or link.", evidence);
+      return evidence;
+    },
+  },
+  {
+    user: "Control 3: a pin, but ~/.local/bin/enclavis is the member's own: first a file that does not run, then a link to a runner that is gone. The window presses repair each time.",
+    see: `Each press answers missing with the note "${leftAlone}" The file and the link are left exactly as they were, and the test server saw zero requests.`,
+    run: async (ctx, state) => {
+      writePin(state, state.good);
+      mkdirSync(join(state.link, ".."), { recursive: true });
+      const evidence = [];
+      for (const [name, place] of [["c3-file", () => writeFileSync(state.link, "the member's own enclavis\n", { mode: 0o644 })], ["c3-link", () => symlinkSync(join(ctx.home, "old-runner", "bin", "enclavis"), state.link)]]) {
+        place();
+        const was = linkFacts(state.link);
+        const before = await runnerState(ctx, state, `${name}-before`);
+        const pressed = await win(ctx, state, `${name}-repair`, "devices.runner_repair", "commit");
+        const saved = ctx.save(`${name}.txt`, `~/.local/bin/enclavis before: ${was}, after: ${linkFacts(state.link)}\ncontent after: ${read(state.link) || "(none)"}\nrequests to the test server: ${state.requests.length}\n--- runner folder\n${tree(join(ctx.data, "runner"))}\n`);
+        evidence.push(before.path, pressed.path, saved);
+        if (before.body.state !== "missing" || pressed.body.state !== "missing" || pressed.body.note !== leftAlone) fail("The press did not leave the member's own command alone with the plain note.", evidence);
+        if (linkFacts(state.link) !== was || state.requests.length !== 0 || existsSync(join(ctx.data, "runner"))) fail("The member's own command changed, or Connect downloaded.", evidence);
+        rmSync(state.link);
+      }
+      return evidence;
+    },
+  },
+  {
+    user: "Control 1 and 5: the pin's sha256 does not match the tarball. The window presses repair, then presses again.",
+    see: "The first press downloads once and refuses with checksum_mismatch in Connect's log: nothing unpacked, no link, the runner still missing. The second press answers missing at once and the test server sees no new request.",
+    run: async (ctx, state) => {
+      const pin = { ...state.good, sha256: createHash("sha256").update("not the tarball").digest("hex"), version: "0.1.0-badsha" };
+      const evidence = await refused(ctx, state, "c1", pin, "checksum_mismatch");
+      const asked = state.requests.length;
+      const started = Date.now();
+      const again = await win(ctx, state, "c5-repair-again", "devices.runner_repair", "commit");
+      const saved = ctx.save("c5.txt", `requests to the test server: ${asked} after the first press, ${state.requests.length} after the second\nsecond press took ${Date.now() - started} ms and answered ${JSON.stringify(again.body)}\nConnect log lines:\n${setupLines(ctx).join("\n")}\n`);
+      if (again.body.state !== "missing" || state.requests.length !== asked) fail("The second press tried the download again.", again.path, saved);
+      return [...evidence, again.path, saved];
+    },
+  },
+  {
+    user: "Control 2: Connect restarts, so the next press is a new try. The pin names a tarball with an enclavis-runner/../escape.txt entry. Then, after another restart, a tarball whose node/lib link points outside its folder.",
+    see: "Each press downloads once and refuses: entry_outside for the ../ entry, link_outside for the link. No escape.txt anywhere, nothing kept, no link.",
+    run: async (ctx, state) => {
+      await restart(ctx, state);
+      const dotdot = await refused(ctx, state, "c2-dotdot", state.dotdot, "entry_outside");
+      await restart(ctx, state);
+      const linkout = await refused(ctx, state, "c2-link", state.linkout, "link_outside");
+      return [...dotdot, ...linkout];
+    },
+  },
+  {
+    user: "Set up this computer with the right pin. The runner's home already pins 0.1.0-standin with a t3 from an older install elsewhere. Connect restarts, the window asks devices.runner, presses devices.runner_repair, and asks devices.runner until it says ready. Connect is not restarted after the press.",
+    see: "missing before. The press downloads once, checks the sha256, unpacks into <data>/runner/0.1.0-standin/enclavis-runner and links ~/.local/bin/enclavis to its bin/enclavis. The old t3 does not name that folder, so Connect runs service uninstall, renames versions/0.1.0-standin aside with the old t3 kept, then runs service install --base-dir <home>/.enclavis. The new t3 names Connect's folder. Then ready with the same Connect process, and the runner answers its description.",
+    run: async (ctx, state) => {
+      await restart(ctx, state);
+      const facts = writePin(state, state.good);
+      const asked = state.requests.length;
+      const daemonLog = join(ctx.dir, "daemon.log");
+      const versions = join(ctx.home, ".enclavis", "runtime", "versions");
+      const oldT3 = "#!/bin/sh\nexec '/usr/local/lib/node_modules/enclavis/bin/t3' \"$@\"\n";
+      mkdirSync(join(versions, state.good.version), { recursive: true });
+      writeFileSync(join(versions, state.good.version, "t3"), oldT3, { mode: 0o755 });
+      const starts = (read(daemonLog).match(/connectd ready/g) ?? []).length;
+      const before = await runnerState(ctx, state, "s-before");
+      const pressed = await win(ctx, state, "s-repair", "devices.runner_repair", "commit");
+      const after = await until(async () => { const said = await runnerState(ctx, state, "s-after"); return said.body.state === "ready" ? said : undefined; }, 20_000);
+      const target = join(ctx.data, "runner", state.good.version, "enclavis-runner", "bin", "enclavis");
+      const runtime = existsSync(state.runtime) ? JSON.parse(read(state.runtime)) : {};
+      const described = runtime.port === undefined ? "(no port)" : await fetch(`http://127.0.0.1:${runtime.port}/.well-known/t3/environment`).then((answer) => answer.text(), (error) => `no answer: ${error.message}`);
+      const inner = join(ctx.data, "runner", state.good.version, "enclavis-runner", "node_modules", ".bin", "standin");
+      const aside = readdirSync(versions).filter((name) => name.startsWith(`${state.good.version}.replaced-`));
+      const newT3 = read(join(versions, state.good.version, "t3"));
+      const keptT3 = aside.length === 1 ? read(join(versions, aside[0], "t3")) : "";
+      const saved = ctx.save("s.txt", `${facts}requests to the test server: ${asked} before, ${state.requests.length} after: ${state.requests.slice(asked).join(", ")}\n~/.local/bin/enclavis: ${linkFacts(state.link)}\nConnect ready lines: ${starts} before the press, ${(read(daemonLog).match(/connectd ready/g) ?? []).length} after\nstand in argv log:\n${read(state.argv)}runner runtime: ${JSON.stringify(runtime)}\nrunner description: ${described}\ninner link node_modules/.bin/standin: ${linkFacts(inner)}\nruntime/versions: ${readdirSync(versions).join(", ")}\nnew t3:\n${newT3}kept t3 in ${aside[0] ?? "(none)"}:\n${keptT3}Connect log lines:\n${setupLines(ctx).slice(-3).join("\n")}\n--- runner folder\n${tree(join(ctx.data, "runner"))}\n`);
+      const evidence = [before.path, pressed.path, ...(after ? [after.path] : []), saved];
+      if (before.body.state !== "missing" || pressed.status !== 200 || after === undefined) fail("The press did not take the runner from missing to ready.", evidence);
+      if (state.requests.length !== asked + 1 || linkFacts(state.link) !== `link to ${target}`) fail("The press did not download once and link ~/.local/bin/enclavis to Connect's runner.", evidence);
+      const home = join(ctx.home, ".enclavis");
+      if (read(state.argv) !== `service uninstall --base-dir ${home}\nservice install --base-dir ${home}\n`) fail("The runner did not get service uninstall, then one service install, with the default home.", evidence);
+      if (!newT3.includes(join(ctx.data, "runner", state.good.version, "enclavis-runner", "dist")) || keptT3 !== oldT3) fail("The new t3 does not name Connect's folder, or the old one was not kept aside.", evidence);
+      if (!described.includes("ual-standin-runner") || (read(daemonLog).match(/connectd ready/g) ?? []).length !== starts) fail("The runner does not answer, or Connect restarted.", evidence);
+      return evidence;
+    },
+  },
+  {
+    user: "The companion menu, with the presence-stub desktop build. The runner stops and its link is taken away; the pin file is gone. Connect restarts and the app starts with no arguments, as at login. A stub press on the computer row. Then a pin for a newer runner is written and the row is pressed again.",
+    see: `The first press makes the row say "${notAvailable}" with no download. The second downloads once, links ~/.local/bin/enclavis to the newer runner and the row says Computer ready.`,
+    run: async (ctx, state) => {
+      if (!existsSync(desktop)) { const skipped = ctx.save("companion-not-run.txt", "The presence-stub desktop build is missing, so the companion path was not run. Build it with cargo build --features presence-stub in apps/desktop/src-tauri.\n"); fail("The presence-stub desktop build is missing.", skipped); }
+      process.kill(JSON.parse(read(state.runtime)).pid);
+      rmSync(state.runtime);
+      rmSync(state.link);
+      rmSync(state.pin, { force: true });
+      state.seat?.release?.();
+      await ctx.stopConnect({ graceful: true });
+      rmSync(state.window);
+      copyFileSync(desktop, state.window);
+      chmodSync(state.window, 0o755);
+      await ctx.start();
+      const companion = join(ctx.data, "companion.log");
+      const app = ctx.spawn(state.window, [`--c0-data-dir=${ctx.data}`, `--c0-socket=${join(ctx.data, "connectd.sock")}`], { log: join(ctx.dir, "desktop.log") });
+      const ended = new Promise((done) => app.once("exit", done));
+      const menu = (from, words, ms = 60_000) => until(() => read(companion).slice(from).match(/menu: .*/g)?.find((line) => line.includes(words)), ms);
+      const press = () => writeFileSync(join(ctx.data, "companion-stub-press"), "companion-computer\n", { flag: "a" });
+      const offered = await menu(0, "| Set up this computer |");
+      const asked = state.requests.length;
+      let from = read(companion).length;
+      press();
+      const notice = await menu(from, `| ${notAvailable} |`);
+      const afterNotice = state.requests.length;
+      const pin = writePin(state, state.later);
+      from = read(companion).length;
+      press();
+      const ready = await menu(from, "| Computer ready |", 120_000);
+      const target = join(ctx.data, "runner", state.later.version, "enclavis-runner", "bin", "enclavis");
+      app.kill("SIGTERM");
+      await Promise.race([ended, pause(10_000)]);
+      const log = ctx.save("companion.log", read(companion).replace(/connect-link=\S+/g, "connect-link=..."));
+      const saved = ctx.save("companion.txt", `${pin}requests to the test server: ${asked} before, ${afterNotice} after the first press, ${state.requests.length} after the second\n~/.local/bin/enclavis: ${linkFacts(state.link)}\nstand in argv log:\n${read(state.argv)}`);
+      const evidence = [log, saved];
+      if (offered === undefined) fail("With no runner the menu does not offer Set up this computer.", evidence);
+      if (notice === undefined || afterNotice !== asked) fail("With no pin the press did not show the plain notice, or it downloaded.", evidence);
+      if (ready === undefined || state.requests.length !== asked + 1 || linkFacts(state.link) !== `link to ${target}`) fail("With the pin the press did not download once, link the newer runner and say Computer ready.", evidence);
+      return evidence;
+    },
+  },
+];

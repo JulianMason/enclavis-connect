@@ -626,7 +626,7 @@ export const steps = [
   },
   {
     user: "Set up this computer. The runner stops and its command is taken away, then the app starts with no arguments. A stub press on the computer row. Then the command comes back and the row is pressed again.",
-    see: "The menu offers Set up this computer. With no command, the press says Enclavis runner not found and runs no install. With the command, the press runs one service install and the row says Computer ready. Before the fix the row said Computer not ready, and a press did nothing.",
+    see: "The menu offers Set up this computer. With no command, and no runner pin for a scratch Connect, the press says the runner is not available for this Mac yet and runs no install. With the command, the press runs one service install and the row says Computer ready. Before the fix the row said Computer not ready, and a press did nothing.",
     run: async (ctx, state) => {
       process.kill(JSON.parse(read(state.runtime)).pid);
       rmSync(state.command);
@@ -638,7 +638,7 @@ export const steps = [
       const installed = installs(state);
       let from = companionLog(ctx).length;
       press(ctx, "companion-stub-press", "companion-computer");
-      const missing = await menu(from, "| Enclavis runner not found. Try again |");
+      const missing = await menu(from, "| The Enclavis runner is not available for this Mac yet. |");
       const afterMissing = installs(state);
       placeRunner(state);
       from = companionLog(ctx).length;
@@ -648,7 +648,7 @@ export const steps = [
       const argv = ctx.save("set-up-argv.log", read(state.argv));
       const counts = ctx.save("set-up-counts.txt", `installs before ${installed}, after the press with no runner ${afterMissing}, after the press with the runner ${installs(state)}\n`);
       if (!offered?.includes("| Set up this computer |")) fail("With no runner the menu does not offer Set up this computer.", log);
-      if (missing === undefined || afterMissing !== installed) fail("With no runner the press did not say the runner is not found, or it ran an install.", log, counts);
+      if (missing === undefined || afterMissing !== installed) fail("With no runner the press did not say the runner is not available, or it ran an install.", log, counts);
       if (ready === undefined || installs(state) !== installed + 1) fail("With the runner the press did not run one install and leave the computer ready.", log, counts, argv);
       return [log, argv, counts];
     },
