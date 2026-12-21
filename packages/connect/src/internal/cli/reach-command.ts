@@ -24,7 +24,7 @@ const usage: Record<string, string> = {
   relay: "Usage: enclavis-connect relay --port <number> [--host <address>] [--cert <file> --key <file>]",
   remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote sso --team <team address> [--name <name>] | remote run [--port <number>] | remote token | remote team <action> [input as JSON]",
   team: "Usage: enclavis-connect team <action> [input as JSON] | team sso [show] | team sso set --issuer <https address> --client-id <id> --secret-file <file> --domains <a.com,b.com> [--role member|admin] [--open-join] [--confirm] | team sso off [--confirm] | team sso invite <email> [--role member|admin] [--confirm] | team sso uninvite <email> [--confirm]",
-  devices: "Usage: enclavis-connect devices list | pair [--name <name>] [--kind cloud] [--confirm] | phone on|off|cancel | phone awake on|off | phone pair [--name <name>] [--confirm] | phone confirm <six digits> [--confirm] | rename <device> <name> | reach <device> reads|full | remove <device> | relay <wss address | none>",
+  devices: "Usage: enclavis-connect devices list | pair [--name <name>] [--kind cloud] [--confirm] | phone on|off|cancel | phone awake on|off | phone pair [--name <name>] [--confirm] | phone confirm <six digits> [--confirm] | rename <device> <name> | reach <device> reads|full [--confirm] | remove <device> | relay <wss address | none>",
   "rotate-key": "Usage: enclavis-connect rotate-key harness <harness> <token id> [--overlap <minutes>] | rotate-key device <device> [--confirm] | rotate-key owner",
   sets: "Usage: enclavis-connect sets list | export <name> [--out <file>] | preview <file> | import <file> [--key-file <ref>=<file>]... [--yes]",
 };
@@ -128,9 +128,9 @@ export const runReachCommand = async (command: string, args: readonly string[]):
     }
     if (command === "devices" && verb === "rename" && first !== undefined && second !== undefined) { out(await requestControl("devices.rename", "commit", { deviceId: first, name: args.slice(2).join(" ") })); return 0; }
     if (command === "devices" && verb === "reach" && first !== undefined && (second === "reads" || second === "full")) {
-      try { await requestControl("devices.reach", "commit", { deviceId: first, reach: second }); }
+      try { await requestControl("devices.reach", "commit", { deviceId: first, reach: second }, undefined, undefined, confirmed); }
       catch (error) {
-        if (String(error).includes("connect_window_required")) { console.error("Letting a device reach more is done in the Connect window on your Mac. Nothing changed."); return 1; }
+        if (String(error).includes("connect_window_required")) { console.error("Letting a device reach more is done in the Connect window on your Mac, or with --confirm on a headless Connect. Nothing changed."); return 1; }
         throw error;
       }
       out(second === "reads" ? "This device now reaches read tools only, from its next call." : "This device now reaches what any harness on its Toolkit may, from its next call.");
