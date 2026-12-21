@@ -103,6 +103,21 @@ const inOneStep = (database: DatabaseSync, work: () => void): void => {
   try { work(); database.exec("COMMIT"); } catch (error) { try { database.exec("ROLLBACK"); } catch { /* the failed statement already ended it */ } throw error; }
 };
 
+/** Topics of active notes in scope, most used first, so the observer can reuse one. Bounded by characters, not a count. */
+const topicsInUse = (database: DatabaseSync, project: string | null, excluded: ReturnType<typeof forgottenEvidence>): string => {
+  let remaining = 2_048;
+  const lines: string[] = [];
+  // SAFETY: named memory_items columns, scoped like memoryContext.
+  for (const { topic } of database.prepare(`SELECT topic FROM memory_items WHERE state = 'active' AND (project IS NULL OR project = ?)
+    GROUP BY topic ORDER BY count(*) DESC, max(happened_at) DESC`).iterate(project) as Iterable<{ topic: string }>) {
+    const line = `{${redactSecrets(topic)}}`;
+    if (excluded(topic, true) || line.length + 1 > remaining) continue;
+    lines.push(line);
+    remaining -= line.length + 1;
+  }
+  return lines.join("\n");
+};
+
 /** A notes file can supply observations, but its lines are not owner corrections. */
 export interface ObservedTurn { readonly at: string; readonly agentId: string; readonly user: string; readonly assistant: string; readonly canCorrect?: boolean }
 /** Writes notes from turns of one project, in order. Each note is dated inside the turns' own times; then, in the same step, done runs. */
@@ -121,7 +136,7 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
   const context = () => memoryContext(database, project, (item) => `#${item.id} ${item.happened_at} ${item.priority} [${item.project === null ? "general" : "project"}] {${redactSecrets(item.topic)}} ${redactSecrets(item.text)}`, 0, now.getTime(), visible);
   const existing = context();
   const scope = project === null ? "No project. Only explicitly universal [general] facts qualify." : "Project session. Keep every note [project].";
-  const answer = redactSecrets(await ask(observer, `${observerSystem}\n${scope}`, observerPrompt(existing, turns.map((turn) => ({ at: turn.at, agent: nameOf(turn.agentId), user: turn.user, assistant: turn.assistant })))));
+  const answer = redactSecrets(await ask(observer, `${observerSystem}\n${scope}`, observerPrompt(existing, turns.map((turn) => ({ at: turn.at, agent: nameOf(turn.agentId), user: turn.user, assistant: turn.assistant })), topicsInUse(database, project, excluded))));
   const notes = parseNotes(answer);
   if (notes === undefined) throw new UnreadableNotes();
   inOneStep(database, () => {

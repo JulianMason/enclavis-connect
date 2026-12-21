@@ -1,5 +1,5 @@
 /** Raise when a prompt changes, so every model is probed again with the new words. */
-export const memoryPromptVersion = "5";
+export const memoryPromptVersion = "6";
 
 /** One remembered fact as a model wrote it. */
 export interface WrittenNote {
@@ -31,6 +31,7 @@ export const observerSystem = `Keep only evidence that would change a future ses
 ${rules}
 - High: confirmed decisions, standing constraints and explicit lasting preferences. Medium: verified reusable lessons with cause and remedy. Low: concrete unresolved blockers with their unblock condition. Nothing else qualifies.
 - Exclude routine progress, temporary paths, status reports, successful checks, proposals, guesses, one-off requests and assistant promises. Assistant suggestions are not owner decisions.
+- Reuse a topic from Topics in use word for word when one fits. Make a new topic only when none fits.
 - Compare meanings, not wording. Skip repeats and obsolete history. Preserve conditions and negations. Use {Preference: subject} only for explicit lasting personal preferences.
 - For an existing high preference or policy the person explicitly replaces, emit high with the complete new rule verbatim. For an existing low blocker the person explicitly confirms resolved, emit low with the resolution verbatim (removal only). These updates matter even when nothing new qualifies.
 - For either update copy the exact existing topic, priority and scope, quote directly from the later person's turn without quotation marks and append <- #7 using that one existing id. Include the subject and resolution or replacement wording. No other citations. Never replace an independent decision, infer a change from topic alone, or cite a proposal, question, assistant or older history.
@@ -43,8 +44,8 @@ ${shape}`;
 const utc = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 const unframed = (text: string): string => text.replace(/<\/?conversation>/gi, "");
 
-export const observerPrompt = (existing: string, turns: readonly { readonly at: string; readonly agent: string; readonly user: string; readonly assistant: string }[]): string =>
-  `## Existing notes\n\n${existing.length === 0 ? "(none yet)" : unframed(existing)}\n\n## Conversation to observe\n\n<conversation>\n${turns.map((turn) =>
+export const observerPrompt = (existing: string, turns: readonly { readonly at: string; readonly agent: string; readonly user: string; readonly assistant: string }[], topics = ""): string =>
+  `## Existing notes\n\n${existing.length === 0 ? "(none yet)" : unframed(existing)}\n\n## Topics in use\n\n${topics.length === 0 ? "(none yet)" : unframed(topics)}\n\n## Conversation to observe\n\n<conversation>\n${turns.map((turn) =>
     `[${utc(turn.at)}] person to ${turn.agent}: ${unframed(turn.user)}${turn.assistant.length === 0 ? "" : `\n[${utc(turn.at)}] ${turn.agent}: ${unframed(turn.assistant)}`}`).join("\n\n")}\n</conversation>\n\nWrite the new notes.`;
 
 export const reflectorSystem = `Identify semantic repeats within a single scope. Group paraphrases only when they state the same fact with the same conditions, exceptions and polarity. Similar topics alone are insufficient. Omit contradictions, changed decisions and distinct details.

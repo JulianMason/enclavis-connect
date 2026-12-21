@@ -84,13 +84,13 @@ export const steps = [
   },
   {
     user: "The owner leaves both sessions quiet for ten minutes, then reads Brain.",
-    see: "Brain learns all 24 card places, then the release day, each with a fresh learned time. Its reflector answer has no notes in it: Connect logs that and goes on, and the next session is still learned. No turn is left waiting. Brain spent under its limit.",
+    see: "Brain learns all 24 card places, then the release day, each with a fresh learned time. Its reflector answer has no notes in it: Connect logs that and goes on, and the next session is still learned, with the topics already in use shown to the observer. No turn is left waiting. Brain spent under its limit.",
     run: async (ctx, state) => {
       const all = () => cards.every((card) => learned(ctx).some((item) => card.startsWith(item.text))) && learned(ctx).some((item) => item.text.includes("main branch every Tuesday"));
       await until(() => all() && queued(ctx).turns === 0, Math.max(0, state.askedAt + quietMs - Date.now()) + 6 * 60_000);
       const items = ctx.save("brain-items.json", JSON.stringify(learned(ctx), null, 2));
       const order = ctx.save("brain-calls.json", JSON.stringify(state.order, null, 2));
-      ctx.save("brain-prompts.json", JSON.stringify(state.fixtures.model.calls.map((sent) => [words(sent.messages?.[0]?.content).slice(0, 40), words(sent.messages?.at(-1)?.content)]).filter(([system]) => /^(Keep only|Identify)/.test(system)), null, 2));
+      const prompts = ctx.save("brain-prompts.json", JSON.stringify(state.fixtures.model.calls.map((sent) => [words(sent.messages?.[0]?.content).slice(0, 40), words(sent.messages?.at(-1)?.content)]).filter(([system]) => /^(Keep only|Identify)/.test(system)), null, 2));
       const log = readFileSync(join(ctx.dir, "daemon.log"), "utf8").split("\n").filter((line) => line.includes("memory_runner_failed") || line.includes("memory_"));
       const logged = ctx.save("brain-log.txt", log.join("\n"));
       const { view, path } = await brainRead(ctx, "brain-after");
@@ -103,8 +103,10 @@ export const steps = [
       const reflected = state.order.indexOf("reflect", cardsAt);
       if (!(cardsAt >= 0 && reflected > cardsAt && releaseAt > reflected)) fail("Brain did not read the release session after the reflector failed.", order);
       if (!log.some((line) => line.includes('"doing":"reflect"') && line.includes('"kind":"unreadable_notes"'))) fail("Connect did not log the reflector's answer as unreadable.", logged);
+      const release = state.fixtures.model.calls.map((sent) => words(sent.messages?.at(-1)?.content)).find((prompt) => prompt.endsWith("Write the new notes.") && prompt.includes("main branch every Tuesday"));
+      if (!/## Topics in use\n\n\{Team facts\}\n\n## Conversation/.test(release ?? "")) fail("Brain's observer was not shown the topics in use.", prompts);
       if (!(view.spend?.spentTodayCents < cents) || view.learning?.problem) fail("Brain went past its limit or shows a problem.", path);
-      return [items, order, logged, path, waiting];
+      return [items, order, prompts, logged, path, waiting];
     },
   },
 ];
