@@ -65,6 +65,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Delegate this Connect's models: issue, list, revoke, let it end; it reaches models only | `control tokens.change`, `control tokens.read` | model-delegation | covered |
 | Delegate with one command: the window's Approve or a headless --confirm; the credential goes only into a 0600 file; Decline gives nothing | `delegate`, `delegate list`, `delegate revoke` | delegation-ask | covered |
 | Each model answer carries what Connect charged for it in usage.enclavis, the same number spend and the ledger record; a model with no price says null and why | model door, `control invocations.usage` | usage-cost | covered |
+| A harness reads its plan limits from Connect with its own model key: GET /v1/limits answers ProviderLimitsV1 for the plans its models run on; no key is 401 | model door `/v1/limits` | codex-limits | covered |
 | Harness port and proxy | `service get`, `service set` | none | missing |
 | LAN dashboard: on, off, pair, remove | `lan` | none | missing |
 | Remote access and relay | `remote`, `relay` | none | missing |

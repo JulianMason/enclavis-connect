@@ -112,6 +112,9 @@ export interface UsageSnapshotV1 { readonly schema: "UsageSnapshotV1"; readonly 
  *  such as a limit on one model, and `limitId` the provider's id for that limit
  *  when the two differ. */
 export interface ProviderLimitWindowV1 { readonly measure: "plan" | "requests" | "tokens" | "input_tokens" | "output_tokens"; readonly usedShare: number; readonly windowMinutes?: number; readonly resetAt?: string; readonly name?: string; readonly limitId?: string }
+/** What GET /v1/limits on the harness model endpoint answers: each plan the caller's models run on, with the
+ *  limits Connect last recorded for it, from a plan use read or an answer's headers. No secret, address or account. */
+export interface ProviderLimitsV1 { readonly schema: "ProviderLimitsV1"; readonly connections: readonly { readonly connectionId: string; readonly provider: string; readonly product: string; readonly plan?: string; readonly readAt?: string; readonly source?: "read" | "answer"; readonly windows: readonly ProviderLimitWindowV1[] }[] }
 /** How a plan's provider reports its use: a read Connect asks for, the headers of each answer, or not at all. */
 export type PlanReportV1 = "read" | "answers" | "none";
 /** A connected model connection and the latest limits its provider reported,

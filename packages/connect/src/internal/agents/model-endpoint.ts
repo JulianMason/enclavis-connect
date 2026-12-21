@@ -1,5 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { listCatalogueModels } from "../persistence/model-connection-store.js";
+import { readProviderLimits } from "../persistence/provider-limit-store.js";
+import type { ProviderLimitsV1 } from "../../contracts/usage-types.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { attachmentStaysCurrent, liveAttachments } from "../persistence/attachment-store.js";
 import { availableIn } from "../persistence/project-store.js";
@@ -138,8 +140,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       // A call from the harness itself, not one of Connect's own checks, got in, so it uses Connect again.
       if (principal.kind === "attachment" && !watchedStagingCredential) noteWorked(principal.agentId);
 
-      // A delegation reaches the model calls and the model list, and nothing else: no tools, no MCP, no artifacts, no control.
-      if (principal.kind === "delegation" && !(request.method === "GET" && /^\/v1\/models(?:\/[^/]+)?$/.test(path) || request.method === "POST" && relayedPaths[path] !== undefined)) { send(response, 403, failure("A model delegation reaches this Connect's models only.", "invalid_scope")); return; }
+      // A delegation reaches the model calls, the model list and those models' plan limits, and nothing else: no tools, no MCP, no artifacts, no control.
+      if (principal.kind === "delegation" && !(request.method === "GET" && /^\/v1\/(?:models(?:\/[^/]+)?|limits)$/.test(path) || request.method === "POST" && relayedPaths[path] !== undefined)) { send(response, 403, failure("A model delegation reaches this Connect's models only.", "invalid_scope")); return; }
       if (principal.kind === "token" && !isMcpRequest) { refuse(response, "A harness token reaches Connect's tools only. Models stay with the harness's own attachment.", "invalid_scope"); return; }
       // While the owner has Connect paused, or has just detached this harness, it gets the reason and nothing else.
       const stopped = connectPaused(database) ? { text: PAUSED_TEXT, code: "connect_paused" } : principal.agentId !== undefined && isHeld(database, "harness", principal.agentId) ? { text: "This harness was detached from Connect.", code: "harness_detached" } : undefined;
@@ -197,6 +199,17 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // Codex reads its catalogue from `models`; OpenAI-compatible clients
         // read `data`. Both name the same immutable local catalogue.
         send(response, 200, { object: "list", data: models, models });
+        return;
+      }
+
+      // The plan limits Connect last recorded for the plans this caller's models run on, so a harness that reaches its
+      // plan only through Connect can show them. No secret, address or account leaves here.
+      if (path === "/v1/limits" && request.method === "GET") {
+        const usable = new Set(modelsHere().filter((row) => delegates(row.operationKey)).map((row) => row.connectionId));
+        const connections = readProviderLimits(database).flatMap(({ connectionId, provider, product, reading }) => product === undefined || !usable.has(connectionId) ? [] : [{
+          connectionId, provider, product, ...(reading === undefined ? {} : { readAt: reading.readAt, source: reading.source, ...(reading.plan === undefined ? {} : { plan: reading.plan }) }), windows: reading?.windows ?? [],
+        }]);
+        send(response, 200, { schema: "ProviderLimitsV1", connections } satisfies ProviderLimitsV1);
         return;
       }
 
