@@ -341,8 +341,8 @@ const requireLeaseAttempts = (value: Pick<InvocationRow, "invocation_id" | "mode
   if (attempts === undefined) throw new Error("connectd found invalid lease model attempt history");
   return attempts;
 };
-/* How an attempt's connection is paid for, read from its profile when the attempt is admitted. */
-const attemptBilling = (db: DatabaseSync, connectionId: string): "plan" | "pay_per_token" => {
+/* How a model connection is paid for, read from its profile: when an attempt is admitted, and before Brain's spend hold. */
+export const connectionBilling = (db: DatabaseSync, connectionId: string): "plan" | "pay_per_token" => {
   const row = db.prepare("SELECT subscription_profile, endpoint, account_label FROM model_connections WHERE connection_id = ?").get(connectionId) as { subscription_profile: string; endpoint: string; account_label: string | null } | undefined;
   return row !== undefined && isPlan({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined }) ? "plan" : "pay_per_token";
 };
@@ -396,7 +396,7 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
     const catalogueMatches = db.prepare("SELECT 1 AS present FROM model_catalogue WHERE connection_id = ? AND connection_generation = ? AND operation_key = ?").get(target.connectionId, target.connectionGeneration, target.upstreamModelId) !== undefined;
     if (selected === undefined || (!modelKeyMatches && !catalogueMatches)) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     const affinity = digest === undefined || seconds === undefined ? {} : { affinityDigest: digest, affinityExpiresAt: bindAffinity(db, digest, target, at, seconds) };
-    const initial: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: 0, attemptId: attemptId(input.identity.invocationId, 0), status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false, billing: attemptBilling(db, target.connectionId), ...affinity };
+    const initial: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: 0, attemptId: attemptId(input.identity.invocationId, 0), status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false, billing: connectionBilling(db, target.connectionId), ...affinity };
     const changed = move(db, "claim", ["accepted"], "dispatching", "model_attempt_format = 'lease_v1', route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy' AND model_attempts_json = '[]'", route.routeId, route.generation, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([initial]), at, input.identity.invocationId).length;
     if (changed !== 1) throw new Error(`connectd could not atomically admit model invocation ${input.identity.invocationId}`);
     db.exec("COMMIT");
@@ -440,7 +440,7 @@ export const retryModelInvocation = (db: DatabaseSync, invocationId: string, exp
     const selected = selectModelRouteTarget(db, route, true, at, excluded, isEligible);
     if (selected === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     const settled = settleAttemptFact(db, last, at, settlement?.terminalClass ?? "provider_failure", settlement);
-    const next: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: attempts.length, attemptId: attemptId(invocationId, attempts.length), status: "admitted", connectionId: selected.connectionId, connectionGeneration: selected.connectionGeneration, upstreamModelId: selected.upstreamModelId, admittedAt: at, outputStarted: false, billing: attemptBilling(db, selected.connectionId) };
+    const next: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: attempts.length, attemptId: attemptId(invocationId, attempts.length), status: "admitted", connectionId: selected.connectionId, connectionGeneration: selected.connectionGeneration, upstreamModelId: selected.upstreamModelId, admittedAt: at, outputStarted: false, billing: connectionBilling(db, selected.connectionId) };
     const updated = [...attempts.slice(0, -1), settled, next];
     const digest = attempts[0]?.affinityDigest, seconds = affinitySeconds(route);
     if (digest !== undefined && seconds !== undefined) bindAffinity(db, digest, selected, at, seconds);

@@ -44,10 +44,10 @@ export interface MemorySessionRow {
 }
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
-/** Cents Brain's own calls cost since this ISO time, as priced or reported. */
+/** Cents Brain's own calls billed as money cost since this ISO time, as priced or reported. A plan's calls are not money spent. */
 export const memorySpentSince = (db: DatabaseSync, since: string): number => {
   // SAFETY: one aggregate row.
-  const row = db.prepare("SELECT coalesce(sum(coalesce(invocation_attempts.cost_usd, invocation_attempts.estimated_cost_usd, 0)), 0) AS usd FROM invocation_attempts JOIN invocations USING (invocation_id) WHERE invocations.attachment_id = ? AND invocations.created_at >= ?").get(`grant:${memoryAgentId}`, since) as { usd: number };
+  const row = db.prepare("SELECT coalesce(sum(coalesce(invocation_attempts.cost_usd, invocation_attempts.estimated_cost_usd, 0)), 0) AS usd FROM invocation_attempts JOIN invocations USING (invocation_id) WHERE invocations.attachment_id = ? AND invocations.created_at >= ? AND invocation_attempts.billing IS NOT 'plan'").get(`grant:${memoryAgentId}`, since) as { usd: number };
   return Number(row.usd) * 100;
 };
 /** Text length over four, the usual rough token count. */

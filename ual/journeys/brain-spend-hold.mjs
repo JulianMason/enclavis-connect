@@ -6,12 +6,19 @@
 // talks to a loopback stand in for gpt-6.3-astra through Connect; Brain's observer and reflector are
 // the same stand in, scripted. The reflector answers no notes, which Brain logs and passes over. A restart
 // does not read the same notes again. When the spend left cannot cover the next call, Brain holds, says so
-// once in the log and in its problem, and goes on as soon as the owner raises the spend.
-import { readFileSync } from "node:fs";
+// once in the log and in its problem, and goes on as soon as the owner raises the spend. A plan's calls are
+// not money spent: on an OpenCode Go key, a stand in for opencode.ai that Connect reaches through a loopback
+// proxy ending TLS with a scratch CA, Brain keeps calling past the daily spend, and only a key holds again.
+// The proxy sends every other host on unchanged, so nothing else in Connect or its harnesses changes.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createServer as createSecureServer } from "node:https";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { startFixtures } from "../lib/fixtures.mjs";
-import { fail } from "../lib/scratch.mjs";
+import { fail, freePort } from "../lib/scratch.mjs";
 import { attach, connectModelAndNotes } from "../lib/setup.mjs";
 
 export const title = "Brain learns from quiet sessions within its daily spend";
@@ -28,6 +35,10 @@ const cards = colours.flatMap((colour, at) => animals.map((animal, index) => `Th
 const firstAsk = `Our card drawers are final. ${cards.join(" ")} Reply with the single word ok`;
 const secondAsk = "We release from the main branch every Tuesday. Reply with the single word ok";
 const thirdAsk = "The blue team owns the billing service. Reply with the single word ok";
+const fourthAsk = "The design files live in the studio folder. Reply with the single word ok";
+const fifthAsk = "The support rota changes every Monday. Reply with the single word ok";
+const planModel = "glm-5.3";
+const goEndpoint = "https://opencode.ai/zen/go/v1";
 const heldProblem = "Brain stopped learning for today. Its next step costs more than what is left of today's spend. Brain starts again at midnight, or when you raise Daily spend in Brain settings.";
 
 /** Connect's own records, read only. */
@@ -41,6 +52,7 @@ const queued = (ctx) => readDb(ctx, "SELECT count(*) AS turns, count(DISTINCT se
 const brainRead = async (ctx, name) => { const read = await ctx.check(name, "enclavis-connect control memory.read query", "MemoryReadV1"); return { view: JSON.parse(read.out), path: read.path }; };
 const reflects = (state) => state.order.filter((step) => step === "reflect").length;
 const holdLines = (ctx) => readFileSync(join(ctx.dir, "daemon.log"), "utf8").split("\n").filter((line) => line.includes('"event":"memory_spend_held"'));
+const brainCents = (ctx, billing) => readDb(ctx, "SELECT coalesce(sum(coalesce(attempt.cost_usd, attempt.estimated_cost_usd, 0)), 0) * 100 AS cents, count(*) AS calls FROM invocation_attempts attempt JOIN invocations USING (invocation_id) WHERE invocations.attachment_id = 'grant:connect-memory' AND attempt.billing = ?", billing)[0];
 const until = async (test, ms) => { for (const end = Date.now() + ms; Date.now() < end; await pause(10_000)) if (test()) return true; return test(); };
 
 /** Brain's observer writes each sentence of the person's turns that states a fact as one note at its turn's minute; the reflector answers no notes. */
@@ -54,6 +66,55 @@ const brain = (state) => (sent) => {
     .map((line) => `* medium (${stamp}) [${scope}] {Team facts} ${line.replace(/\.$/, "")}`));
   state.order.push(bullets.length ? `observe:${bullets.length}` : "observe:0");
   return `<observations>\n${bullets.join("\n")}\n</observations>`;
+};
+
+/** OpenCode Go's stand in on opencode.ai, reached through a proxy that ends opencode.ai:443 at the stand in and passes every other host through. Each answer reports 20,000 prompt tokens, so each call is priced past a 1 cent spend. */
+const startGo = async (folder, state) => {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const openssl = (...args) => execFileSync("/usr/bin/openssl", args, { cwd: folder, stdio: "ignore" });
+  writeFileSync(join(folder, "ca.cnf"), "[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n");
+  writeFileSync(join(folder, "leaf.cnf"), "subjectAltName=DNS:opencode.ai\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n");
+  openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=UAL stand in CA", "-config", "ca.cnf");
+  openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=opencode.ai");
+  openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "leaf.pem", "-days", "2", "-extfile", "leaf.cnf");
+  const reply = brain(state.go);
+  const go = createSecureServer({ key: readFileSync(join(folder, "leaf.key")), cert: readFileSync(join(folder, "leaf.pem")) }, (request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => { raw += chunk; });
+    request.on("end", () => {
+      const path = request.url.split("?")[0];
+      if (request.method === "GET" && path === "/zen/go/v1/models") { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ object: "list", data: [{ id: planModel, object: "model" }] })); return; }
+      if (request.method !== "POST" || path !== "/zen/go/v1/chat/completions") { response.writeHead(404, { "content-type": "application/json" }); response.end("{\"error\":{\"message\":\"not found\"}}"); return; }
+      const sent = JSON.parse(raw || "{}");
+      state.go.calls.push(sent);
+      const text = reply(sent) ?? "ok", usage = { prompt_tokens: 20_000, completion_tokens: 40, total_tokens: 20_040 };
+      if (!sent.stream) { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ id: "go-ual", object: "chat.completion", created: 0, model: planModel, choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }], usage })); return; }
+      const chunk = (body) => `data: ${JSON.stringify({ id: "go-ual", object: "chat.completion.chunk", created: 0, model: planModel, ...body })}\n\n`;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(chunk({ choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] }) + chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) + chunk({ choices: [], usage }) + "data: [DONE]\n\n");
+    });
+  });
+  const open = new Set();
+  const proxy = createServer((request, response) => { response.writeHead(403); response.end(); });
+  proxy.on("connection", (socket) => { open.add(socket); socket.on("close", () => open.delete(socket)); });
+  proxy.on("connect", (request, socket, head) => {
+    if (request.url !== "opencode.ai:443") {
+      state.go.passed.add(request.url);
+      const [host, port] = request.url.split(":");
+      const onward = connect(Number(port), host, () => { socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"); onward.write(head); onward.pipe(socket); socket.pipe(onward); });
+      open.add(onward);
+      onward.on("close", () => open.delete(onward));
+      onward.on("error", () => socket.destroy());
+      socket.on("error", () => onward.destroy());
+      return;
+    }
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    if (head.length > 0) socket.unshift(head);
+    go.emit("connection", socket);
+  });
+  const port = await freePort();
+  await new Promise((resolve) => proxy.listen(port, "127.0.0.1", resolve));
+  return { ca: join(folder, "ca.pem"), proxy: `http://127.0.0.1:${port}`, stop: () => new Promise((done) => { for (const socket of open) socket.destroy(); proxy.close(() => done()); }) };
 };
 
 const ask = (ctx, name, text) => ctx.check(name, `opencode run -m enclavis-connect/${model} "${text}"`, [/^ok\s*$/m], { timeoutMs: 300_000 });
@@ -169,6 +230,61 @@ export const steps = [
       if (!last?.[1].includes("blue team owns the billing service")) fail("The new reflect call did not read the changed notes.", order);
       if (holdLines(ctx).length !== 1) fail("Connect logged the hold again.", logged);
       return [spend.path, path, order, logged];
+    },
+  },
+  {
+    user: `The owner adds an OpenCode Go key, a plan bought by the month, picks its ${planModel} for Brain, lowers Brain's daily spend to 1 cent, types a fourth OpenCode ask that says where the design files live, and leaves it quiet.`,
+    see: "Brain learns it through the plan. Each plan call is priced past the 1 cent spend, and Brain keeps calling: the reflector reads the changed notes too. No hold problem shows, no new hold line is logged, today's spend counts no plan call, and the key stand in gets no Brain call.",
+    run: async (ctx, state) => {
+      state.go = { order: [], calls: [], passed: new Set() };
+      const go = await startGo(join(ctx.dir, "go-stand-in"), state);
+      ctx.onStop(go.stop);
+      // Only Connect reaches the stand in through the proxy; the asks OpenCode runs keep their own network.
+      Object.assign(ctx.env, { HTTPS_PROXY: go.proxy, NODE_EXTRA_CA_CERTS: go.ca });
+      await ctx.stopConnect({ graceful: true });
+      await ctx.start();
+      delete ctx.env.HTTPS_PROXY; delete ctx.env.NODE_EXTRA_CA_CERTS;
+      const added = await ctx.change("add-go", "connections.add", { kind: "add_model", provider: "openai-compatible", endpoint: goEndpoint, label: "OpenCode Go", credential: { kind: "api_key", value: "sk-ual-go-plan-key" } });
+      if (added.result.status !== "applied") fail(`Adding the OpenCode Go key was not applied: ${added.result.reason ?? added.result.status}.`, ...added.paths);
+      const picked = await ctx.check("pick-plan-model", `enclavis-connect control memory.change commit '{"op":"model","observer":"${planModel}","reflector":"${planModel}"}' --confirm`, "MemoryChangedV1");
+      const spend = await ctx.check("plan-spend", `enclavis-connect control memory.change commit '{"op":"spend","cents":1}' --confirm`);
+      state.keyCalls = state.order.length;
+      const asked = await ask(ctx, "ask-design", fourthAsk);
+      const design = () => learned(ctx).some((item) => item.text.includes("design files live in the studio folder"));
+      await until(() => design() && state.go.order.includes("reflect"), quietMs + 6 * 60_000);
+      const { view, path } = await brainRead(ctx, "brain-on-plan");
+      const order = ctx.save("plan-calls.json", JSON.stringify({ plan: state.go.order, key: state.order.slice(state.keyCalls), passedOn: [...state.go.passed] }, null, 2));
+      const priced = ctx.save("plan-priced.json", JSON.stringify({ plan: brainCents(ctx, "plan"), key: brainCents(ctx, "pay_per_token"), limitCents: 1 }, null, 2));
+      const logged = ctx.save("hold-log-plan.txt", holdLines(ctx).join("\n"));
+      if (!design()) fail(`Brain did not learn through the plan. It shows ${view.learning?.problem ?? "no problem"}.`, path, order, priced);
+      const observed = state.go.order.findIndex((step) => step.startsWith("observe:")), reflected = state.go.order.indexOf("reflect");
+      if (!(observed >= 0 && reflected > observed)) fail("Brain did not keep calling the plan after its first priced call.", order);
+      const plan = brainCents(ctx, "plan");
+      if (!(plan.calls >= 2 && plan.cents > 1)) fail("The plan calls were not priced past the 1 cent spend.", priced);
+      if (view.learning?.problem) fail(`A problem shows on the plan: ${view.learning.problem}`, path);
+      if (!(view.spend?.spentTodayCents < 1) || Math.abs(view.spend.spentTodayCents - brainCents(ctx, "pay_per_token").cents) > 1e-6) fail("Today's spend counts plan calls.", path, priced);
+      if (holdLines(ctx).length !== 1) fail("Connect logged a hold on the plan.", logged);
+      if (state.order.length !== state.keyCalls) fail("The key stand in got a Brain call while Brain was on the plan.", order);
+      return [...added.paths, picked.path, spend.path, asked.path, path, order, priced, logged];
+    },
+  },
+  {
+    user: `Positive control: the owner picks ${model}, paid per token on the loopback key, for Brain again, keeps the 1 cent spend, types a fifth ask that says when the support rota changes, and leaves it quiet.`,
+    see: "Brain holds the session. memory.read shows the hold problem, Connect logs one new hold line, the session stays queued, and neither stand in gets a Brain call.",
+    run: async (ctx, state) => {
+      const picked = await ctx.check("pick-key-model", `enclavis-connect control memory.change commit '{"op":"model","observer":"${model}","reflector":"${model}"}' --confirm`, "MemoryChangedV1");
+      const planCalls = state.go.order.length, keyCalls = state.order.length;
+      const asked = await ask(ctx, "ask-rota", fifthAsk);
+      await until(() => holdLines(ctx).length > 1, quietMs + 4 * 60_000);
+      const lines = holdLines(ctx);
+      const logged = ctx.save("hold-log-key.txt", lines.join("\n"));
+      const { view, path } = await brainRead(ctx, "brain-key-held");
+      const waiting = ctx.save("queued-key-held.json", JSON.stringify(queued(ctx), null, 2));
+      if (view.learning?.problem !== heldProblem) fail(`memory.read shows ${JSON.stringify(view.learning?.problem)}, not the hold.`, path, logged);
+      if (lines.length !== 2) fail(`Connect logged ${lines.length - 1} new hold lines, not 1.`, logged);
+      if (queued(ctx).sessions !== 1) fail("The held session is not queued.", waiting);
+      if (state.go.order.length !== planCalls || state.order.length !== keyCalls) fail("A Brain call went out during the hold.", ctx.save("key-held-calls.json", JSON.stringify({ plan: state.go.order, key: state.order }, null, 2)));
+      return [picked.path, asked.path, logged, path, waiting];
     },
   },
 ];

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { connectionChecks, listCatalogueModels, readModelTargetEligibility } from "../persistence/model-connection-store.js";
 import { modelPriceOf } from "../persistence/model-prices.js";
+import { connectionBilling } from "../persistence/invocation-store.js";
 import { memoryAgentId, sha256 } from "../persistence/memory-store.js";
 import { sendOutbound } from "../upstream/http-request.js";
 import { doorRequestTimeoutMs, maximumAnswerBytes } from "./model-endpoint-primitives.js";
@@ -66,19 +67,22 @@ export const brainAsk = (origin: () => string, pass: () => string): BrainAsk => 
  * its prompt at the dearest rate any connection serving the model may charge fits in what is
  * left today, and its answer is bounded to the rest. Every prompt token is at least one byte, so
  * the prompt's bytes are its most tokens, and a long context tier past them cannot apply. A model
- * with no known price is not called under a limit.
- * ponytail: the Codex subscription refuses an answer bound and its seam takes the bound out, so
- * a Brain call there is not held to it; its cost is a plan's value, not money spent.
+ * with no known price is not called under a limit. A model served only on plans is never held:
+ * a plan's calls are not money spent, and the plan's own limits hold them at the provider.
  */
 export const spendGate = (database: DatabaseSync, ask: BrainAsk, left: () => number | undefined): BrainAsk => async (model, system, user) => {
   const room = left();
   if (room === undefined) return ask(model, system, user);
-  const prices = listCatalogueModels(database).filter((row) => row.operationKey === model).map((row) => modelPriceOf(database, row.connectionId, model));
+  const serving = listCatalogueModels(database).filter((row) => row.operationKey === model);
+  const billed = serving.filter((row) => connectionBilling(database, row.connectionId) !== "plan");
+  if (serving.length > 0 && billed.length === 0) return ask(model, system, user);
+  const prices = billed.map((row) => modelPriceOf(database, row.connectionId, model));
   if (prices.length === 0 || prices.some((price) => price === undefined)) throw new SpendReached();
   const bytes = Buffer.byteLength(JSON.stringify(messagesOf(system, user)));
   const rates = prices.flatMap((price) => [price!, ...price!.tiers.filter((tier) => bytes > tier.above)]);
-  // A long cache write costs at most two and a half times input; thinking is charged at its own rate when it has one.
-  const input = Math.max(...rates.map((rate) => Math.max(2.5 * rate.input, rate.cacheWrite ?? 0, rate.cacheRead ?? 0)));
+  // Brain asks no cache write. The door marks a call to an Anthropic key for a five minute write, priced at cacheWrite;
+  // only a Claude plan gets the hour long write, and a plan is not held. Thinking is charged at its own rate when it has one.
+  const input = Math.max(...rates.map((rate) => Math.max(rate.input, rate.cacheWrite ?? 0, rate.cacheRead ?? 0)));
   const output = Math.max(...rates.map((rate) => Math.max(rate.output, rate.reasoning ?? 0)));
   const promptCents = bytes * input / 10_000;
   const maxTokens = output === 0 ? undefined : Math.floor((room - promptCents) * 10_000 / output);
@@ -168,7 +172,7 @@ export const pickMemoryModels = async (database: DatabaseSync, probe: (candidate
   };
   let observer: string | undefined = chosen.observer, reflector: string | undefined = chosen.reflector;
   if (observer === undefined || reflector === undefined) {
-    // The plan model needs a known price too, so the daily spend limit can still hold its calls.
+    // The plan model needs a known price too, as every candidate does.
     const planned = listed.find((candidate) => candidate.model === plan);
     const planPasses = planned !== undefined && await passes(planned);
     let cheapest: MemoryModel | undefined;
