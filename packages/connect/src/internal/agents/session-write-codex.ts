@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pastHomes } from "./memory-backfill-read.js";
 import type { ImportedSession, WrittenSession } from "./session-import.js";
 
-/** A Codex rollout under sessions/YYYY/MM/DD, the layout `codex resume` lists. Codex reads it as a legacy rollout. */
+/** A Codex rollout under sessions/YYYY/MM/DD, the layout `codex resume` lists. Codex reads it as a legacy rollout, and its name from session_index.jsonl. */
 export const writeCodexSession = async (record: ImportedSession): Promise<WrittenSession> => {
   const session = randomUUID();
   const created = new Date().toISOString();
@@ -27,10 +27,12 @@ export const writeCodexSession = async (record: ImportedSession): Promise<Writte
     }
   }
   const [day, time] = created.split("T") as [string, string];
-  const folder = join(pastHomes().codex, "sessions", ...day.split("-"));
+  const home = pastHomes().codex;
+  const folder = join(home, "sessions", ...day.split("-"));
   await mkdir(folder, { recursive: true });
   const path = join(folder, `rollout-${day}T${time.slice(0, 8).replaceAll(":", "-")}-${session}.jsonl`);
   record.checkAccess();
   await writeFile(path, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`, { flag: "wx" });
+  await appendFile(join(home, "session_index.jsonl"), `${JSON.stringify({ id: session, thread_name: `Imported: ${record.title}`, updated_at: created })}\n`);
   return { session, path, resume: `codex resume ${session}` };
 };

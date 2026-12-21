@@ -19,10 +19,10 @@ const openCodeId = "ses_4cafe0000000UalCodexOC01";
 const imported = /Imported into codex as ([0-9a-f-]{36})\.\nFile: (\S+)\nResume: codex resume \1/;
 
 /** Imports one session into Codex with the owner terminal, and keeps what Connect answered. */
-const importInto = async (ctx, state, name, from, session) => {
+const importInto = async (ctx, state, name, from, session, ask) => {
   const typed = await ctx.check(name, `cd ~/work/ledger-app && enclavis-connect brain import --from ${from} --session ${session} --to codex --project ~/work/ledger-app --confirm`, imported);
   const [, id, file] = imported.exec(typed.out);
-  state.made.push({ name, id, file });
+  state.made.push({ name, id, file, title: `Imported: ${ask}` });
   return typed.path;
 };
 
@@ -62,7 +62,7 @@ export const steps = [
   {
     user: "Imports the Claude Code session into Codex, then the OpenCode session.",
     see: "Each says Imported into codex as <id>, its rollout file, and Resume: codex resume <id>.",
-    run: async (ctx, state) => [await importInto(ctx, state, "import-claude-to-codex", "claude-code", claudeId), await importInto(ctx, state, "import-opencode-to-codex", "opencode", openCodeId)],
+    run: async (ctx, state) => [await importInto(ctx, state, "import-claude-to-codex", "claude-code", claudeId, "Why do the invoice totals drift by a cent?"), await importInto(ctx, state, "import-opencode-to-codex", "opencode", openCodeId, "Why is the ledger report slow?")],
   },
   {
     user: "Opens each rollout file.",
@@ -85,7 +85,7 @@ export const steps = [
   },
   {
     user: "The phone reads GET /api/session over the link, as the phone app does.",
-    see: "Both imported sessions show under Codex as ses.codex.<id>, in ledger-app.",
+    see: "Both imported sessions show under Codex as ses.codex.<id>, in ledger-app, each titled Imported: and its first ask.",
     run: async (ctx, state) => {
       const wanted = state.made.map(({ id }) => `ses.codex.${id}`);
       let rows = []; let status;
@@ -96,7 +96,7 @@ export const steps = [
         if (wanted.every((id) => rows.some((row) => row.id === id))) break;
       }
       const path = ctx.save("phone-sessions.json", JSON.stringify({ status, rows: rows.map(({ id, title, metadata, location }) => ({ id, title, harness: metadata?.harness, directory: location?.directory })) }, null, 2));
-      if (wanted.some((id) => { const row = rows.find((each) => each.id === id); return row?.metadata?.harness !== "codex" || row.location?.directory !== state.ledger; })) fail("The phone's session list does not show each import under Codex.", path);
+      if (state.made.some(({ id, title }) => { const row = rows.find((each) => each.id === `ses.codex.${id}`); return row?.metadata?.harness !== "codex" || row.location?.directory !== state.ledger || row.title !== title; })) fail("The phone's session list does not show each import under Codex with its title.", path);
       return path;
     },
   },

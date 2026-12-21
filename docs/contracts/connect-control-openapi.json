@@ -1288,6 +1288,7 @@
               "to": {
                 "enum": [
                   "claude-code",
+                  "codex",
                   "opencode",
                   "pi"
                 ]
