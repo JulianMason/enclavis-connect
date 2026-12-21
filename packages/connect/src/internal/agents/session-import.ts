@@ -7,6 +7,7 @@ import { redactSecrets } from "./memory-redact.js";
 import { firstAsk, history, notice, visibleSession } from "./session-history.js";
 import { grantedSession, grantRevision, sessionKeyFor } from "./session-settings.js";
 import { writeClaudeSession } from "./session-write-claude.js";
+import { writeCodexSession } from "./session-write-codex.js";
 import { writeOpenCodeSession } from "./session-write-opencode.js";
 import { writePiSession } from "./session-write-pi.js";
 
@@ -17,7 +18,7 @@ export interface ImportStep { readonly who: "person" | "agent"; readonly at: str
 export interface ImportedSession { readonly from: string; readonly session: string; readonly folder: string; readonly title: string; readonly steps: readonly ImportStep[]; readonly checkAccess: () => void }
 export interface WrittenSession { readonly session: string; readonly path: string; readonly resume: string }
 
-const writers = { "claude-code": writeClaudeSession, opencode: writeOpenCodeSession, pi: writePiSession };
+const writers = { "claude-code": writeClaudeSession, codex: writeCodexSession, opencode: writeOpenCodeSession, pi: writePiSession };
 const safeName = (text: string, fallback: string) => text.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || fallback;
 const argsOf = (raw: string): Record<string, unknown> => {
   try { const value: unknown = JSON.parse(raw); if (typeof value === "object" && value !== null && !Array.isArray(value)) return value as Record<string, unknown>; } catch { /* plain text arguments */ }

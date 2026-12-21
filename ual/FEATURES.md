@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 113 covered, 65 missing, 6 pending live evidence.
+Totals: 114 covered, 65 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -87,6 +87,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | A tool that changes things waits for the owner and runs once when allowed, also after two and a half minutes, with OpenCode on its one call the whole time | OpenCode, owner terminal | harness-asks-connect | covered |
 | A harness with its own model uses Connect's tools while Connect has no model | OpenCode on its own free model | attach-own-model | covered |
 | An imported session shows in the harness's own list and resumes | OpenCode, Pi | session-import | covered |
+| A past Claude Code or OpenCode session imports into Codex as a rollout with the notice and no secret, the phone's session list shows it under Codex, and with session reading off the import is refused | Codex, `brain import`, phone web app | session-import-codex | covered |
 | Connect sees a harness's own tools, and Activity lists each call with its result | OpenCode on its own free model | harness-own-tools | covered |
 | Taking Connect's hook out of a harness shows in Activity and on its card | OpenCode | harness-own-tools | covered |
 | With the phone remote on, a harness's own ask waits in Connect and its call runs once when allowed | Claude Code hook input, owner terminal | harness-own-asks | covered |

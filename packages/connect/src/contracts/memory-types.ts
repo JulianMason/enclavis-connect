@@ -131,7 +131,7 @@ export type MemoryChangeV1 =
   | { readonly op: "shared_unlink"; readonly project: string; readonly folder: string; readonly conversationId: string }
   | { readonly op: "sessions"; readonly project: string; readonly enabled: boolean }
   /** Copy one past session from a project with session reading on into another harness. */
-  | { readonly op: "import"; readonly from: "claude-code" | "codex" | "opencode"; readonly session: string; readonly to: "claude-code" | "opencode" | "pi"; readonly project: string }
+  | { readonly op: "import"; readonly from: "claude-code" | "codex" | "opencode"; readonly session: string; readonly to: "claude-code" | "codex" | "opencode" | "pi"; readonly project: string }
   | { readonly op: "forget"; readonly itemId: number }
   | { readonly op: "forget_all" }
   | { readonly op: "mode"; readonly agentId: string; readonly mode: MemoryModeV1 }

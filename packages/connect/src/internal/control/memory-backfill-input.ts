@@ -26,7 +26,7 @@ export const parseSessionChange = (item: WireObject): Extract<MemoryChangeV1, { 
   const exact = (...keys: string[]) => Object.keys(item).every((key) => key === "op" || key === "project" || keys.includes(key));
   if (op === "sessions" && exact("enabled") && typeof enabled === "boolean") return { op, project, enabled };
   const validSession = isWireText(session) && /^[\w.:-]{1,128}$/.test(session);
-  if (op === "import" && exact("from", "session", "to") && validSession && (from === "claude-code" || from === "codex" || from === "opencode") && (to === "claude-code" || to === "opencode" || to === "pi")) return { op, from, session, to, project };
+  if (op === "import" && exact("from", "session", "to") && validSession && (from === "claude-code" || from === "codex" || from === "opencode") && (to === "claude-code" || to === "codex" || to === "opencode" || to === "pi")) return { op, from, session, to, project };
   if (!isWireText(folder) || !isAbsolute(folder) || folder.length > 4096 || folder.includes("\0")) return undefined;
   if (conversationId !== undefined && (!isWireText(conversationId) || !/^[a-f0-9]{32}$/.test(conversationId))) return undefined;
   if (op === "shared_link" && exact("folder", "conversationId", "agent", "session") && validSession && isWireText(agent) && ["claude-code", "codex", "opencode"].includes(agent)) return { op, project, folder, agent, session, ...(conversationId ? { conversationId } : {}) };

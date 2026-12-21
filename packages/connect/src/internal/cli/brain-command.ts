@@ -10,7 +10,7 @@ import { sessionProject } from "./sessions-command.js";
 const usage = `Usage: enclavis-connect brain sessions on|off --project <path> [--confirm]
        enclavis-connect brain sessions off --key <saved-permission> [--confirm]
        enclavis-connect brain learn --project <path> --agents claude-code,codex,opencode --since YYYY-MM-DD [--confirm]
-       enclavis-connect brain import --from claude-code|codex|opencode --session <id> --to claude-code|opencode|pi --project <path> [--confirm]`;
+       enclavis-connect brain import --from claude-code|codex|opencode --session <id> --to claude-code|codex|opencode|pi --project <path> [--confirm]`;
 
 const change = (input: MemoryChangeV1, confirm: boolean) => requestControl("memory.change", "commit", input, undefined, undefined, confirm);
 const backfill = async () => {
@@ -81,7 +81,7 @@ export const runBrainCommand = async (args: readonly string[]): Promise<number> 
     const project = verb === "learn" ? repository : await sessionProject(root, true);
     if (importing) {
       const { from, session, to } = values;
-      if ((from !== "claude-code" && from !== "codex" && from !== "opencode") || (to !== "claude-code" && to !== "opencode" && to !== "pi") || !session) { console.error(usage); return 2; }
+      if ((from !== "claude-code" && from !== "codex" && from !== "opencode") || (to !== "claude-code" && to !== "codex" && to !== "opencode" && to !== "pi") || !session) { console.error(usage); return 2; }
       const done = await change({ op: "import", from, session, to, project }, values.confirm === true) as { imported?: { harness: string; session: string; path: string; resume: string } };
       if (!done.imported) throw new Error("Connect did not import the session.");
       console.log(`Imported into ${done.imported.harness} as ${done.imported.session}.\nFile: ${done.imported.path}\nResume: ${done.imported.resume}`);
