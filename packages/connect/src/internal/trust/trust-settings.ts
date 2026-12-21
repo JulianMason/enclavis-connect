@@ -75,7 +75,7 @@ export const TRUST = {
   running_call_limit:{ label: "Limit on running calls per harness", kind: "count", value: null, levels: ["home", "harness"], looser: "longer" },
   memory_use: { label: "Brain gives harnesses what it knows", help: "Off sends no notes from Brain to this harness. Brain can still learn.", kind: "switch", value: true, levels: ["home", "harness"], looser: "none" },
   memory_learn: { label: "Brain learns from harness chats", help: "Off keeps these chats private. Brain learns nothing from them.", kind: "switch", value: true, levels: ["home", "harness"], looser: "none" },
-  memory_spend: { label: "Brain may spend per day, in cents", help: "Past this, Brain stops learning until tomorrow. Harnesses still get what it knows.", kind: "count", value: 100, levels: ["home"], looser: "longer", min: 1, max: 100000 },
+  memory_spend: { label: "Brain may spend per day, in cents", help: "Counts only model calls paid as you go. Calls on a plan are free here. Past this, Brain stops learning until tomorrow. Harnesses still get what it knows.", kind: "count", value: 100, levels: ["home"], looser: "longer", min: 1, max: 100000 },
   notify_approvals: { label: "Notify me when a harness asks", kind: "switch", value: true, levels: ["home"], looser: "none" },
   notify_needs: { label: "Notify me when something needs me", kind: "switch", value: true, levels: ["home"], looser: "none" },
 } as const satisfies Record<string, Definition>;

@@ -111,7 +111,7 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
             <h2>Daily spend</h2>
             <div className="list">
               <div className="set wrap">
-                <span>Brain may spend per day<small>Past this, Brain stops learning until tomorrow.</small></span>
+                <span>Brain may spend per day<small>Counts only model calls paid as you go. Calls on a plan are free here. Past this, Brain stops learning until tomorrow.</small></span>
                 <div className="sched-line">
                   <span className="brain-dollar">$</span>
                   <input className="sched-num" type="number" min={0.01} max={1000} step={0.01} inputMode="decimal" aria-label="Dollars per day" value={dollars} onChange={(event) => { setDollars(event.target.value); setRefused(undefined); }} />
