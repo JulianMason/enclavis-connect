@@ -12,7 +12,7 @@ import WebSocket, { type RawData } from "ws";
 import type { GrantRegister } from "../agents/grants.js";
 import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
-import { addPairedDevice, listPairedDevices, markEnclavisLink, pairedDeviceByKey, pairedDeviceKind, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceKind, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
+import { addPairedDevice, enclavisWebLinks, listPairedDevices, markEnclavisLink, notePairedDeviceLinked, pairedDeviceByKey, pairedDeviceKind, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceKind, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
 import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { forgetCloudConnections } from "../control/cloud-connections.js";
@@ -296,6 +296,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       for (const open of requests.values()) open.destroy();
       requests.clear();
       sessions.get(device.deviceId)?.delete(link);
+      notePairedDeviceLinked(database, device.deviceId);
     });
     const answerWith = (stream: number, status: number, body: string): void => answerOn(link, stream, status, body);
     const start = (stream: number, payload: Buffer): void => {
@@ -537,6 +538,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     const set = sessions.get(device.deviceId) ?? new Set<SealedLink>();
     set.add(link);
     sessions.set(device.deviceId, set);
+    notePairedDeviceLinked(database, device.deviceId);
     idle = setTimeout(() => link.end(), idleMs);
   };
 
@@ -709,7 +711,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   void startListening().catch(() => undefined);
 
   return {
-    status: () => ({ relayUrl: identity()?.relay_url ?? undefined, listening: listener?.listening ?? false, pairingUntil: pairing === undefined || pairing.until < Date.now() ? undefined : new Date(pairing.until).toISOString(), devices: listPairedDevices(database), phone: options.phone?.on() ?? false, phoneAwake: options.phone?.awake() ?? false, phonePending: waiting === undefined ? undefined : { name: waiting.name, until: new Date(waiting.until).toISOString() }, team: options.members?.status() }),
+    status: () => ({ relayUrl: identity()?.relay_url ?? undefined, listening: listener?.listening ?? false, pairingUntil: pairing === undefined || pairing.until < Date.now() ? undefined : new Date(pairing.until).toISOString(), devices: listPairedDevices(database).map((device) => (sessions.get(device.deviceId)?.size ?? 0) > 0 ? { ...device, linkedAt: new Date().toISOString() } : device), phone: options.phone?.on() ?? false, phoneAwake: options.phone?.awake() ?? false, phonePending: waiting === undefined ? undefined : { name: waiting.name, until: new Date(waiting.until).toISOString() }, team: options.members?.status() }),
     setRelay: async (url) => {
       if (url !== undefined && !/^wss:\/\/[^\s]{1,2040}$/.test(url)) throw new Error("The relay address must start with wss://.");
       await root();
@@ -743,7 +745,8 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       // A refused pairing ends the waiting link, so the phone stops waiting for Connect.
       try { deviceId = addPairedDevice(database, held.name, held.key, at, undefined, "phone"); } catch (error) { held.told.end(); throw error; }
       if (held.passkey !== undefined) savePhonePasskey(database, deviceId, held.passkey, at);
-      if (held.enclavis) markEnclavisLink(database, deviceId, at);
+      // A Link Enclavis press links again: the web links paired before it are retired, so one Enclavis web stays.
+      if (held.enclavis) { markEnclavisLink(database, deviceId, at); for (const old of enclavisWebLinks(database)) if (old !== deviceId) removeDevice(old, "owner"); }
       held.told.send(Frame.Hello, 0, Buffer.from(JSON.stringify({ deviceId, route: held.route })));
       held.told.end();
       log({ event: "reach_device_paired" });

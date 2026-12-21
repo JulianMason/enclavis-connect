@@ -662,9 +662,9 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v133Expectation,
   // v134 rebuilds approval_answers with the same columns, so only the version moves.
   { ...v133Expectation, version: 134 },
-  ...[135, 136, 137, 138, 139, 140, 141, 142, 143].map((version) => ({ ...v133Expectation, version,
+  ...[135, 136, 137, 138, 139, 140, 141, 142, 143, 144].map((version) => ({ ...v133Expectation, version,
     triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : []), ...(version >= 140 ? memoryChangeTriggers : []), ...(version >= 141 ? keyUsesTriggers : []), ...(version >= 142 ? [brainSourceItemsKept] : [])], tables: [
-    ...v133Expectation.tables.map((table) => version >= 139 && table.name === "memory_state" ? { name: table.name, columns: [...table.columns, "chosen_observer", "chosen_reflector"] } : table),
+    ...v133Expectation.tables.map((table) => version >= 139 && table.name === "memory_state" ? { name: table.name, columns: [...table.columns, "chosen_observer", "chosen_reflector"] } : version >= 144 && table.name === "paired_devices" ? { name: table.name, columns: [...table.columns, "linked_at"] } : table),
     { name: "project_claims", columns: ["project_id", "grant_key", "attachment", "run_id", "task", "files", "expires_at"] },
     { name: "project_handoffs", columns: ["seq", "project_id", "grant_key", "recipient", "sender", "message", "at", ...(version >= 136 ? ["recipient_run"] : [])] },
     ...(version < 138 ? [] : [

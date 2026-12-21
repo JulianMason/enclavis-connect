@@ -11,7 +11,7 @@ import { memberOfAgent } from "./team-store.js";
  * named in plain words, that asks before any change or delete until the person says otherwise.
  * A new device reaches read tools only; the owner can let it reach more.
  */
-export interface PairedDevice { readonly deviceId: string; readonly name: string; readonly publicKey: string; readonly pairedAt: string; readonly removedAt: string | undefined; readonly reach: DeviceReach; readonly kind: DeviceKind }
+export interface PairedDevice { readonly deviceId: string; readonly name: string; readonly publicKey: string; readonly pairedAt: string; readonly removedAt: string | undefined; readonly reach: DeviceReach; readonly kind: DeviceKind; readonly linkedAt: string | undefined }
 
 /** A device reaches tools and models as a caller. A phone reaches only the phone door, and the Enclavis team cloud only Brain sync, so neither gets an attachment. */
 export type DeviceKind = "device" | "phone" | "cloud";
@@ -26,7 +26,7 @@ const absent = sha256("absent");
 
 export const isPairedDevice = (agentId: string | undefined): boolean => agentId !== undefined && /^device-[0-9a-f-]{36}$/.test(agentId);
 
-const rowOf = (row: Record<string, unknown>): PairedDevice => ({ deviceId: String(row.device_id), name: String(row.name), publicKey: String(row.public_key), pairedAt: String(row.paired_at), removedAt: row.removed_at === null ? undefined : String(row.removed_at), reach: row.reach === "full" ? "full" : "reads", kind: row.kind === "phone" || row.kind === "cloud" ? row.kind : "device" });
+const rowOf = (row: Record<string, unknown>): PairedDevice => ({ deviceId: String(row.device_id), name: String(row.name), publicKey: String(row.public_key), pairedAt: String(row.paired_at), removedAt: row.removed_at === null ? undefined : String(row.removed_at), reach: row.reach === "full" ? "full" : "reads", kind: row.kind === "phone" || row.kind === "cloud" ? row.kind : "device", linkedAt: row.linked_at === null ? undefined : String(row.linked_at) });
 
 export const listPairedDevices = (db: DatabaseSync): PairedDevice[] => db.prepare("SELECT * FROM paired_devices ORDER BY paired_at").all().map(rowOf);
 
@@ -103,6 +103,12 @@ export const markEnclavisLink = (db: DatabaseSync, deviceId: string, at: string)
 /** Whether this live phone is the Enclavis web link. A link paired again later by an ordinary pairing is not. */
 export const linkedToEnclavis = (db: DatabaseSync, deviceId: string): boolean =>
   db.prepare("SELECT 1 FROM paired_devices d JOIN trust_changes t ON t.scope = 'device' AND t.key = 'enclavis_link' AND t.value_json = json_quote(d.device_id) AND t.at >= d.paired_at WHERE d.device_id = ? AND d.kind = 'phone' AND d.removed_at IS NULL").get(deviceId) !== undefined;
+
+/** The device holds its link now, or its link just ended: Connect keeps when it last reached this Mac. */
+export const notePairedDeviceLinked = (db: DatabaseSync, deviceId: string): void => { db.prepare("UPDATE paired_devices SET linked_at = ? WHERE device_id = ?").run(new Date().toISOString(), deviceId); };
+
+/** The live Enclavis web links: the phones a Link Enclavis press marked, and the ones the web named so before the mark existed. */
+export const enclavisWebLinks = (db: DatabaseSync): string[] => listPairedDevices(db).filter((device) => device.kind === "phone" && device.removedAt === undefined && (device.name === "Enclavis web" || linkedToEnclavis(db, device.deviceId))).map((device) => device.deviceId);
 
 /**
  * A key paired once comes back when a browser links again with its stable key. A live row of the same kind answers as it is,
