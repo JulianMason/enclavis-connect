@@ -42,6 +42,7 @@ const problems: Readonly<Record<string, readonly [cause: string, again: string]>
   status_401: ["Brain's model needs you to sign in again.", ""],
   status_403: ["Connect did not let Brain's call through. Check Pause and your limits.", ""],
   status_429: ["Brain's model is busy or past its limit.", "Brain will try again later."],
+  spend_held: ["Brain stopped learning for today. Its next step costs more than what is left of today's spend.", "Brain starts again at midnight, or when you raise Daily spend in Brain settings."],
 };
 const problemOf = (kind: string, paused: boolean): string => {
   const [cause, again] = problems[kind] ?? [kind.startsWith("status_5") ? "Brain's model provider did not answer." : "Brain's model refused the call.", "Brain will try again later."];

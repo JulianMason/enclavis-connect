@@ -247,14 +247,13 @@ const observe = async (database: DatabaseSync, sessionHash: string, write: Obser
     done, () => allowed() && JSON.stringify(read().slice(0, batch.length)) === JSON.stringify(batch), [sessionHash, batch[0]!.id, last.id]);
 };
 
-/** Skip unchanged batches after a review or a possibly charged attempt. Never use this hint to authorize writes. */
+/** Skip unchanged batches after a review or a possibly charged attempt, across restarts. Never use this hint to authorize writes. */
 type Batch = { project: string | null; items: Item[]; revision: string };
-const skipReflection = new WeakMap<DatabaseSync, Set<string>>();
 const grownLog = (database: DatabaseSync): Batch | undefined => {
   const scopes = database.prepare(`SELECT project FROM memory_items WHERE state = 'active' AND priority != 'high'
     GROUP BY project HAVING count(*) >= 24 OR (count(*) > 1 AND sum(length(text)) >= ?) ORDER BY count(*) DESC`);
   const rows = database.prepare(`${evidence} AND priority != 'high' ORDER BY priority, topic, happened_at DESC, id DESC`);
-  const seen = skipReflection.get(database);
+  const seen = database.prepare("SELECT 1 FROM memory_reflected WHERE revision = ?");
   // SAFETY: named scope and evidence columns from active memory_items.
   for (const { project } of scopes.all(reflectTokens * 4) as { project: string | null }[]) {
     if (!currentMemoryProject(database, project)) continue;
@@ -263,7 +262,7 @@ const grownLog = (database: DatabaseSync): Batch | undefined => {
     const pending = () => {
       if (items.length < 2) return undefined;
       const revision = sha256(JSON.stringify(items));
-      return seen?.has(revision) ? undefined : { project, items, revision };
+      return seen.get(revision) ? undefined : { project, items, revision };
     };
     for (const item of rows.iterate(project) as Iterable<Item>) {
       const cost = item.text.length + item.topic.length + 64;
@@ -346,8 +345,9 @@ export const runMemoryOnce = async (database: DatabaseSync, unheld: BrainAsk, no
   if (state.backoff_until !== null && state.backoff_until > now.toISOString()) return;
   const limit = trustAmount(database, "memory_spend");
   const canSpend = (): boolean => limit === undefined || memorySpentToday(database, now) < limit;
-  if (!canSpend()) return;
-  const ask = spendGate(database, unheld, () => limit === undefined ? undefined : limit - memorySpentToday(database, now));
+  // A call that goes out ends a spend hold.
+  const ask = spendGate(database, (...call) => { database.prepare("UPDATE memory_state SET last_error_kind = NULL WHERE last_error_kind = 'spend_held'").run(); return unheld(...call); },
+    () => limit === undefined ? undefined : limit - memorySpentToday(database, now));
   // SAFETY: one aggregate row.
   const ready = database.prepare("SELECT session_hash FROM memory_turns GROUP BY session_hash HAVING sum(tokens) >= ? OR max(at) <= ? ORDER BY min(at) LIMIT 1").get(observeTokens, new Date(now.getTime() - quietMs).toISOString()) as { session_hash: string } | undefined;
   const backfilling = backfillRunning(database);
@@ -375,25 +375,29 @@ export const runMemoryOnce = async (database: DatabaseSync, unheld: BrainAsk, no
         throw error;
       }
     };
-    if (ready !== undefined && canSpend()) { doing = "observe"; await observe(database, ready.session_hash, write); }
+    if (ready !== undefined) { doing = "observe"; await observe(database, ready.session_hash, write); }
     if (backfilling && canSpend()) { doing = "backfill"; await runBackfill(database, write, canSpend, observeTokens); }
     const grown = grownLog(database);
-    if (grown !== undefined && canSpend()) {
+    if (grown !== undefined) {
       doing = "reflect";
       try { await reflect(database, ask, models.reflector, grown); }
       catch (error) {
-        if (error instanceof SpendReached) return;
+        if (error instanceof SpendReached) throw error;
         // Only a proven pre-dispatch failure can safely enter the runner's backoff.
         if (error instanceof OutboundTransportError && error.dispatch === "not_sent") throw error;
         console.error(JSON.stringify({ event: "memory_runner_failed", doing, kind: error instanceof UnreadableNotes ? "unreadable_notes" : "reflection_failed" }));
       }
-      const seen = skipReflection.get(database) ?? new Set<string>();
-      seen.add(grown.revision);
-      skipReflection.set(database, seen);
+      database.prepare("INSERT INTO memory_reflected (revision) VALUES (?) ON CONFLICT DO NOTHING").run(grown.revision);
     }
-    database.prepare("UPDATE memory_state SET failures = 0, backoff_until = NULL, last_error_kind = NULL WHERE singleton = 1").run();
+    // A pass with no call leaves a spend hold standing.
+    database.prepare("UPDATE memory_state SET failures = 0, backoff_until = NULL, last_error_kind = CASE last_error_kind WHEN 'spend_held' THEN 'spend_held' END WHERE singleton = 1").run();
   } catch (error) {
-    if (error instanceof SpendReached) return;
+    if (error instanceof SpendReached) {
+      // Once per hold, not once a minute: only a call that goes out ends it. A cut answer is held by the next pass, which knows the amounts.
+      if (error.neededCents !== undefined && database.prepare("UPDATE memory_state SET last_error_kind = 'spend_held' WHERE singleton = 1 AND last_error_kind IS NOT 'spend_held'").run().changes === 1)
+        console.error(JSON.stringify({ event: "memory_spend_held", doing, neededCents: Number(error.neededCents.toFixed(4)), leftCents: Number(error.leftCents!.toFixed(4)) }));
+      return;
+    }
     const failures = state.failures + 1;
     const kind = error instanceof BrainCallFailed ? `status_${error.status}` : error instanceof UnreadableNotes ? "unreadable_notes" : error instanceof NoMemoryModel ? "no_model" : error instanceof OutboundTransportError ? "unreachable" : "internal";
     database.prepare("UPDATE memory_state SET failures = ?, backoff_until = ?, last_error_kind = ? WHERE singleton = 1").run(skip ? 0 : failures, new Date(now.getTime() + Math.min(2 ** failures * 60_000, 6 * 60 * 60_000)).toISOString(), kind);

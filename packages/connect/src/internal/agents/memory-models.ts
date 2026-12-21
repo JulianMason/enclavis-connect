@@ -21,8 +21,13 @@ export type BrainAsk = (model: string, system: string, user: string, maxTokens?:
 export class BrainCallFailed extends Error {
   constructor(readonly status: number) { super(`Brain's model call ended with ${status}`); this.name = "BrainCallFailed"; }
 }
-/** The next call could pass the owner's daily spend, or its answer was cut at what was left of it. Brain stops for today; nothing failed. */
-export class SpendReached extends Error { constructor() { super("Brain's daily spend is used up"); this.name = "SpendReached"; } }
+/**
+ * The next call could pass the owner's daily spend, or its answer was cut at what was left of it. Brain stops for today; nothing failed.
+ * A call held before it goes out carries what it needs and what is left, in cents.
+ */
+export class SpendReached extends Error {
+  constructor(readonly neededCents?: number, readonly leftCents?: number) { super("Brain's daily spend is used up"); this.name = "SpendReached"; }
+}
 
 const messagesOf = (system: string, user: string) => [{ role: "system", content: system }, { role: "user", content: user }];
 
@@ -77,7 +82,7 @@ export const spendGate = (database: DatabaseSync, ask: BrainAsk, left: () => num
   const output = Math.max(...rates.map((rate) => Math.max(rate.output, rate.reasoning ?? 0)));
   const promptCents = bytes * input / 10_000;
   const maxTokens = output === 0 ? undefined : Math.floor((room - promptCents) * 10_000 / output);
-  if (promptCents >= room || maxTokens !== undefined && maxTokens < 1) throw new SpendReached();
+  if (promptCents >= room || maxTokens !== undefined && maxTokens < 1) throw new SpendReached(promptCents + (output === 0 ? 0 : output / 10_000), room);
   return ask(model, system, user, maxTokens);
 };
 

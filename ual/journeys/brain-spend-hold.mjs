@@ -4,7 +4,9 @@
 // prompt of a few kilobytes is priced at the base rate. Here the limit is 15 cents: more than twice a
 // short Brain prompt at the base rate, less than the first prompt at the long context rate. OpenCode
 // talks to a loopback stand in for gpt-6.3-astra through Connect; Brain's observer and reflector are
-// the same stand in, scripted. The reflector answers no notes, which Brain logs and passes over.
+// the same stand in, scripted. The reflector answers no notes, which Brain logs and passes over. A restart
+// does not read the same notes again. When the spend left cannot cover the next call, Brain holds, says so
+// once in the log and in its problem, and goes on as soon as the owner raises the spend.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -25,6 +27,8 @@ const animals = ["otter", "heron", "badger", "falcon"];
 const cards = colours.flatMap((colour, at) => animals.map((animal, index) => `The ${colour} ${animal} card lives in drawer ${at * animals.length + index + 1}.`));
 const firstAsk = `Our card drawers are final. ${cards.join(" ")} Reply with the single word ok`;
 const secondAsk = "We release from the main branch every Tuesday. Reply with the single word ok";
+const thirdAsk = "The blue team owns the billing service. Reply with the single word ok";
+const heldProblem = "Brain stopped learning for today. Its next step costs more than what is left of today's spend. Brain starts again at midnight, or when you raise Daily spend in Brain settings.";
 
 /** Connect's own records, read only. */
 const readDb = (ctx, sql, ...args) => {
@@ -35,6 +39,8 @@ const readDb = (ctx, sql, ...args) => {
 const learned = (ctx) => readDb(ctx, "SELECT text, learned_at FROM memory_items WHERE state = 'active' ORDER BY id");
 const queued = (ctx) => readDb(ctx, "SELECT count(*) AS turns, count(DISTINCT session_hash) AS sessions FROM memory_turns")[0];
 const brainRead = async (ctx, name) => { const read = await ctx.check(name, "enclavis-connect control memory.read query", "MemoryReadV1"); return { view: JSON.parse(read.out), path: read.path }; };
+const reflects = (state) => state.order.filter((step) => step === "reflect").length;
+const holdLines = (ctx) => readFileSync(join(ctx.dir, "daemon.log"), "utf8").split("\n").filter((line) => line.includes('"event":"memory_spend_held"'));
 const until = async (test, ms) => { for (const end = Date.now() + ms; Date.now() < end; await pause(10_000)) if (test()) return true; return test(); };
 
 /** Brain's observer writes each sentence of the person's turns that states a fact as one note at its turn's minute; the reflector answers no notes. */
@@ -107,6 +113,62 @@ export const steps = [
       if (!/## Topics in use\n\n\{Team facts\}\n\n## Conversation/.test(release ?? "")) fail("Brain's observer was not shown the topics in use.", prompts);
       if (!(view.spend?.spentTodayCents < cents) || view.learning?.problem) fail("Brain went past its limit or shows a problem.", path);
       return [items, order, prompts, logged, path, waiting];
+    },
+  },
+  {
+    user: "The owner restarts Connect and leaves it for three minutes.",
+    see: "Brain does not read the same notes again: the stand in gets no new reflect call.",
+    run: async (ctx, state) => {
+      // Both reflections are kept before the restart, so the restart cannot cut one short.
+      await until(() => reflects(state) === 2 && readDb(ctx, "SELECT count(*) AS n FROM memory_reflected")[0].n === 2, 3 * 60_000);
+      state.reflected = reflects(state);
+      if (state.reflected !== 2) fail(`The stand in got ${state.reflected} reflect calls before the restart, not 2.`, ctx.save("before-restart.json", JSON.stringify(state.order, null, 2)));
+      await ctx.stopConnect({ graceful: true });
+      await ctx.start();
+      await pause(3.5 * 60_000);
+      const order = ctx.save("after-restart.json", JSON.stringify(state.order, null, 2));
+      if (reflects(state) !== state.reflected) fail(`Brain read the same notes again after the restart: ${reflects(state) - state.reflected} new reflect calls.`, order);
+      return [order];
+    },
+  },
+  {
+    user: "The owner lowers Brain's daily spend to 1 cent, types a third OpenCode ask that says who owns billing, and leaves Connect for fifteen minutes.",
+    see: "Brain holds the quiet session. memory.read shows why in plain words. Connect logs one line with what the next call needs and what is left, once, not every minute. The session stays queued and no reflect call goes out.",
+    run: async (ctx, state) => {
+      const spend = await ctx.check("lower-spend", `enclavis-connect control memory.change commit '{"op":"spend","cents":1}' --confirm`);
+      const asked = await ask(ctx, "ask-billing", thirdAsk);
+      await until(() => holdLines(ctx).length > 0, quietMs + 4 * 60_000);
+      await pause(4 * 60_000);
+      const lines = holdLines(ctx);
+      const logged = ctx.save("hold-log.txt", lines.join("\n"));
+      const { view, path } = await brainRead(ctx, "brain-held");
+      const waiting = ctx.save("queued-held.json", JSON.stringify(queued(ctx), null, 2));
+      if (view.learning?.problem !== heldProblem) fail(`memory.read shows ${JSON.stringify(view.learning?.problem)}, not the hold.`, path, logged);
+      if (lines.length !== 1) fail(`Connect logged the hold ${lines.length} times, not once.`, logged);
+      const held = JSON.parse(lines[0].slice(lines[0].indexOf("{")));
+      if (held.doing !== "observe" || !(held.neededCents > held.leftCents) || !(held.leftCents > 0)) fail("The hold line does not show what the call needs and what is left.", logged);
+      if (queued(ctx).sessions !== 1) fail("The held session is not queued.", waiting);
+      if (reflects(state) !== state.reflected) fail("A reflect call went out during the hold.", ctx.save("held-calls.json", JSON.stringify(state.order, null, 2)));
+      return [spend.path, asked.path, logged, path, waiting];
+    },
+  },
+  {
+    user: "The owner raises Brain's daily spend to one dollar.",
+    see: "Within minutes Brain reads the held session and learns who owns billing. The problem clears. The notes changed, so the reflector reads them again, once. The hold was logged once in all.",
+    run: async (ctx, state) => {
+      const spend = await ctx.check("raise-spend", `enclavis-connect control memory.change commit '{"op":"spend","cents":100}' --confirm`);
+      const billing = () => learned(ctx).some((item) => item.text.includes("blue team owns the billing service"));
+      await until(() => billing() && reflects(state) === state.reflected + 1, 4 * 60_000);
+      const { view, path } = await brainRead(ctx, "brain-resumed");
+      const order = ctx.save("resumed-calls.json", JSON.stringify(state.order, null, 2));
+      const logged = ctx.save("hold-log-after.txt", holdLines(ctx).join("\n"));
+      if (!billing()) fail("Brain did not learn the held session after the spend was raised.", path, order);
+      if (view.learning?.problem) fail(`The problem did not clear: ${view.learning.problem}`, path);
+      if (reflects(state) !== state.reflected + 1) fail(`Changed notes gave ${reflects(state) - state.reflected} reflect calls, not 1.`, order);
+      const last = state.fixtures.model.calls.map((sent) => [words(sent.messages?.[0]?.content), words(sent.messages?.at(-1)?.content)]).filter(([system]) => system.startsWith("Identify semantic repeats")).at(-1);
+      if (!last?.[1].includes("blue team owns the billing service")) fail("The new reflect call did not read the changed notes.", order);
+      if (holdLines(ctx).length !== 1) fail("Connect logged the hold again.", logged);
+      return [spend.path, path, order, logged];
     },
   },
 ];

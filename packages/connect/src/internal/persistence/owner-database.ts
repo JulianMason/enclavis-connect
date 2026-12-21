@@ -105,6 +105,7 @@ export const plannedTableNames = [
   "brain_observed",
   "brain_sources",
   "brain_source_items",
+  "memory_reflected",
   "model_holds",
   "skill_sources",
   "skill_library",
