@@ -421,6 +421,9 @@
                     "$ref": "#/components/schemas/product.status.query"
                   },
                   {
+                    "$ref": "#/components/schemas/activity.query"
+                  },
+                  {
                     "$ref": "#/components/schemas/notices.read.query"
                   },
                   {
@@ -9442,6 +9445,38 @@
         "x-connect-effect": "owner.query",
         "x-connect-owner": "ProductProjection"
       },
+      "activity.query": {
+        "type": "object",
+        "title": "activity query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "activity"
+          },
+          "input": {
+            "type": "object",
+            "title": "ActivityQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Lifecycle"
+      },
       "notices.read.query": {
         "type": "object",
         "title": "notices.read query",
@@ -12049,6 +12084,7 @@
               "product.command_line",
               "product.update",
               "product.status",
+              "activity",
               "notices.read",
               "agents.progress",
               "product.changes",

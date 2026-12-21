@@ -20,6 +20,7 @@ import { handleWorkbenchFolder, handleWorkbenchOpen, handleWorkbenchUpdateApply,
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import { handleWorkspaces } from "./workspace-commands.js";
 import { handleReach, type Reach } from "./reach-commands.js";
+import { connectActivity } from "./activity.js";
 import { handleGovernance } from "./governance-commands.js";
 import { handleLogins } from "./logins-commands.js";
 import { deviceAsk, handleBrowserAccess } from "./browser-access.js";
@@ -203,6 +204,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       if (!answered) return { status: 409, body: JSON.stringify({ error: hosted ? "approval_unconfirmed" : "approval_changed" }) };
       return { status: 200, body: JSON.stringify(result) };
     }
+    if (path === "/activity") return database === undefined ? unavailable("activity_unavailable") : { status: 200, body: JSON.stringify(connectActivity(database, { runner: reach?.runner?.activity(), agents: enclavis?.accountSnapshot().roomWake?.agents })) };
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
     if (path === "/pause") { const paused = (JSON.parse(raw) as { paused: boolean }).paused; if (paused) reach?.runner?.end(); return held === undefined ? unavailable("pause_unavailable") : held.pause(paused); }
     if (path === "/removals/hold") return held === undefined ? unavailable("removals_unavailable") : held.hold(JSON.parse(raw) as HeldRemovalRequestV1);

@@ -3,10 +3,13 @@
 // @enclavis/sealed-link-web. The runner is a loopback stand in this journey starts: it serves both
 // routes, with Range and If-None-Match, and keeps what each request carried. Connect learns of it only
 // from the setting ENCLAVIS_CONNECT_RUNNER, which a Connect on its default data
-// folder ignores. Tokens are made fresh here and written to no evidence file.
+// folder ignores. Tokens are made fresh here and written to no evidence file. At the end the runner
+// command issues a session, and the web app opens the runner's live browser stream and uses its
+// download and upload routes, while enclavis-connect control activity reports the open socket.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { openBrowser } from "../lib/browser.mjs";
@@ -32,6 +35,8 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const stubRunner = (state) => {
   const seen = [];
   const label = (value) => Object.entries(state.tokens).find(([, each]) => each === value)?.[0] ?? (value === undefined ? "none" : "unknown");
+  // Whose wsTicket a browser stream request carries: one the runner minted for Connect's session, the web app's own, or none.
+  const ticketOf = (url) => { const all = url.searchParams.getAll("wsTicket"); return { ticket: all.length === 0 ? "none" : state.tickets.has(all[0]) ? "connect" : all[0] === "device-ticket" ? "device" : "unknown", tickets: all.length, threadId: url.searchParams.get("threadId"), tabId: url.searchParams.get("tabId") }; };
   const json = (response, status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
   const server = createServer((request, response) => {
     const url = new URL(request.url, "http://runner");
@@ -39,7 +44,7 @@ const stubRunner = (state) => {
     const entry = { method: request.method, route: "other", token: "none", headers: Object.keys(request.headers).sort(), authorization: request.headers.authorization !== undefined, cookie: request.headers.cookie !== undefined, bodyBytes: 0 };
     if (url.pathname !== "/.well-known/t3/environment") seen.push(entry);
     const body = [];
-    request.on("data", (chunk) => { entry.bodyBytes += chunk.length; if (entry.route === "upload") body.push(chunk); });
+    request.on("data", (chunk) => { entry.bodyBytes += chunk.length; if (entry.route.endsWith("upload")) body.push(chunk); });
     if (url.pathname === "/.well-known/t3/environment") { json(response, 200, { environmentId: "stub-runner", serverVersion: "0.0.0-stub", capabilities: {} }); return; }
     if (parts[1] === "api" && parts[2] === "attachments" && parts[3] === "upload" && parts.length === 5) {
       entry.route = "upload"; entry.token = label(parts[4]); entry.contentType = request.headers["content-type"]; entry.contentLength = request.headers["content-length"];
@@ -74,8 +79,32 @@ const stubRunner = (state) => {
       response.end(request.method === "HEAD" ? undefined : asset.bytes);
       return;
     }
+    if (url.pathname === "/api/auth/websocket-ticket" && request.method === "POST") {
+      entry.route = "ticket"; request.resume();
+      if (state.session === undefined || request.headers.authorization !== `Bearer ${state.session}`) { json(response, 401, { error: { code: "unauthorized" } }); return; }
+      const ticket = randomBytes(24).toString("base64url");
+      state.tickets.add(ticket);
+      json(response, 200, { ticket });
+      return;
+    }
+    if (parts[1] === "api" && parts[2] === "preview-stream") {
+      Object.assign(entry, { route: `preview ${parts[3]}`, ...ticketOf(url), contentType: request.headers["content-type"] });
+      if (entry.ticket !== "connect") { request.resume(); json(response, 401, { error: { code: "unauthorized" } }); return; }
+      if (entry.route === "preview download" && request.method === "GET") { request.resume(); response.writeHead(200, { "content-type": "application/pdf", "content-length": String(state.download.length) }); response.end(state.download); return; }
+      if (entry.route === "preview upload" && request.method === "POST") { request.on("end", () => { const bytes = Buffer.concat(body); entry.stored = { size: bytes.length, sha256: sha(bytes) }; response.writeHead(204); response.end(); }); return; }
+    }
     request.resume();
     json(response, 404, { error: { code: "not_found" } });
+  });
+  // The live browser stream: a WebSocket that takes only a ticket the runner minted, with a thread and a tab.
+  const { WebSocketServer } = createRequire(join(repo, "packages/connect/package.json"))("ws");
+  const streams = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (request, socket, head) => {
+    const url = new URL(request.url, "http://runner");
+    const entry = { method: "UPGRADE", route: url.pathname === "/api/preview-stream/ws" ? "preview ws" : "other", ...ticketOf(url), memberId: request.headers["x-enclavis-member-id"] !== undefined };
+    seen.push(entry);
+    if (entry.route !== "preview ws" || entry.ticket !== "connect" || !entry.threadId || !entry.tabId) { socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n"); return; }
+    streams.handleUpgrade(request, socket, head, (stream) => { entry.opened = true; stream.send(`frame for ${entry.tabId}`); stream.on("close", () => { entry.closed = true; }); });
   });
   return { seen, server };
 };
@@ -105,12 +134,13 @@ const own = newKeyPair();
 const relay = relayOf(location.host);
 let link;
 let desk;
+let deskOwn;
 window.cap = RUNNER_BYTES_CAP;
 window.paired = pairDevice(relay, invite, own, "Enclavis web", (code) => { window.code = code; }).then(({ deviceId }) => { window.deviceId = deviceId; return "paired"; }, (error) => "not paired: " + error.message);
 window.connect = () => { link = createLink({ relay, route: invite.route, macKey: invite.macKey, own }); return link.connect().then(() => "linked"); };
 /** A second device on the same page, paired with a code from enclavis-connect devices pair, so Connect keeps it as kind device. */
 window.pairDesk = (code) => {
-  const deskOwn = newKeyPair();
+  deskOwn = newKeyPair();
   return pairDevice(relay, readInvite("#p=" + code + location.hash.slice(location.hash.indexOf("."))), deskOwn, "Desk device", () => undefined)
     .then(({ deviceId }) => { window.deskId = deviceId; desk = createLink({ relay, route: invite.route, macKey: invite.macKey, own: deskOwn }); return desk.connect(); })
     .then(() => "linked", (error) => "not linked: " + error.message);
@@ -124,6 +154,17 @@ window.socket = (from, path) => new Promise((resolve) => {
   socket.addEventListener("error", (event) => seen.errors.push(event.message ?? "error"));
   socket.addEventListener("close", (event) => { clearTimeout(timer); resolve({ ...seen, close: event.code }); });
 });
+window.linkDesk = () => { desk = createLink({ relay, route: invite.route, macKey: invite.macKey, own: deskOwn }); return desk.connect().then(() => "linked", (error) => "not linked: " + error.message); };
+/** A WebSocket on the phone's link that stays open until release, with the first message it got. */
+window.hold = (path) => new Promise((resolve) => {
+  const socket = window.held = createSealedWebSocket(link, path);
+  const seen = { opened: false, errors: [] };
+  const timer = setTimeout(() => resolve({ ...seen, timedOut: true }), 30000);
+  socket.addEventListener("message", (event) => { clearTimeout(timer); seen.opened = true; seen.first = String(event.data); resolve(seen); });
+  socket.addEventListener("error", (event) => seen.errors.push(event.message ?? "error"));
+  socket.addEventListener("close", (event) => { clearTimeout(timer); resolve({ ...seen, close: event.code }); });
+});
+window.release = () => new Promise((resolve) => { window.held.addEventListener("close", (event) => resolve(event.code)); window.held.close(1000); });
 const pattern = (size, seed) => { const bytes = new Uint8Array(size); for (let at = 0; at < size; at += 1) bytes[at] = (at * 31 + seed) & 0xff; return bytes; };
 const hex = (buffer) => Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
 /** The answer as its frames come, so a stream the Mac stops still says how many bytes came before the stop and why. */
@@ -164,6 +205,7 @@ export const steps = [
         "over cap asset token": { bytes: pattern(cap + 1, 17), type: "application/octet-stream", etag: "\"stub-over\"" },
       };
       state.stored = [];
+      state.tickets = new Set();
       state.runner = stubRunner(state);
       const port = state.port = await freePort();
       await new Promise((resolve) => state.runner.server.listen(port, "127.0.0.1", resolve));
@@ -173,7 +215,7 @@ export const steps = [
       writeFileSync(join(base, "userdata", "server-runtime.json"), JSON.stringify({ pid: process.pid, port }));
       state.calls = join(folder, "command-calls.txt");
       writeFileSync(state.calls, "");
-      const command = join(folder, "enclavis");
+      const command = state.command = join(folder, "enclavis");
       writeFileSync(command, `#!/bin/sh\necho "$1 $2 $3" >> "${state.calls}"\nexit 1\n`, { mode: 0o755 });
       ctx.env[setting] = JSON.stringify({ command, baseDir: base });
       await ctx.stopConnect();
@@ -213,6 +255,7 @@ export const steps = [
   ...assetSteps(),
   ...kindSteps(),
   ...gateSteps(),
+  ...streamSteps(),
 ];
 
 // An evaluate waits 30 seconds at most, and a 25 MB upload takes longer, so the page keeps each answer until it is read.
@@ -469,6 +512,96 @@ function gateSteps() {
         if (lines.length < 12 || lines.some((line) => !/"route":"(upload|asset)"/.test(line) || !/"status":"\d{3}"/.test(line) || line.includes("/api/"))) fail("The daemon log lacks the runner_bytes lines, or one names a path.", evidence);
         if (/auth session issue/.test(calls)) fail("Connect asked the runner for a session for a byte route.", evidence);
         return evidence;
+      },
+    },
+  ];
+}
+
+const activity = async (ctx, name) => {
+  const read = await ctx.check(name, "enclavis-connect control activity");
+  const said = JSON.parse(read.out);
+  if (Object.keys(said).sort().join() !== "busy,lastActivityAt,nextDueAt" || typeof said.busy !== "boolean") fail("control activity did not print busy, lastActivityAt and nextDueAt alone.", read.path);
+  return { ...said, path: read.path };
+};
+const stream = "/api/preview-stream/ws?threadId=thread-7&tabId=tab-3&wsTicket=device-ticket";
+const download = () => "/api/preview-stream/download?threadId=thread-7&tabId=tab-3&id=download-1&wsTicket=device-ticket";
+const previewUpload = () => "/api/preview-stream/upload?threadId=thread-7&tabId=tab-3&chooser=chooser-1&wsTicket=device-ticket";
+function streamSteps() {
+  return [
+    {
+      setup: "The runner command now issues a session as the runner does: auth session list prints none, issue prints a token for 24 hours. The stand in runner mints a WebSocket ticket for that token alone, and serves its live browser stream only with such a ticket and a thread and tab.",
+      user: "Reads enclavis-connect control activity. The web app opens the browser stream on the phone's link, sending a wsTicket of its own, and keeps it open. Activity is read again. The desk device opens the same path on its link.",
+      see: "Before: busy false. The phone's stream opens and its first message is the runner's. The runner saw one wsTicket, Connect's, never the web app's, with thread-7 and tab-3. Activity says busy true while it is open. The desk device is refused with 403 and the runner sees no request from it.",
+      run: async (ctx, state) => {
+        state.session = `session-${randomBytes(24).toString("base64url")}`;
+        writeFileSync(state.command, `#!/bin/sh\necho "$1 $2 $3" >> "${state.calls}"\ncase "$1 $2 $3" in\n"auth session list") echo '[]' ;;\n"auth session issue") echo '{"token":"${state.session}","expiresAt":"${new Date(Date.now() + 24 * 3_600_000).toISOString()}"}' ;;\n"auth session revoke") ;;\n*) exit 1 ;;\nesac\n`, { mode: 0o755 });
+        const before = await activity(ctx, "activity-before");
+        const from = state.runner.seen.length;
+        const held = await state.browser.evaluate(`hold(${JSON.stringify(stream)})`);
+        const seenPhone = since(state, from).filter((each) => each.method === "UPGRADE");
+        const open = await activity(ctx, "activity-open");
+        const relinked = await state.browser.evaluate("linkDesk()");
+        const middle = state.runner.seen.length;
+        const desk = refusal(await state.browser.evaluate(`socket("desk", ${JSON.stringify(stream)})`));
+        const seenDesk = since(state, middle);
+        state.heldFrom = from;
+        const evidence = ctx.save("stream-open.json", JSON.stringify({ before, held, runnerSawPhone: seenPhone, open, relinked, desk, runnerSawDesk: seenDesk }, null, 2));
+        if (before.busy !== false) fail("Activity said busy before anything was live, so busy true later proves nothing.", evidence, before.path);
+        if (!held.opened || held.first !== "frame for tab-3") fail("The phone did not open the runner's browser stream.", evidence);
+        if (seenPhone.length !== 1 || seenPhone[0].ticket !== "connect" || seenPhone[0].tickets !== 1 || seenPhone[0].threadId !== "thread-7" || seenPhone[0].tabId !== "tab-3") fail("The runner did not get Connect's own ticket alone with the thread and tab.", evidence);
+        if (open.busy !== true) fail("Activity did not say busy while the stream was open.", evidence, open.path);
+        if (relinked !== "linked" || desk.opened || desk.status !== 403 || typeof desk.code !== "string") fail("The desk device was not refused the browser stream with 403.", evidence);
+        if (seenDesk.length !== 0) fail("The runner saw a request from the desk device.", evidence);
+        return [before.path, open.path, evidence];
+      },
+    },
+    {
+      user: "The web app downloads a browser stream file and uploads 1,000 bytes as multipart to the chooser, both with a wsTicket of its own, then uploads 26,214,401 bytes. The desk device asks for the same download and upload.",
+      see: "The phone's download gets 200 with the runner's bytes and the upload gets 204. The runner saw Connect's ticket alone on each and the upload whole. The larger upload gets 413 too_large and the runner sees none of it. Each desk request is refused with 403 and the runner sees none.",
+      run: async (ctx, state) => {
+        state.download = pattern(2 * 1024 * 1024 + 3, 29);
+        const from = state.runner.seen.length;
+        const got = await ask(state, "GET", undefined, download);
+        const sent = await ask(state, "POST", undefined, previewUpload, { body: { size: 1000, seed: 31 }, contentType: "multipart/form-data; boundary=stub" });
+        const seenPhone = since(state, from).filter((each) => each.route.startsWith("preview"));
+        const middle = state.runner.seen.length;
+        const over = await ask(state, "POST", undefined, previewUpload, { body: { size: cap + 1, seed: 31 }, contentType: "multipart/form-data; boundary=stub" });
+        const deskGot = await ask(state, "GET", undefined, download, { from: "desk" });
+        const deskSent = await ask(state, "POST", undefined, previewUpload, { body: { size: 1000, seed: 31 }, from: "desk" });
+        await pause(1_000);
+        const seenAfter = since(state, middle);
+        const evidence = ctx.save("stream-bytes.json", JSON.stringify({ wantedSha256: sha(state.download), got: { ...got, text: undefined }, sent, runnerSawPhone: seenPhone, over, desk: { download: { status: deskGot.status, code: errorOf(deskGot).code }, upload: { status: deskSent.status, code: errorOf(deskSent).code } }, runnerSawAfter: seenAfter }, null, 2));
+        if (got.status !== 200 || got.sha256 !== sha(state.download) || got.headers["content-type"] !== "application/pdf") fail("The phone's browser stream download did not come back whole.", evidence);
+        if (sent.status !== 204) fail("The phone's browser stream upload did not get 204.", evidence);
+        if (seenPhone.length !== 2 || seenPhone.some((each) => each.ticket !== "connect" || each.tickets !== 1) || seenPhone[1].stored?.sha256 !== sha(pattern(1000, 31)) || seenPhone[1].contentType !== "multipart/form-data; boundary=stub") fail("The runner did not get Connect's ticket alone and the whole upload.", evidence);
+        if (over.status !== 413 || errorOf(over).code !== "too_large") fail("A browser stream upload over 25 MB did not get 413 too_large.", evidence);
+        if (deskGot.status !== 403 || deskSent.status !== 403) fail("The desk device was not refused the browser stream bytes with 403.", evidence);
+        if (seenAfter.length !== 0) fail("The runner saw the upload over 25 MB or a desk request.", evidence);
+        return evidence;
+      },
+    },
+    {
+      user: "The web app closes the browser stream. Activity is read again. Then the daemon log is searched for the runner session token and each ticket.",
+      see: "The runner sees the stream close. Activity says busy false, and lastActivityAt is the close, within this step. The log has runner_session_issued and the preview_download and preview_upload runner_bytes lines, and no session token or ticket.",
+      run: async (ctx, state) => {
+        const closing = Date.now();
+        const code = await state.browser.evaluate("release()");
+        let closed = false;
+        for (let tries = 0; tries < 40 && !closed; tries += 1) { closed = since(state, state.heldFrom).some((each) => each.route === "preview ws" && each.closed); if (!closed) await pause(250); }
+        const after = await activity(ctx, "activity-after");
+        const at = Date.parse(after.lastActivityAt ?? "");
+        const log = readFileSync(join(ctx.dir, "daemon.log"), "utf8");
+        const secrets = [state.session, ...state.tickets];
+        const leaked = secrets.filter((value) => log.includes(value)).length;
+        const control = [`noise ${state.session} noise`].filter((text) => text.includes(state.session)).length;
+        const lines = log.split("\n").filter((line) => /"runner_bytes".*"route":"preview_(download|upload)"/.test(line));
+        const evidence = ctx.save("stream-closed.json", JSON.stringify({ code, closed, after, secretsSearched: secrets.length, leaked, control, previewLines: lines, sessionIssued: log.includes("runner_session_issued") }, null, 2));
+        if (!closed) fail("The runner did not see the browser stream close.", evidence);
+        if (after.busy !== false) fail("Activity still said busy after the stream closed.", evidence, after.path);
+        if (!(at >= closing - 1_000 && at <= Date.now())) fail("lastActivityAt is not the stream's close.", evidence, after.path);
+        if (!log.includes("runner_session_issued") || lines.length < 3) fail("The daemon log lacks the session or the browser stream runner_bytes lines.", evidence);
+        if (control !== 1 || leaked !== 0) fail("A runner session token or ticket is in the daemon log.", evidence);
+        return [after.path, evidence];
       },
     },
   ];

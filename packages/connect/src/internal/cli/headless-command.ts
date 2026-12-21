@@ -66,12 +66,12 @@ export const repairProgressText = (progress: RepairProgressV1): string => {
   return [...lines, end, ...(said === undefined ? [] : [said])].join("\n");
 };
 
-/** enclavis-connect control <action> <query|prepare|commit|resume|cancel|retry> [input as JSON] [--confirm] [--json]. An approval is invocations.resume resume. */
+/** enclavis-connect control <action> [query|prepare|commit|resume|cancel|retry] [input as JSON] [--confirm] [--json]. The operation defaults to query. An approval is invocations.resume resume. */
 export const runControlCommand = async (args: readonly string[]): Promise<number> => {
   const confirm = args.includes("--confirm");
   const json = args.includes("--json");
-  const [actionId, operation, input = "{}"] = args.filter((arg) => arg !== "--confirm" && arg !== "--json");
-  if (actionId === undefined || !controlCommandOperations.includes(operation as ControlCommandOperation)) { console.error(`Usage: enclavis-connect control <action> <${controlCommandOperations.join("|")}> [input as JSON] [--confirm] [--json]`); return 2; }
+  const [actionId, operation = "query", input = "{}"] = args.filter((arg) => arg !== "--confirm" && arg !== "--json");
+  if (actionId === undefined || !controlCommandOperations.includes(operation as ControlCommandOperation)) { console.error(`Usage: enclavis-connect control <action> [${controlCommandOperations.join("|")}] [input as JSON] [--confirm] [--json]`); return 2; }
   let value: object;
   try { value = JSON.parse(input) as object; } catch { console.error("The input is not JSON."); return 2; }
   try {

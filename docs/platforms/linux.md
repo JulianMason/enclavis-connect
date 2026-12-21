@@ -29,6 +29,16 @@ Shared code: `defaultDataDirectory`, `defaultSocketPath` and `serviceLogDirector
 
 The service unit carries the data folder, the socket, `XDG_DATA_HOME` and `XDG_STATE_HOME` from the shell that installed it, so the service and that shell always use the same folders.
 
+## Activity
+
+`enclavis-connect control activity` is a read. It needs no `--confirm`, prints one JSON object and exits 0. A host that suspends an idle machine can ask it before it suspends.
+
+| Field | Meaning |
+|-------|---------|
+| `busy` | `true` while a model or tool call, a scheduled run or an agent turn is live, or while a device holds a runner WebSocket open through Connect. |
+| `lastActivityAt` | The newest start or end of any of those, as an ISO time. `null` when there is none. |
+| `nextDueAt` | The earliest next time of a live schedule in this data folder, as an ISO time. `null` when there is none. |
+
 ## Secrets and approvals
 
 | Part | On a Mac | On Linux |
