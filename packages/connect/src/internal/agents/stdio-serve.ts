@@ -88,7 +88,8 @@ const startChild = async (options: StdioOptions, retain: StdioLink["retain"]): P
   const launch = await options.launch();
   if (launch === undefined) return undefined;
   const environment = probeEnvironment();
-  const child = spawn(launch.binary, [...launch.args], { cwd: launch.cwd, stdio: ["pipe", "pipe", "ignore"], env: { ...environment, ...launch.env, PATH: [dirname(launch.binary), environment.PATH].join(delimiter) } });
+  // Its own process group, so stopping it also stops what it started.
+  const child = spawn(launch.binary, [...launch.args], { cwd: launch.cwd, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "ignore"], env: { ...environment, ...launch.env, PATH: [dirname(launch.binary), environment.PATH].join(delimiter) } });
   const started = new Promise<boolean>((resolve) => { child.once("spawn", () => resolve(true)); child.once("error", () => resolve(false)); child.once("exit", () => resolve(false)); });
   const pid = child.pid;
   const asked = new Map<string, { resolve(record: JsonRecord): void; reject(error: Error): void }>();

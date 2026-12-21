@@ -42,12 +42,18 @@ export const stopLeftOver = async (file: string): Promise<void> => {
   await rm(file, { force: true });
 };
 
+/** Signals a child that leads its own process group (started detached) with all it started, such as Codex's plugin fetch; any other child alone. */
+const signal = (child: ChildProcess, name: NodeJS.Signals): void => {
+  if (process.platform !== "win32" && child.pid !== undefined) try { process.kill(-child.pid, name); return; } catch { /* not a group leader */ }
+  child.kill(name);
+};
+
 /** Ends our own server: SIGTERM, then SIGKILL if it is still there after five seconds, since a busy OpenCode can miss SIGTERM. */
 export const end = (child: ChildProcess): Promise<void> => new Promise((resolve) => {
   if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
-  const timer = setTimeout(() => child.kill("SIGKILL"), stopWithinMs);
+  const timer = setTimeout(() => signal(child, "SIGKILL"), stopWithinMs);
   child.once("exit", () => { clearTimeout(timer); resolve(); });
-  child.kill("SIGTERM");
+  signal(child, "SIGTERM");
 });
 
 /** The server's origin, its login, and OpenCode's major version, which names the API it speaks. */
