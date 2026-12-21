@@ -160,7 +160,7 @@ export const beforeStart = async (ctx, state) => {
   // The window stand in sits where the desktop build goes for the tray steps.
   state.window = join(ctx.bin, "enclavis-connect-desktop");
   writeFileSync(state.window, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  Object.assign(ctx.env, { ENCLAVIS_CONNECT_SCRATCH_RUNNER: JSON.stringify({ command, baseDir: base }), ENCLAVIS_CONNECT_WINDOW_PATH: state.window, ENCLAVIS_CONNECT_TEST_TEAM_LIST_STALE_MS: String(staleMs) });
+  Object.assign(ctx.env, { ENCLAVIS_CONNECT_RUNNER: JSON.stringify({ command, baseDir: base }), ENCLAVIS_CONNECT_WINDOW_PATH: state.window, ENCLAVIS_CONNECT_TEST_TEAM_LIST_STALE_MS: String(staleMs) });
 };
 
 export const steps = [

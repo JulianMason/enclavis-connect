@@ -1,6 +1,6 @@
 // Runner bridge: a web app paired with Connect reaches the local Enclavis runner over the real relay.
 // The runner is a scratch one built from a local clone of its source (UAL_RUNNER_SOURCE), with its
-// own home in the run folder. Connect learns of it only from ENCLAVIS_CONNECT_SCRATCH_RUNNER, which a
+// own home in the run folder. Connect learns of it only from ENCLAVIS_CONNECT_RUNNER, which a
 // Connect on its default data folder ignores. A recorder sits between Connect and the runner, so the
 // journey sees every request Connect makes; it keeps Connect's runner pass in memory only.
 import { execFileSync } from "node:child_process";
@@ -19,7 +19,7 @@ export const needs = [];
 
 const source = process.env.UAL_RUNNER_SOURCE ?? join(homedir(), ".cache/enclavis-work/rb-src");
 const page = `https://${relay}/runner-check`;
-const setting = "ENCLAVIS_CONNECT_SCRATCH_RUNNER";
+const setting = "ENCLAVIS_CONNECT_RUNNER";
 const scopes = ["orchestration:read", "orchestration:operate", "filesystem:read", "filesystem:write", "terminal:read", "terminal:operate", "source-control:write", "providers:manage", "preview:operate"];
 // Ports other work on this Mac holds, beyond the ones freePort already skips.
 const held = new Set([3874, 49374, 56571]);
@@ -137,7 +137,7 @@ const stopRunner = async (state) => {
 
 export const steps = [
   {
-    setup: "A scratch Enclavis runner from the local runner source, with its own home in the run folder and a recorder in front of it. Connect restarts with only the scratch runner setting.",
+    setup: "A scratch Enclavis runner from the local runner source, with its own home in the run folder and a recorder in front of it. Connect restarts with only the runner setting.",
     run: async (ctx, state) => {
       if (!existsSync(join(source, "apps/server/src/bin.ts"))) fail(`No runner source at ${source}. Name a clone with UAL_RUNNER_SOURCE.`);
       state.folder = join(ctx.dir, "rb"); state.base = join(state.folder, "base");

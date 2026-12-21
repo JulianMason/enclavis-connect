@@ -121,7 +121,8 @@ jobs:
           smoke none none
       # A box with no systemd, as a container or a microVM guest: the tarball in the Dockerfile's
       # pinned base, where one service start must leave connectd running detached and holding its
-      # harness port on loopback, a second start must find it, and service stop must end it.
+      # harness port on loopback and reaching the stand in runner ENCLAVIS_CONNECT_RUNNER names, a second
+      # start must find it, and service stop must end it. The old runner setting name must reach none.
       - name: Start and stop with no systemd
         if: ${{ !cancelled() }}
         run: |

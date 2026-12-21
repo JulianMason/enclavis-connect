@@ -230,7 +230,7 @@ export const beforeStart = (ctx, state) => {
   state.window = join(ctx.bin, "enclavis-connect-desktop");
   writeFileSync(state.window, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   // discover: the scratch Connect looks for the runner as an installed one does, in its scratch home.
-  Object.assign(ctx.env, { ENCLAVIS_CONNECT_SCRATCH_RUNNER: "discover", ENCLAVIS_CONNECT_WINDOW_PATH: state.window });
+  Object.assign(ctx.env, { ENCLAVIS_CONNECT_RUNNER: "discover", ENCLAVIS_CONNECT_WINDOW_PATH: state.window });
   // The runner server outlives Connect, so the run stops it.
   ctx.onStop(() => { try { process.kill(JSON.parse(read(state.runtime)).pid); } catch {} });
 };

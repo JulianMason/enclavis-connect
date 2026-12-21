@@ -24,7 +24,7 @@ const NAMES = {
   scratchKeychain: "ENCLAVIS_CONNECT_SCRATCH_KEYCHAIN",
   scratchPairing: "ENCLAVIS_CONNECT_SCRATCH_PAIRING_MS",
   scratchWebSockets: "ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS",
-  scratchRunner: "ENCLAVIS_CONNECT_SCRATCH_RUNNER",
+  runner: "ENCLAVIS_CONNECT_RUNNER",
   testTeamListStale: "ENCLAVIS_CONNECT_TEST_TEAM_LIST_STALE_MS",
 } as const;
 type Setting = keyof typeof NAMES;
@@ -86,16 +86,16 @@ export const connectEnvironment = {
     return targets;
   },
   /**
-   * The Enclavis runner a scratch Connect reaches, as JSON: {"command":"/path/enclavis","baseDir":"/path/home"}.
-   * Undefined on the default data folder, which finds the installed runner. Null for a scratch
-   * Connect with none named, so a scratch Connect never reaches the runner installed on this Mac.
+   * The Enclavis runner a Connect on a named data folder reaches, as JSON: {"command":"/path/enclavis","baseDir":"/path/home"}.
+   * Undefined on the default data folder, which finds the installed runner. Null on a named data
+   * folder with none named, so such a Connect never reaches the runner installed on this computer.
    * "discover" finds it as the installed Connect does, only under a HOME that is not the account's own.
    */
-  scratchRunner: (): { readonly command: string; readonly baseDir: string } | null | undefined => {
+  runner: (): { readonly command: string; readonly baseDir: string } | null | undefined => {
     if (read("dataDirectory") === undefined || read("dataDirectory") === defaultDataDirectory()) return undefined;
-    if (read("scratchRunner") === "discover") return homedir() !== userInfo().homedir ? undefined : null;
+    if (read("runner") === "discover") return homedir() !== userInfo().homedir ? undefined : null;
     let asked: { command?: unknown; baseDir?: unknown } | undefined;
-    try { asked = JSON.parse(read("scratchRunner") ?? "null") as typeof asked; } catch { return null; }
+    try { asked = JSON.parse(read("runner") ?? "null") as typeof asked; } catch { return null; }
     return typeof asked?.command === "string" && typeof asked.baseDir === "string" ? { command: asked.command, baseDir: asked.baseDir } : null;
   },
 };

@@ -2,7 +2,7 @@
 // reads an asset from its asset route, over the real relay, through link.request in
 // @enclavis/sealed-link-web. The runner is a loopback stand in this journey starts: it serves both
 // routes, with Range and If-None-Match, and keeps what each request carried. Connect learns of it only
-// from the scratch setting ENCLAVIS_CONNECT_SCRATCH_RUNNER, which a Connect on its default data
+// from the setting ENCLAVIS_CONNECT_RUNNER, which a Connect on its default data
 // folder ignores. Tokens are made fresh here and written to no evidence file.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -17,7 +17,7 @@ export const title = "Runner bytes";
 export const needs = [];
 
 const page = `https://${relay}/runner-bytes-check`;
-const setting = "ENCLAVIS_CONNECT_SCRATCH_RUNNER";
+const setting = "ENCLAVIS_CONNECT_RUNNER";
 const cap = 25 * 1024 * 1024;
 const token = () => `${randomBytes(48).toString("base64url")}.${randomBytes(32).toString("base64url")}`;
 /** The same bytes the page makes: byte at is (at * 31 + seed) & 255. */
@@ -154,7 +154,7 @@ window.ask = async (method, path, { body, contentType, headers, raw, from } = {}
 
 export const steps = [
   {
-    setup: "A loopback stand in runner with its home in the run folder: an upload token signed for 3,000,001 bytes, one signed for exactly 25 MB, and two assets (3 MB and exactly 25 MB) plus one a byte over 25 MB. Connect restarts with only the scratch runner setting. The runner command it names only notes that it ran.",
+    setup: "A loopback stand in runner with its home in the run folder: an upload token signed for 3,000,001 bytes, one signed for exactly 25 MB, and two assets (3 MB and exactly 25 MB) plus one a byte over 25 MB. Connect restarts with only the runner setting. The runner command it names only notes that it ran.",
     run: async (ctx, state) => {
       state.tokens = { "upload token": token(), "cap upload token": token(), "unsigned upload token": token(), "asset token": token(), "cap asset token": token(), "over cap asset token": token(), "unknown asset token": token() };
       state.signed = { "upload token": 3_000_001, "cap upload token": cap };

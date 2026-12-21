@@ -12,6 +12,7 @@ This page maps every part of Connect that assumed a Mac, and says what each part
 | Owner socket | `connectd.sock` in the data folder | `$XDG_RUNTIME_DIR/enclavis-connect.sock`. A shell without that variable, such as cron, finds the same folder at `/run/user/<uid>`. With a named data folder, or with no runtime folder at all, it is `connectd.sock` in the data folder. `ENCLAVIS_CONNECT_SOCKET` wins. |
 | Service logs | `connectd.log` and `connectd.error.log` in the data folder, written by launchd | The same two files, written by systemd, in `$XDG_STATE_HOME/enclavis-connect` (else `~/.local/state/enclavis-connect`). With a named data folder they stay in the data folder. Recent errors and the 4 MiB log trim read them there. |
 | Filesystem check | `df --libxo=json` | GNU `df --output=fstype`. Connect refuses a data folder on NFS, SMB, CIFS, 9p, sshfs or any FUSE mount. |
+| Enclavis runner | The installed runner, found from the default data folder | The same. With a named data folder, as in a microVM guest, Connect reaches only the runner `ENCLAVIS_CONNECT_RUNNER` names, as JSON `{"command","baseDir"}`, and none without it. |
 
 Shared code: `defaultDataDirectory`, `defaultSocketPath` and `serviceLogDirectory` in `packages/connect/src/internal/lifecycle/connect-environment.ts`. The CLI, the daemon and the control client all ask these.
 
@@ -141,7 +142,7 @@ Each runner job installs, runs `pnpm run ci` (typecheck, cargo test, the full vi
 10. checks the systemd unit with `systemd-analyze verify`, then installs it as a user service, checks status, the runtime socket and the state folder log, stops it and removes it;
 11. searches every log and data folder log for the stand in key, which must appear 0 times. A positive control first finds it where it is known to be.
 
-A second step runs the tarball in the Dockerfile's pinned base image, which has no systemd, with `scripts/no-systemd-smoke.mjs`. One `service start` must exit 0 and leave connectd running in its own session, logging to the data folder and holding its harness port on 127.0.0.1, where `/v1/models` refuses no pass and answers a delegation. A second start must find it and start no copy, and `service stop` must end it.
+A second step runs the tarball in the Dockerfile's pinned base image, which has no systemd, with `scripts/no-systemd-smoke.mjs`. One `service start` must exit 0 and leave connectd running in its own session, logging to the data folder and holding its harness port on 127.0.0.1, where `/v1/models` refuses no pass and answers a delegation. It must reach a loopback stand in runner that `ENCLAVIS_CONNECT_RUNNER` names. A second start must find it and start no copy, and `service stop` must end it. A start with only the old name, `ENCLAVIS_CONNECT_SCRATCH_RUNNER`, must reach no runner.
 
 ## Tests skipped on Linux
 

@@ -108,10 +108,10 @@ const installedRunner = async (): Promise<RunnerPlace | undefined> => {
   return command === undefined ? undefined : { command, baseDir: await homeOf(command) ?? join(homedir(), ".enclavis") };
 };
 
-/** A scratch Connect reaches only the runner its scratch setting names, never the one installed here. */
+/** A Connect on a named data folder reaches only the runner its runner setting names, never the one installed here. */
 const findRunner = async (): Promise<RunnerPlace | undefined> => {
-  const scratch = connectEnvironment.scratchRunner();
-  return scratch === undefined ? await installedRunner() : scratch ?? undefined;
+  const named = connectEnvironment.runner();
+  return named === undefined ? await installedRunner() : named ?? undefined;
 };
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
