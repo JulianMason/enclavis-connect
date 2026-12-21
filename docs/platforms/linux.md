@@ -63,6 +63,47 @@ Each refuses plainly on Linux. None of them is lost data: the rest of Connect wo
 | Executable packages | Run only inside the Mac sandbox | Connect does not start them. |
 | Window snapshot | A test hook that reads the Mac web view | Not offered. The Linux launch smoke takes a screen capture instead. |
 
+## Reach the member's Mac from a cloud guest
+
+A cloud computer can use the member's real Mac browser. The guest pairs a second data folder as a
+device of the Mac and runs a loopback proxy to it. The `mac-reach-guest` journey proves this path.
+
+On the Mac, in the Connect window, or headless with `--confirm`:
+
+```sh
+enclavis-connect devices relay wss://relay.enclavis.io/relay
+enclavis-connect devices pair --name "Cloud computer"     # prints the pairing code
+enclavis-connect devices reach <device> full               # after the guest pairs
+```
+
+In the guest:
+
+```sh
+export ENCLAVIS_CONNECT_DATA_DIR=/workspace/.enclavis-connect-mac
+mkdir -p -m 700 "$ENCLAVIS_CONNECT_DATA_DIR"
+enclavis-connect remote pair --relay wss://relay.enclavis.io/relay --code <code> --name "Cloud computer"
+(umask 077; enclavis-connect remote token > "$ENCLAVIS_CONNECT_DATA_DIR/mac-token")
+exec enclavis-connect remote run --port 8751
+```
+
+`remote run` stays in the foreground and listens on 127.0.0.1:8751 only. Keep it as the retained
+process. Port 8751 is fixed so the Codex entry does not change. It does not clash with the guest's
+own Connect. The token file has mode 0600.
+
+Codex entry, with `export ENCLAVIS_MAC_TOKEN=$(cat /workspace/.enclavis-connect-mac/mac-token)`:
+
+```toml
+[mcp_servers.mac]
+url = "http://127.0.0.1:8751/mcp"
+bearer_token_env_var = "ENCLAVIS_MAC_TOKEN"
+```
+
+The browser tools show as `browser.*`. Call one with `invoke`, for example
+`{"path":"browser.navigate","input":{"url":"https://example.com"}}`. A new device reaches read
+tools only, so a browser call fails with `permission_denied` until the owner sets reach full. A
+call can still wait for the owner's yes on the Mac. When the Mac is off or Connect is not running,
+a call fails at once with HTTP 503 and code `mac_unreachable`.
+
 ## Runtime fetched tools
 
 Connect fetches these only at setup, and runs a file only when its digest matches the pin.

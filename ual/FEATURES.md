@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 112 covered, 65 missing, 6 pending live evidence.
+Totals: 113 covered, 65 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -68,6 +68,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Harness port and proxy | `service get`, `service set` | none | missing |
 | LAN dashboard: on, off, pair, remove | `lan` | none | missing |
 | Remote access and relay | `remote`, `relay` | none | missing |
+| A cloud guest pairs a second data folder as a device of the Mac, runs `remote run` on loopback only, and drives the Mac browser through /mcp with the 0600 token. At reach reads a browser call is refused, `devices reach full --confirm` lets it run, Activity names the device, and with the Mac stopped a call fails at once with `mac_unreachable` | `remote pair`, `remote token`, `remote run`, `devices reach` | mac-reach-guest | covered |
 | Phone remote: point at the relay, turn on, pair a phone and confirm its six digits | `devices relay`, `devices phone on`, `devices phone pair`, `devices phone confirm` | phone-remote | covered |
 | Phone keep awake: on by default, the Mac holds a power only sleep stop while a phone is paired and the remote is on, and `awake off`, `awake on` and the remote off change it at once | `devices phone awake on`, `devices phone awake off`, `devices phone off` | phone-files | covered |
 | Devices and sets | `devices`, `sets` | none | missing |
