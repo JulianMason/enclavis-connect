@@ -91,6 +91,8 @@ export const pairCloud = async (link: MacLink, database: DatabaseSync, operation
 const COMPUTERS = "SELECT device_id FROM paired_devices WHERE removed_at IS NULL AND kind = 'device' AND json_quote(device_id) IN (SELECT value_json FROM trust_changes WHERE scope = 'device' AND key = 'cloud_computer')";
 /** The live cloud computer that holds this key, paired by devices.pair_computer and never by code. */
 export const cloudComputerByKey = (database: DatabaseSync, publicKey: string): string | undefined => (database.prepare(`${COMPUTERS} AND public_key = ?`).get(publicKey) as { device_id: string } | undefined)?.device_id;
+/** Whether this paired device is a live cloud computer. */
+export const isCloudComputer = (database: DatabaseSync, deviceId: string): boolean => database.prepare(`${COMPUTERS} AND device_id = ?`).get(deviceId) !== undefined;
 
 /**
  * A member's cloud computer, paired on the owner's Approve of a phone's ask. The computer made its own X25519 pair

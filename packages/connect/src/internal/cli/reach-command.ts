@@ -3,6 +3,7 @@ import { requestControl } from "../control/control-client.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { startRelay } from "../reach/relay.js";
 import { adoptPairing, deviceKey, devicePass, pairDevice, runDevice, signInDevice, teamAction } from "../reach/remote-side.js";
+import { followHandover, pullHandover } from "../reach/sign-in-handover.js";
 import { TEAM_READS } from "../reach/team.js";
 
 const flag = (args: readonly string[], name: string): string | undefined => { const at = args.indexOf(`--${name}`); return at === -1 ? undefined : args[at + 1]; };
@@ -22,7 +23,7 @@ const said = (error: unknown): string => {
 
 const usage: Record<string, string> = {
   relay: "Usage: enclavis-connect relay --port <number> [--host <address>] [--cert <file> --key <file>]",
-  remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote sso --team <team address> [--name <name>] | remote key | remote adopt <ComputerPairingV1 as JSON> | remote run [--port <number>] | remote token | remote team <action> [input as JSON]",
+  remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote sso --team <team address> [--name <name>] | remote key | remote adopt <ComputerPairingV1 as JSON> | remote run [--port <number>] | remote handover | remote token | remote team <action> [input as JSON]",
   team: "Usage: enclavis-connect team <action> [input as JSON] | team sso [show] | team sso set --issuer <https address> --client-id <id> --secret-file <file> --domains <a.com,b.com> [--role member|admin] [--open-join] [--confirm] | team sso off [--confirm] | team sso invite <email> [--role member|admin] [--confirm] | team sso uninvite <email> [--confirm]",
   devices: "Usage: enclavis-connect devices list | pair [--name <name>] [--kind cloud] [--confirm] | phone on|off|cancel | phone awake on|off | phone pair [--name <name>] [--confirm] | phone confirm <six digits> [--confirm] | rename <device> <name> | reach <device> reads|full [--confirm] | remove <device> | relay <wss address | none>",
   "rotate-key": "Usage: enclavis-connect rotate-key harness <harness> <token id> [--overlap <minutes>] | rotate-key device <device> [--confirm] | rotate-key owner",
@@ -83,11 +84,16 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       return 2;
     }
     if (command === "remote" && verb === "run") {
-      const device = await runDevice(dataDirectory(), Number(flag(args, "port") ?? 0), (text) => console.error(text));
+      const device = await runDevice(dataDirectory(), Number(flag(args, "port") ?? 0), (text) => console.error(text), followHandover(dataDirectory(), (text) => console.error(text)));
       out(`Tools: http://127.0.0.1:${device.port}/mcp`);
       out(`Models: http://127.0.0.1:${device.port}/v1`);
       await untilStopped(() => device.close());
       return 0;
+    }
+    // One pull of the sign ins the Mac hands this cloud computer, as remote run does by itself.
+    if (command === "remote" && verb === "handover") {
+      const device = await runDevice(dataDirectory(), 0, () => undefined);
+      try { return await pullHandover(dataDirectory(), device.port, out) === undefined ? 1 : 0; } finally { await device.close(); }
     }
     if (command === "remote" && verb === "token") {
       const pass = devicePass(dataDirectory());

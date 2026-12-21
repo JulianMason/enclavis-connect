@@ -131,6 +131,24 @@ const readKeychain = (service: string, account: string): Promise<{ readonly code
   execFile("/usr/bin/security", ["find-generic-password", "-s", service, "-a", account, "-w"], { timeout: 15_000, encoding: "utf8" }, (error, stdout) => done({ code: error === null ? 0 : typeof error.code === "number" ? error.code : 1, stdout }));
 });
 
+// ponytail: a 10 minute memo, since a cloud computer link asks for its handover digest every 10 seconds.
+let keychainMemo: { readonly at: number; readonly text: string | undefined } | undefined;
+/**
+ * The whole sign in a harness keeps, as its file holds it, or its Keychain item when there is no file. Only the
+ * cloud computer handover reads it, so the owner's computer in the cloud holds the same sign in. Codex and Claude Code.
+ */
+export const harnessSignInText = async (key: "codex" | "claude"): Promise<string | undefined> => {
+  const source = SOURCES[key]!;
+  try { return readFileSync(source.files()[0]!, "utf8"); } catch { /* no file: the Keychain may hold it */ }
+  const item = keychainOf(source);
+  if (item === undefined) return undefined;
+  if (keychainMemo === undefined || Date.now() - keychainMemo.at > 600_000) {
+    const read = await requireUsableKeychain().then(() => readKeychain(item.service, item.account), () => ({ code: -1, stdout: "" }));
+    keychainMemo = { at: Date.now(), text: read.code === 0 && parsed(read.stdout.trim()) !== undefined ? read.stdout.trim() : undefined };
+  }
+  return keychainMemo.text;
+};
+
 export type BorrowingCredentialStore = CredentialStore & {
   /** The harness a stored sign in is borrowed from, and what is wrong with it now. Never reads the Keychain. */
   borrowed(locator: CredentialLocator): Promise<{ readonly source: string; readonly harness: string; readonly problem?: HarnessSignInProblemV1 } | undefined>;

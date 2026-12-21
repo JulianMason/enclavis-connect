@@ -26,7 +26,7 @@ const client = join(repo, "ual/lib/cloud-client.mjs");
 const keyText = /^[A-Za-z0-9_-]{43}$/;
 
 /** The owner offers a phone link, the phone pairs with it, and the owner types the six digits. */
-const pairPhone = async (ctx, name, label) => {
+export const pairPhone = async (ctx, name, label) => {
   const own = web.newKeyPair();
   const asked = await ctx.check(`${name}-pair`, "enclavis-connect devices phone pair --confirm", `https://${relay}/pair#p=`);
   const invite = web.readInvite(new URL(asked.out.match(/https:\/\/\S+/)[0]).hash);
@@ -43,14 +43,14 @@ const pairPhone = async (ctx, name, label) => {
   return { link, deviceId: done.deviceId, paths: [asked.path, confirmed.path, path] };
 };
 /** One control action from a phone, as Connect answered it. */
-const phone = async (ctx, link, name, actionId, operation, input) => {
+export const phone = async (ctx, link, name, actionId, operation, input) => {
   let answer;
   try { answer = await web.controlAction(link, { actionId, operation, input }); } catch (error) { answer = { error: error.message, state: link.state }; }
   return { ...answer, path: ctx.save(`${name}.json`, JSON.stringify({ sent: { actionId, operation, input }, answer }, null, 2)) };
 };
-const pairComputer = (ctx, state, name, publicKey) => phone(ctx, state.phone.link, name, "devices.pair_computer", "commit", { publicKey, name: ` ${GUEST} ` });
+export const pairComputer = (ctx, state, name, publicKey) => phone(ctx, state.phone.link, name, "devices.pair_computer", "commit", { publicKey, name: ` ${GUEST} ` });
 /** The phone reads its ask until the owner's answer has run. */
-const outcome = async (ctx, state, name, askId) => {
+export const outcome = async (ctx, state, name, askId) => {
   for (let tries = 0; tries < 60; tries += 1) {
     const read = await phone(ctx, state.phone.link, name, "remote_change.read", "query", { askId });
     if (read.status !== 200 || read.body?.state !== "waiting") return read;
@@ -58,13 +58,13 @@ const outcome = async (ctx, state, name, askId) => {
   }
   fail("The ask never settled.", ctx.save(`${name}-waiting.txt`, "Still waiting after 30 seconds."));
 };
-const windowAnswer = async (ctx, state, name, op, askId) => {
+export const windowAnswer = async (ctx, state, name, op, askId) => {
   const pressed = await asWindow(ctx, state.seat, "browser_access.change", "commit", { op, askId });
   const path = ctx.save(`${name}-press.txt`, `${op}: ${pressed.status}\n${pressed.text}`);
   if (pressed.status !== 200) fail(`The window's ${op} was refused.`, path);
   return path;
 };
-const shaped = (result) => result !== null && typeof result === "object" && Object.keys(result).sort().join() === "deviceId,macKey,relay,route,schema" && result.schema === "ComputerPairingV1"
+export const shaped = (result) => result !== null && typeof result === "object" && Object.keys(result).sort().join() === "deviceId,macKey,relay,route,schema" && result.schema === "ComputerPairingV1"
   && /^device-[0-9a-f-]{36}$/.test(result.deviceId) && result.relay === `wss://${relay}/relay` && keyText.test(result.route) && keyText.test(result.macKey);
 const devices = async (ctx, name) => {
   const listed = await ctx.check(name, "enclavis-connect devices list");
@@ -84,7 +84,7 @@ const activity = (ctx, name) => {
 };
 
 /** One cloud computer: a Debian container with Connect for Linux unpacked, idle until a line runs in it. */
-const startGuest = async (ctx, state, n) => {
+export const startGuest = async (ctx, state, n) => {
   const tarball = process.env.UAL_LINUX_TARBALL;
   state.install = `/opt/${basename(tarball).replace(/\.tar\.gz$/, "")}`;
   const container = `cloud-computer-${process.pid}-${n}`;
@@ -99,11 +99,11 @@ const startGuest = async (ctx, state, n) => {
   return container;
 };
 /** One line typed in the guest, with Connect for Linux on its PATH and its own data folder. */
-const inGuest = async (ctx, state, container, name, line, data = DATA) => {
+export const inGuest = async (ctx, state, container, name, line, data = DATA) => {
   const done = await run(docker, ["exec", container, "sh", "-c", `export PATH=${state.install}/bin:$PATH ENCLAVIS_CONNECT_DATA_DIR=${data}\n${line}`], dockerEnv);
   return { ...done, path: ctx.save(`${name}.txt`, `guest$ ${line}\nexit ${done.code}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`) };
 };
-const guestKey = async (ctx, state, container, name) => {
+export const guestKey = async (ctx, state, container, name) => {
   const made = await inGuest(ctx, state, container, name, "enclavis-connect remote key");
   let publicKey;
   try { publicKey = JSON.parse(made.out).publicKey; } catch { /* checked below */ }
@@ -111,7 +111,7 @@ const guestKey = async (ctx, state, container, name) => {
   return { publicKey, path: made.path };
 };
 /** The guest adopts what the phone read, keeps its token at mode 600 and starts remote run in the background. */
-const adoptAndRun = async (ctx, state, container, name, result) => {
+export const adoptAndRun = async (ctx, state, container, name, result) => {
   const adopted = await inGuest(ctx, state, container, `${name}-adopt`, `enclavis-connect remote adopt '${JSON.stringify(result)}' && (umask 077; enclavis-connect remote token > ${DATA}/mac-token)`);
   if (adopted.code !== 0 || !adopted.out.includes("This computer is paired with your Connect.")) fail("remote adopt did not pair the guest.", adopted.path);
   const line = `exec enclavis-connect remote run --port ${PORT} > /workspace/remote-run.log 2>&1`;

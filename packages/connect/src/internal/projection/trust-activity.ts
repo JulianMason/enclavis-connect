@@ -24,7 +24,7 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
   if (query.failed === true || query.waiting === true) return [];
   const wanted = query.tool?.trim().toLowerCase() ?? "";
   const connections = new Map((database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const));
-  return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key) || change.key === "browser_change" || change.key === "harness_hook" || change.key === "harness_restore" || change.key === "phone_change" || change.key === "key_change").flatMap((change): ToolCallLogEntryV1[] => {
+  return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key) || change.key === "browser_change" || change.key === "harness_hook" || change.key === "harness_restore" || change.key === "phone_change" || change.key === "key_change" || change.key === "sign_in_handover").flatMap((change): ToolCallLogEntryV1[] => {
     // Connect's hook in a harness was taken out, put back, or waits for the person to trust it (harness-tool-gate.ts),
     // or Connect put back its own settings in a harness after something changed them (agent-discovery-owner.ts).
     if (change.key === "harness_hook" || change.key === "harness_restore") {
@@ -51,6 +51,12 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
       const label = change.note ?? "A key from Enclavis changed";
       if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !"enclavis".includes(wanted)) return [];
       return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: change.scope === "cloud" ? { attachmentId: "phone", label: "Enclavis team cloud" } : { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "key_change", label }, account: { connectionId: "enclavis", label: "Enclavis" }, outcome: "succeeded", trust: { said: `${label}.` } }];
+    }
+    // Sign ins this Mac handed its cloud computer (sign-in-handover.ts). The note is the whole line and names no secret.
+    if (change.key === "sign_in_handover") {
+      const label = change.note ?? "Sent your sign-ins to your cloud computer";
+      if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !"sign-ins cloud computer".includes(wanted)) return [];
+      return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "sign_in_handover", label }, account: { connectionId: "device", label: "Cloud computer" }, outcome: "succeeded", trust: { said: `${label}.` } }];
     }
     const key = change.key as TrustKey;
     const label = TRUST[key].label;

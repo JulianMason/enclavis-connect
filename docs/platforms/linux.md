@@ -138,6 +138,31 @@ That choice stays until the owner sets reach full again. Reach reads needs no as
 then reaches read tools only. When the Mac is off or Connect is not running, a call fails at once
 with HTTP 503 and code `mac_unreachable`.
 
+### Sign-ins on the cloud computer
+
+The owner's one Approve that pairs a cloud computer also gives it the Mac's harness sign-ins. The
+member does not sign in again in the cloud. The Mac copies each sign-in as it is, so the Mac and the
+cloud computer share one sign-in. When one of them renews it, the other can be signed out.
+
+- What goes: for each of Claude Code, Codex and OpenCode that Connect has on, its sign-in file, and
+  which harnesses are on. Codex is `auth.json` in `CODEX_HOME` or `~/.codex`. Claude Code is
+  `~/.claude/.credentials.json`, or the login keychain item when there is no file. OpenCode is
+  `opencode/auth.json` in `XDG_DATA_HOME` or `~/.local/share`.
+- How: `remote run` asks the Mac at start, and again when the Mac says its copy changed. The copy
+  goes only inside the sealed link. Connect never logs it or keeps it. Activity on the Mac shows one
+  line, for example "Sent your sign-ins for Claude Code and Codex to Cloud computer".
+- Who gets it: only a live device paired as a cloud computer. A phone, the team cloud and every
+  other device are refused, and the Mac reads nothing for them.
+- Where: under the guest's `HOME`, at the same paths as above with mode 0600, in folders with mode
+  0700. Each file is written to a temporary file first and then renamed.
+- What stays: a file the guest's own harness changed after the last handover is kept, and
+  `remote run` says so. A harness that is not installed on the guest is skipped with a notice.
+- Turning it off: when the owner turns a harness off on the Mac, the guest removes that harness's
+  file on its next pull. When the owner removes the cloud computer, its link is refused and no file
+  changes.
+- `enclavis-connect remote handover` asks once and says what was written. `handover.json` in the
+  guest data folder keeps which harnesses are on and a digest of each file. It holds no sign-in.
+
 ## Runtime fetched tools
 
 Connect fetches these only at setup, and runs a file only when its digest matches the pin.

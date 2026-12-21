@@ -29,6 +29,7 @@ import { removeStaleControlSocket, startControlServer, type ControlServer } from
 import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
 import { createMacLink } from "../reach/mac-link.js";
+import { createHandover } from "../reach/sign-in-handover.js";
 import { createMemberKeys } from "../reach/member-keys.js";
 import { createRunnerBridge } from "../reach/runner-bridge.js";
 import { createPhoneDoor } from "../reach/phone-door.js";
@@ -382,7 +383,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const runner = createRunnerBridge({ paused: () => connectPaused(database.database) });
     const members = createMemberKeys({ database: database.database, credentials, dataDirectory: dataDirectory(), end: (deviceId, code) => macLink.end(deviceId, code), linked: (deviceId) => macLink.linked(deviceId), log: (line) => console.error(JSON.stringify(line)) });
     lifetime.own("member keys", () => members.close());
-    const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body), webSockets: connectEnvironment.scratchWebSockets(), runner, members });
+    const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body), webSockets: connectEnvironment.scratchWebSockets(), runner, members, handover: createHandover(database.database) });
     lifetime.own("reach", () => macLink.close());
     team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
     sso = createTeamSso({ database: database.database, credentials, link: macLink });

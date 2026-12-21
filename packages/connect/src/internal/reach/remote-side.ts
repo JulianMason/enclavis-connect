@@ -90,7 +90,7 @@ export const devicePass = (dataDirectory: string): string | undefined => readPai
 interface Pending { readonly response: ServerResponse; answered: boolean }
 
 /** Serves the paired Mac's tools and models on 127.0.0.1, over one link that comes back by itself. */
-export const runDevice = async (dataDirectory: string, port: number, log: (text: string) => void = (text) => console.error(text)): Promise<{ readonly port: number; close(): Promise<void> }> => {
+export const runDevice = async (dataDirectory: string, port: number, log: (text: string) => void = (text) => console.error(text), onDigest?: (digest: string, port: number) => void): Promise<{ readonly port: number; close(): Promise<void> }> => {
   const paired = readPaired(pairedMacFile(dataDirectory));
   if (paired === undefined) throw new Error("This device is not paired. Run enclavis-connect remote pair first.");
   const own = keyPairFrom(Buffer.from(paired.privateKey, "base64url"));
@@ -119,7 +119,8 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
     waitMs = Math.min(lastBackoffMs, waitMs * 2);
   };
   const onFrame = (type: Frame, stream: number, payload: Buffer): void => {
-    if (type === Frame.Pong) { lastPong = Date.now(); return; }
+    // A Mac that hands this cloud computer its sign ins says in each Pong which copy it holds now.
+    if (type === Frame.Pong) { lastPong = Date.now(); if (payload.length > 0) onDigest?.(payload.toString("utf8"), bound); return; }
     if (type === Frame.Removed) { removed = true; log(removedText); link?.end(); return; }
     const entry = pending.get(stream);
     if (entry === undefined) return;
@@ -151,6 +152,7 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
           if (Date.now() - lastPong > pingEveryMs + pongWithinMs) { opened.end(); return; }
           opened.send(Frame.Ping, 0);
         }, pingEveryMs);
+        opened.send(Frame.Ping, 0);
         log("Linked to your Mac.");
       } catch (error) { messages.stop(); socket.terminate(); throw error; }
     } catch { link = undefined; dropped(); }
@@ -217,20 +219,22 @@ export const teamAction = async (dataDirectory: string, action: string, input: u
     input = { ...asked, approveKey, signature: sign(null, approvalSigned(String(asked.invocationId), String(asked.continuationId), String(asked.decisionDigest), String(asked.decision)), privateKey).toString("base64url") };
   }
   const device = await runDevice(dataDirectory, 0, () => undefined);
-  try {
-    // node:http, not fetch: the packaged daemon runs --jitless, where fetch has no WebAssembly to parse with.
-    return await new Promise((resolve, reject) => {
-      const asked = request({ host: "127.0.0.1", port: device.port, path: "/team/action", method: "POST", headers: { host: `127.0.0.1:${device.port}`, authorization: `Bearer ${pass}`, "content-type": "application/json" } }, (response) => {
-        const parts: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => parts.push(chunk));
-        response.on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(parts).toString("utf8") }));
-        response.on("error", reject);
-      });
-      asked.on("error", reject);
-      asked.end(JSON.stringify({ action, input }));
-    });
-  } finally { await device.close(); }
+  try { return await askMac(device.port, pass, "/team/action", JSON.stringify({ action, input })); }
+  finally { await device.close(); }
 };
+
+/** One POST to the paired Mac through this device's own loopback address, which runDevice serves on that port. */
+export const askMac = (port: number, pass: string, path: string, body: string): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
+  // node:http, not fetch: the packaged daemon runs --jitless, where fetch has no WebAssembly to parse with.
+  const asked = request({ host: "127.0.0.1", port, path, method: "POST", headers: { host: `127.0.0.1:${port}`, authorization: `Bearer ${pass}`, "content-type": "application/json" } }, (response) => {
+    const parts: Buffer[] = [];
+    response.on("data", (chunk: Buffer) => parts.push(chunk));
+    response.on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(parts).toString("utf8") }));
+    response.on("error", reject);
+  });
+  asked.on("error", reject);
+  asked.end(body);
+});
 
 interface TeamAddress { readonly relay: string; readonly route: string; readonly key: string }
 

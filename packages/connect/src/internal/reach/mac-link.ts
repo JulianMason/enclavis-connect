@@ -110,6 +110,8 @@ export interface MacLinkOptions {
   readonly runner?: RunnerBridge;
   /** Member keys the trusted team cloud signs: who may link, and who each link is. */
   readonly members?: MemberKeys;
+  /** The sign ins this Mac hands its cloud computer (sign-in-handover.ts). Every other device is refused. */
+  readonly handover?: { digest(deviceId: string): Promise<string | undefined>; answer(deviceId: string): Promise<{ readonly status: number; readonly body: string }> };
 }
 
 /** A WebSocket service on this Mac's loopback: its port, and the only paths a device may open on it. */
@@ -122,7 +124,8 @@ const locator = credentialLocator("reach", "reach_key", 0);
 
 const answerOn = (link: SealedLink, stream: number, status: number, body: string): void => {
   link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers: { "content-type": "application/json" } })));
-  link.send(Frame.ResponseBody, stream, Buffer.from(body));
+  const bytes = Buffer.from(body);
+  for (let at = 0; at < bytes.length; at += CHUNK) link.send(Frame.ResponseBody, stream, bytes.subarray(at, at + CHUNK));
   link.send(Frame.ResponseEnd, stream);
 };
 
@@ -274,7 +277,12 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     const link: SealedLink = sealedLink(socket, finished, early, (type, stream, payload) => {
       clearTimeout(idle);
       idle = setTimeout(() => link.end(), idleMs);
-      if (type === Frame.Ping) { link.send(Frame.Pong, 0); return; }
+      // A cloud computer hears in each Pong which handover this Mac holds, so it asks again when that changes.
+      if (type === Frame.Ping) {
+        const copy = device.kind === "device" ? options.handover?.digest(device.deviceId) : undefined;
+        if (copy === undefined) link.send(Frame.Pong, 0); else void copy.then((digest) => link.send(Frame.Pong, 0, digest === undefined ? undefined : Buffer.from(digest)), () => link.send(Frame.Pong, 0));
+        return;
+      }
       if (type === Frame.RequestHead) { start(stream, payload); return; }
       if (type === Frame.Upgrade) { upgrade(stream, payload); return; }
       const open = requests.get(stream);
@@ -297,6 +305,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const target = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
       const asked = typeof head.headers === "object" && head.headers !== null ? head.headers as Record<string, unknown> : {};
       if (method === "POST" && target?.pathname === "/device/forget") { forget(stream); return; }
+      if (method === "POST" && target?.pathname === "/device/handover") { void (options.handover?.answer(device.deviceId) ?? Promise.resolve({ status: 403, body: refusedText })).then((answer) => answerWith(stream, answer.status, answer.body), () => answerWith(stream, 500, JSON.stringify({ error: { message: "Connect could not read the sign-ins to hand over.", code: "handover_failed" } }))); return; }
       // The Enclavis team cloud reaches Brain sync on the phone door and removes itself, and nothing else.
       if (device.kind === "cloud") { if (method === "POST" && target?.pathname === "/phone/control") phoneRequest(stream, method, target, undefined); else answerWith(stream, 403, refusedText); return; }
       if (method === "POST" && target?.pathname === "/team/trust" && device.kind === "phone" && options.members !== undefined) { teamAction(stream, (body) => options.members!.offer(device, finished.remoteStatic.toString("base64url"), body)); return; }
