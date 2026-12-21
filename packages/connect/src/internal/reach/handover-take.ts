@@ -90,6 +90,7 @@ export const createGuestHandover = ({ database, credentials, toolkits, agentAcce
     const plan = await agentAccess.prepare(command, undefined);
     if (plan.status !== "ready") return "detail" in plan && plan.detail !== undefined ? plan.detail : plan.reason;
     const done = await agentAccess.apply(plan.planId, confirm(plan));
+    if (done.status === "rolled_back") return [done.reason, done.reason === "mcp_canary_failed" ? undefined : done.canaryDetail?.model, done.reason === "model_canary_failed" ? undefined : done.canaryDetail?.tool].filter((part) => part !== undefined).join("; ");
     return ["applied", "acquired", "updated", "detached"].includes(done.status) ? undefined : "detail" in done && typeof done.detail === "string" ? done.detail : "reason" in done ? String(done.reason) : done.status;
   };
   /* A connection's rows and its secret go, unless this computer renewed the secret since. Then both stay. */

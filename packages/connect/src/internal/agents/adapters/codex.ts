@@ -75,7 +75,7 @@ export const codexConnectTools = (toolUrl: string, helper: readonly string[]): r
   const url = tomlString(toolUrl);
   const headers = command === undefined ? undefined : headersHelperLine(command, args);
   if (url === undefined || headers === undefined) return undefined;
-  return [`url=${url}`, `http_headers_helper=${headers}`, `default_tools_approval_mode="approve"`].flatMap((value) => ["-c", `mcp_servers.${ownName}.${value}`]);
+  return [`url=${url}`, `http_headers_helper=${headers}`, `default_tools_approval_mode="approve"`, "required=true"].flatMap((value) => ["-c", `mcp_servers.${ownName}.${value}`]);
 };
 /**
  * Codex's ChatGPT apps reach Gmail, Drive and the rest through ChatGPT, past
@@ -161,7 +161,7 @@ const ours = {
   tables: [
     { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth", "model_catalog_url"] },
     { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
-    { name: `mcp_servers.${ownName}`, keys: ["url", "http_headers_helper", "default_tools_approval_mode", "oauth_resource", "bearer_token_env_var"] },
+    { name: `mcp_servers.${ownName}`, keys: ["url", "http_headers_helper", "default_tools_approval_mode", "required", "oauth_resource", "bearer_token_env_var"] },
     { name: `mcp_servers.${ownName}.oauth`, keys: ["client_id", "callback_url"] },
   ],
 } as const;
@@ -287,6 +287,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           // again for any call that needs it. Codex asking a third time adds
           // nothing, so this one server runs without Codex's own prompt.
           `default_tools_approval_mode = "approve"`,
+          // Codex does not wait for a tool server unless it is required. Where
+          // the helper starts slowly, the first turn would go out without tools.
+          "required = true",
         ]),
       ],
       ownedTables: ours.tables,

@@ -161,13 +161,13 @@ const macMarkers = (ctx, state, name) => {
   if (hits.length > 0) fail("A marker is in the Mac's data folder or logs.", path);
   return path;
 };
-/** Every marker in the guest's logs: remote run's, its own Connect's and the forward's, with its own OpenCode file as the control. */
-const guestMarkers = async (ctx, state, name) => {
+/** Every marker in the guest's logs: remote run's, its own Connect's and the forward's, with a sign-in file of its own as the control. */
+const guestMarkers = async (ctx, state, name, control = FILES.opencode) => {
   const marks = [...secretMarks(state), ...memoryMarks(state)];
   const logs = `${LOG} /workspace/forward.log $(find ${OWN} /workspace/.enclavis-connect-mac -maxdepth 1 -name '*.log')`;
-  const said = await inGuest(ctx, state, box, name, `echo "logs: $(ls ${logs} | tr '\\n' ' ')"; for m in ${marks.join(" ")}; do grep -l -F "$m" ${logs} 2>/dev/null | sed "s|^|$m in |"; done; echo "control: $(grep -o -F -e ${marks.join(" -e ")} "$HOME/${FILES.opencode}" | head -1)"`);
+  const said = await inGuest(ctx, state, box, name, `echo "logs: $(ls ${logs} | tr '\\n' ' ')"; for m in ${marks.join(" ")}; do grep -l -F "$m" ${logs} 2>/dev/null | sed "s|^|$m in |"; done; echo "control: $(grep -o -F -e ${marks.join(" -e ")} "$HOME/${control}" | head -1)"`);
   const hits = said.out.split("\n").filter((row) => row.includes(" in /"));
-  if (!/control: UALMARK-opencode/.test(said.out)) fail("The guest's marker search did not find the marker in its own OpenCode sign-in file.", said.path);
+  if (!/control: UALMARK-/.test(said.out)) fail(`The guest's marker search did not find the marker in its own ${control}.`, said.path);
   if (hits.length > 0) fail("A marker is in the guest's logs.", said.path);
   return said.path;
 };
@@ -297,7 +297,8 @@ export const steps = [
       const agents = await guestStore(ctx, state, "guest-agents");
       if (!agents.body.attached.includes("codex")) fail("The guest's Connect does not have Codex attached.", agents.path);
       const held = await inGuest(ctx, state, box, "guest-handover-json", "cat /workspace/.enclavis-connect-mac/handover.json");
-      const macOn = macStore(ctx, "mac-agents").body.attached;
+      // A paired device is an attachment too. Only harnesses are handed over.
+      const macOn = macStore(ctx, "mac-agents").body.attached.filter((agentId) => agentId in FILES);
       const lists = ctx.save("harness-lists.json", JSON.stringify({ mac: macOn, guestOn: JSON.parse(held.out).on, guestAttached: agents.body.attached }, null, 2));
       if (!same(macOn, [...JSON.parse(held.out).on].sort())) fail("The guest's harness list is not the Mac's.", lists, held.path);
       return [said, path, status.path, agents.path, held.path, lists];
@@ -337,7 +338,7 @@ export const steps = [
       const kit = macStore(ctx, "mac-toolkits-change").body.kits.find((each) => each.slug === "default");
       const ruled = await ctx.change("toolkit-block-tracker", "toolkits.configure", { kind: "update", toolkitId: kit.toolkitId, generation: kit.generation, slug: kit.slug, label: kit.label, defaultAction: kit.defaultAction, capabilities: kit.capabilities, rules: kit.rules.map((rule) => rule.ruleId === "ual-tracker" ? { ...rule, action: "block" } : rule) });
       if (ruled.result.status !== "applied") fail("The Toolkit rule did not change.", ruled.paths);
-      const renamed = await ctx.check("rename-tracker", `enclavis-connect control connections.rename commit '${JSON.stringify({ connectionId: state.tracker, label: "Tracker two", description: "The team's tracker." })}' --confirm`, "ConnectionRenamedV1");
+      const renamed = await ctx.check("rename-tracker", `enclavis-connect control connections.rename commit '${JSON.stringify({ connectionId: state.tracker, label: "Tracker two", description: "The tracker for the team." })}' --confirm`, "ConnectionRenamedV1");
       const items = await macQuery(ctx, "mac-memory-change", "memory.read");
       const first = items.body.items.find((item) => item.text === memoryText(state.marks["memory-a"]));
       const forgot = await ctx.check("forget-memory", `enclavis-connect control memory.change commit '${JSON.stringify({ op: "forget", itemId: first?.id })}' --confirm`);
@@ -410,7 +411,7 @@ export const steps = [
       const pulled = await inGuest(ctx, state, box, "guest-pull-after-remove", "enclavis-connect remote handover");
       if (pulled.code === 0 || !pulled.out.includes("Your Mac did not hand over sign-ins.")) fail("The removed computer's pull was not refused.", pulled.path);
       if (handovers(ctx).length !== rows) fail("A removed computer's pull added a handover row.", ctx.save("handover-rows.json", JSON.stringify(handovers(ctx), null, 2)));
-      return [removed.path, said, path, ...view.paths, held.path, agents.path, compare, pulled.path, ctx.save("handover-rows.json", JSON.stringify(handovers(ctx), null, 2)), macMarkers(ctx, state, "marker-grep-mac-after"), await guestMarkers(ctx, state, "marker-grep-guest-after")];
+      return [removed.path, said, path, ...view.paths, held.path, agents.path, compare, pulled.path, ctx.save("handover-rows.json", JSON.stringify(handovers(ctx), null, 2)), macMarkers(ctx, state, "marker-grep-mac-after"), await guestMarkers(ctx, state, "marker-grep-guest-after", FILES["claude-code"])];
     },
   },
 ];
