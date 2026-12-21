@@ -49,7 +49,8 @@ const previewDownload = `${previewPrefix}download`;
 export const runnerBytesRoute = (method: string, path: string): boolean | undefined => !/^\/api\/(assets|attachments|preview-stream)(\/|$)/.test(path) ? undefined
   : (method === "POST" && (uploadPath.test(path) || path === previewUpload)) || ((method === "GET" || method === "HEAD") && assetPath.test(path)) || (method === "GET" && path === previewDownload);
 const bytesAsked = new Set(["content-type", "range", "if-range", "if-none-match", "if-modified-since"]);
-const bytesAnswered = ["content-type", "content-length", "content-range", "etag", "cache-control", "last-modified", "accept-ranges"];
+// Answers only: content-disposition carries the file name of a browser stream download.
+const bytesAnswered = ["content-type", "content-length", "content-range", "etag", "cache-control", "last-modified", "accept-ranges", "content-disposition"];
 const tooLarge = JSON.stringify({ error: { message: "That is larger than 25 MB.", code: "too_large", limit: runnerBytesCap } });
 const lengthRequired = JSON.stringify({ error: { message: "An upload says its size in Content-Length.", code: "length_required" } });
 const lengthWrong = JSON.stringify({ error: { message: "The upload was not the size its Content-Length said.", code: "length_mismatch" } });

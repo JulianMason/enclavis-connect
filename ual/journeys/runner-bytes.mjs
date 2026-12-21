@@ -90,7 +90,7 @@ const stubRunner = (state) => {
     if (parts[1] === "api" && parts[2] === "preview-stream") {
       Object.assign(entry, { route: `preview ${parts[3]}`, ...ticketOf(url), contentType: request.headers["content-type"] });
       if (entry.ticket !== "connect") { request.resume(); json(response, 401, { error: { code: "unauthorized" } }); return; }
-      if (entry.route === "preview download" && request.method === "GET") { request.resume(); response.writeHead(200, { "content-type": "application/pdf", "content-length": String(state.download.length) }); response.end(state.download); return; }
+      if (entry.route === "preview download" && request.method === "GET") { request.resume(); response.writeHead(200, { "content-type": "application/pdf", "content-length": String(state.download.length), "content-disposition": state.fileName }); response.end(state.download); return; }
       if (entry.route === "preview upload" && request.method === "POST") { request.on("end", () => { const bytes = Buffer.concat(body); entry.stored = { size: bytes.length, sha256: sha(bytes) }; response.writeHead(204); response.end(); }); return; }
     }
     request.resume();
@@ -556,13 +556,14 @@ function streamSteps() {
       },
     },
     {
-      user: "The web app downloads a browser stream file and uploads 1,000 bytes as multipart to the chooser, both with a wsTicket of its own, then uploads 26,214,401 bytes. The desk device asks for the same download and upload.",
-      see: "The phone's download gets 200 with the runner's bytes and the upload gets 204. The runner saw Connect's ticket alone on each and the upload whole. The larger upload gets 413 too_large and the runner sees none of it. Each desk request is refused with 403 and the runner sees none.",
+      user: "The web app downloads a browser stream file and uploads 1,000 bytes as multipart to the chooser with a Content-Disposition of its own, both with a wsTicket of its own, then uploads 26,214,401 bytes. The desk device asks for the same download and upload.",
+      see: "The phone's download gets 200 with the runner's bytes and its file name in Content-Disposition, and the upload gets 204. The runner saw Connect's ticket alone on each and the upload whole. The larger upload gets 413 too_large and the runner sees none of it. Each desk request is refused with 403 and the runner sees none.",
       run: async (ctx, state) => {
         state.download = pattern(2 * 1024 * 1024 + 3, 29);
+        state.fileName = "attachment; filename=\"harbour report.pdf\"; filename*=UTF-8''harbour%20report.pdf";
         const from = state.runner.seen.length;
         const got = await ask(state, "GET", undefined, download);
-        const sent = await ask(state, "POST", undefined, previewUpload, { body: { size: 1000, seed: 31 }, contentType: "multipart/form-data; boundary=stub" });
+        const sent = await ask(state, "POST", undefined, previewUpload, { body: { size: 1000, seed: 31 }, contentType: "multipart/form-data; boundary=stub", headers: { "content-disposition": "attachment; filename=\"asked.bin\"" } });
         const seenPhone = since(state, from).filter((each) => each.route.startsWith("preview"));
         const middle = state.runner.seen.length;
         const over = await ask(state, "POST", undefined, previewUpload, { body: { size: cap + 1, seed: 31 }, contentType: "multipart/form-data; boundary=stub" });
@@ -572,7 +573,9 @@ function streamSteps() {
         const seenAfter = since(state, middle);
         const evidence = ctx.save("stream-bytes.json", JSON.stringify({ wantedSha256: sha(state.download), got: { ...got, text: undefined }, sent, runnerSawPhone: seenPhone, over, desk: { download: { status: deskGot.status, code: errorOf(deskGot).code }, upload: { status: deskSent.status, code: errorOf(deskSent).code } }, runnerSawAfter: seenAfter }, null, 2));
         if (got.status !== 200 || got.sha256 !== sha(state.download) || got.headers["content-type"] !== "application/pdf") fail("The phone's browser stream download did not come back whole.", evidence);
+        if (got.headers["content-disposition"] !== state.fileName) fail("The phone did not get the runner's file name in Content-Disposition.", evidence);
         if (sent.status !== 204) fail("The phone's browser stream upload did not get 204.", evidence);
+        if (seenPhone[1]?.headers.includes("content-disposition")) fail("Content-Disposition on a request reached the runner.", evidence);
         if (seenPhone.length !== 2 || seenPhone.some((each) => each.ticket !== "connect" || each.tickets !== 1) || seenPhone[1].stored?.sha256 !== sha(pattern(1000, 31)) || seenPhone[1].contentType !== "multipart/form-data; boundary=stub") fail("The runner did not get Connect's ticket alone and the whole upload.", evidence);
         if (over.status !== 413 || errorOf(over).code !== "too_large") fail("A browser stream upload over 25 MB did not get 413 too_large.", evidence);
         if (deskGot.status !== 403 || deskSent.status !== 403) fail("The desk device was not refused the browser stream bytes with 403.", evidence);
