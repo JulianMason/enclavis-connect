@@ -90,7 +90,7 @@ export const devicePass = (dataDirectory: string): string | undefined => readPai
 interface Pending { readonly response: ServerResponse; answered: boolean }
 
 /** Serves the paired Mac's tools and models on 127.0.0.1, over one link that comes back by itself. */
-export const runDevice = async (dataDirectory: string, port: number, log: (text: string) => void = (text) => console.error(text), onDigest?: (digest: string, port: number) => void): Promise<{ readonly port: number; close(): Promise<void> }> => {
+export const runDevice = async (dataDirectory: string, port: number, log: (text: string) => void = (text) => console.error(text), onDigest?: (digest: string, port: number) => void, onRemoved?: () => void): Promise<{ readonly port: number; close(): Promise<void> }> => {
   const paired = readPaired(pairedMacFile(dataDirectory));
   if (paired === undefined) throw new Error("This device is not paired. Run enclavis-connect remote pair first.");
   const own = keyPairFrom(Buffer.from(paired.privateKey, "base64url"));
@@ -121,7 +121,7 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
   const onFrame = (type: Frame, stream: number, payload: Buffer): void => {
     // A Mac that hands this cloud computer its sign ins says in each Pong which copy it holds now.
     if (type === Frame.Pong) { lastPong = Date.now(); if (payload.length > 0) onDigest?.(payload.toString("utf8"), bound); return; }
-    if (type === Frame.Removed) { removed = true; log(removedText); link?.end(); return; }
+    if (type === Frame.Removed) { removed = true; log(removedText); link?.end(); onRemoved?.(); return; }
     const entry = pending.get(stream);
     if (entry === undefined) return;
     if (type === Frame.ResponseHead) {

@@ -9,6 +9,7 @@ import { readHealth, requestBrowserReceipt, requestBrowserTicket, requestStatus,
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 import { normalizeEnclavisDeployment } from "../../../packages/connect/src/internal/adapters/enclavis/deployment.js";
 import { activateSystemd, checkSystemdRegistration, ownedUnit, removeSystemdUnit, systemctl, systemdUnit, unitName } from "../../../packages/connect/src/internal/cli/headless-command.js";
+import type { PlacedRuntime } from "../../../packages/connect/src/internal/cli/detached-service.js";
 import { connectEnvironment, serviceLogDirectory } from "../../../packages/connect/src/internal/lifecycle/connect-environment.js";
 import { diagnoseService } from "./diagnose.js";
 import { invokeMacosBrowserOpen, waitForBrowserTicketRedemption } from "./browser-open.js";
@@ -293,6 +294,12 @@ const placeRuntime = async (stageOnly = false): Promise<boolean> => {
     }
   }
   return conductorChanged || sidecarChanged || piExtensionChanged || helperLinkChanged;
+};
+
+/** Linux with no systemd: the same placed files, run as a detached program. The caller holds the lifecycle lock. */
+export const placeDetachedRuntime = async (): Promise<PlacedRuntime> => {
+  await placeRuntime();
+  return { sidecar: installedSidecarPath(), conductor: runtimeDirectory(), version: serviceVersion(), piExtension: installedPiExtensionPath() };
 };
 
 /** Linux: the same placed files, run by the systemd user service. A change to them or to the unit restarts it. */

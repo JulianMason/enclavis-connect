@@ -20,7 +20,7 @@ Shared code: `defaultDataDirectory`, `defaultSocketPath` and `serviceLogDirector
 
 | Part | On a Mac | On Linux |
 |------|----------|----------|
-| Start at login | Launch agent, `enclavis-connect install`, `start`, `stop` | systemd user service: `enclavis-connect service install`, `start`, `stop`, `restart`, `status`, `uninstall`. `service unit` prints it. Run `loginctl enable-linger` to keep it running after you log out. With no systemd user manager, as in a container or a microVM guest, `service start` runs connectd detached in its own session with its output in the service logs, waits up to 60 s for it to answer status and exits 0, or ends it, prints the end of both logs and exits 1. A second start finds the running connectd and starts no copy. `service stop` ends it with SIGTERM; `restart` and `status` work the same way. `install` and `uninstall` still need systemd. |
+| Start at login | Launch agent, `enclavis-connect install`, `start`, `stop` | systemd user service: `enclavis-connect service install`, `start`, `stop`, `restart`, `status`, `uninstall`. `service unit` prints it. Run `loginctl enable-linger` to keep it running after you log out. With no systemd user manager, as in a container or a microVM guest, `service start` first copies connectd and its files to `runtime/<version>` in the data folder and points `runtime/connectd` at that copy, as the desktop app does. A harness runs that program for its pass, so a harness can turn on. Then it runs that copy detached in its own session with its output in the service logs, waits up to 60 s for it to answer status and exits 0, or ends it, prints the end of both logs and exits 1. A second start finds the running connectd and starts no copy. `service stop` ends it with SIGTERM; `restart` and `status` work the same way. `install` and `uninstall` still need systemd. |
 | `connectd lifecycle ...` | Drives the launch agent | `install`, `start`, `restart`, `stop`, `uninstall`, `diagnose` and `paths` drive the same systemd user service. The desktop app uses them. The rest refuse plainly and name the `service` commands. |
 | Stop and remove from the control API | Drives the launch agent | Answers 503 `lifecycle_unavailable`. The product view still lists the action, so the refusal comes from the daemon. |
 | Hints in `reset`, `credentials` and `docs` | `enclavis-connect stop` or `start` | `enclavis-connect service stop` or `start`. |
@@ -140,28 +140,55 @@ with HTTP 503 and code `mac_unreachable`.
 
 ### Sign-ins on the cloud computer
 
-The owner's one Approve that pairs a cloud computer also gives it the Mac's harness sign-ins. The
-member does not sign in again in the cloud. The Mac copies each sign-in as it is, so the Mac and the
-cloud computer share one sign-in. When one of them renews it, the other can be signed out.
+The owner's one Approve that pairs a cloud computer also gives it what the Mac's Connect has: the
+harness sign-ins, the Toolkits and their rules, the data connections and the memory. The member does
+not sign in or set anything up again in the cloud. The Mac copies each sign-in as it is, so the Mac
+and the cloud computer share one sign-in. When one of them renews it, the other can be signed out.
 
-- What goes: for each of Claude Code, Codex and OpenCode that Connect has on, its sign-in file, and
-  which harnesses are on. Codex is `auth.json` in `CODEX_HOME` or `~/.codex`. Claude Code is
-  `~/.claude/.credentials.json`, or the login keychain item when there is no file. OpenCode is
-  `opencode/auth.json` in `XDG_DATA_HOME` or `~/.local/share`.
-- How: `remote run` asks the Mac at start, and again when the Mac says its copy changed. The copy
-  goes only inside the sealed link. Connect never logs it or keeps it. Activity on the Mac shows one
-  line, for example "Sent your sign-ins for Claude Code and Codex to Cloud computer".
+- What goes, in one HandoverV1 under one digest:
+  - `harnesses`: Claude Code, Codex and OpenCode, whether Connect has each on, and its Toolkit.
+  - `files`: the sign-in file of each harness that is on. Codex is `auth.json` in `CODEX_HOME` or
+    `~/.codex`. Claude Code is `~/.claude/.credentials.json`, or the login keychain item when there
+    is no file. OpenCode is `opencode/auth.json` in `XDG_DATA_HOME` or `~/.local/share`.
+  - `parts.toolkits`: every Toolkit with its default action and rules, `require_approval` included.
+  - `parts.settings`: the Trust settings for Home, each connection and each harness, the tool
+    scopes, the tool input rules and the approval rules.
+  - `parts.connections`: each tool and model connection with its tools or models and its secret.
+    A connection the team cloud lends, a source Connect runs itself and an executable package are
+    not sent.
+  - `parts.memory`: the active memory items, newest first, up to 512 KiB of text.
+- How: `remote run` asks the Mac at start, and again when the Mac says its copy changed. A change
+  to any part changes the digest. The copy goes only inside the sealed link. Connect never logs it.
+  Activity on the Mac shows one line, for example "Sent your sign-ins for Codex, the connections
+  Google, 2 Toolkits, 14 memory items to Cloud computer".
 - Who gets it: only a live device paired as a cloud computer. A phone, the team cloud and every
   other device are refused, and the Mac reads nothing for them.
-- Where: under the guest's `HOME`, at the same paths as above with mode 0600, in folders with mode
-  0700. Each file is written to a temporary file first and then renamed.
-- What stays: a file the guest's own harness changed after the last handover is kept, and
-  `remote run` says so. A harness that is not installed on the guest is skipped with a notice.
-- Turning it off: when the owner turns a harness off on the Mac, the guest removes that harness's
-  file on its next pull. When the owner removes the cloud computer, its link is refused and no file
-  changes.
-- `enclavis-connect remote handover` asks once and says what was written. `handover.json` in the
-  guest data folder keeps which harnesses are on and a digest of each file. It holds no sign-in.
+- Where: each sign-in file goes under the guest's `HOME`, at the same paths as above with mode 0600,
+  in folders with mode 0700. Each file is written to a temporary file first and then renamed.
+  `remote run` gives the rest to the guest's own Connect with `devices.handover_take`, over the
+  socket in `ENCLAVIS_CONNECT_SOCKET`. Set it to that Connect's socket, for example
+  `/workspace/.enclavis-connect/connectd.sock`, as `remote run` keeps its own data folder. Connection
+  secrets go to its sealed credential store, `credentials.sealed` with mode 0600. Toolkits, rules,
+  connections and memory go to its own store. The guest then turns on each harness the Mac has on,
+  through the same attach as the Connect window.
+- Memory: the guest's agents see the Mac's memory as a copy. The Mac is the one source. Memory the
+  guest learns itself stays on the guest. Team Brain sync does not reach the guest, as it carries
+  only team items.
+- A harness not installed yet: the guest says so in plain words and leaves it off. The guest looks
+  again at each Pong, so once the program is on the `PATH` it turns on with no restart. On the cloud
+  computer, Claude Code and Codex install to `/workspace/.local/bin` and OpenCode to
+  `/workspace/.opencode/bin`.
+- What stays: a sign-in file or connection secret the guest renewed after the last handover is
+  kept, and `remote run` says so.
+- Turning it off: when the owner turns a harness off or removes a connection or Toolkit on the Mac,
+  the guest removes it on its next pull.
+- Removing the cloud computer: its link is refused with `device_removed`. The guest then deletes each
+  sign-in file, connection and secret, Toolkit change, rule and memory item the Mac handed over that
+  is still as handed. It keeps what it renewed itself, turns the harnesses it turned on off, and
+  logs one line.
+- `enclavis-connect remote handover` asks once and says what was taken. `handover.json` and
+  `handed-over.json` in the guest data folder keep what was taken and a digest of each sign-in and
+  secret. They hold no sign-in or secret.
 
 ## Runtime fetched tools
 

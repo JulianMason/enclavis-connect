@@ -18,6 +18,15 @@ import { serviceLogDirectory } from "../lifecycle/connect-environment.js";
 /** The daemon program: the packaged connectd, or Node with the daemon script in a source checkout. */
 export const daemon = (): string[] => isSea() ? [process.execPath] : [process.execPath, "--jitless", "--disable-sigusr1", process.argv[1]!];
 
+/** The files a placed Connect runs from in its data folder: the same ones the desktop app's service runs. */
+export interface PlacedRuntime { readonly sidecar: string; readonly conductor: string; readonly version: string; readonly piExtension: string }
+let placeRuntime: (() => Promise<PlacedRuntime>) | undefined;
+/**
+ * connectd on Linux sets this. A harness runs Connect's installed program from the data folder for its
+ * pass, so a detached Connect copies its files there first and runs from there, as the service does.
+ */
+export const placeDetachedRuntimeWith = (place: () => Promise<PlacedRuntime>): void => { placeRuntime = place; };
+
 const tail = (path: string): string => { try { return readFileSync(path, "utf8").slice(-4000); } catch { return ""; } };
 
 export const startDetached = async (register?: (pid: number) => Promise<void>, beforeStart?: () => void): Promise<number> => {
@@ -29,8 +38,11 @@ export const startDetached = async (register?: (pid: number) => Promise<void>, b
   const data = dataDirectory();
   if (ownerLockIsHeld(data)) { console.error("Another Connect process still owns this data folder."); return 1; }
   const logDirectory = serviceLogDirectory(data);
+  // The caller holds the lifecycle lock, which placing the files needs.
+  const placed = await placeRuntime?.();
   // With no window, the daemon always takes the owner's --confirm from the command line.
-  const [program, ...args] = daemon();
+  const [program, ...args] = placed === undefined ? daemon() : [placed.sidecar];
+  const runtime = placed === undefined ? {} : { ENCLAVIS_CONNECT_SIDECAR: placed.sidecar, ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR: placed.conductor, ENCLAVIS_CONNECT_RUNTIME_VERSION: placed.version, ENCLAVIS_CONNECT_PI_EXTENSION: placed.piExtension };
   const logs: number[] = [];
   let child;
   try {
@@ -38,7 +50,7 @@ export const startDetached = async (register?: (pid: number) => Promise<void>, b
     mkdirSync(logDirectory, { recursive: true, mode: 0o700 });
     for (const name of ["connectd.log", "connectd.error.log"]) logs.push(openSync(join(logDirectory, name), "a", 0o600));
     beforeStart?.();
-    child = spawn(program!, args, { detached: true, windowsHide: true, stdio: ["ignore", logs[0]!, logs[1]!], env: { ...process.env, ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data } });
+    child = spawn(program!, args, { detached: true, windowsHide: true, stdio: ["ignore", logs[0]!, logs[1]!], env: { ...process.env, ...runtime, ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data } });
   } finally { for (const fd of logs) closeSync(fd); }
   let failed = false;
   child.once("error", () => { failed = true; });

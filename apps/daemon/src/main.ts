@@ -1,11 +1,12 @@
 import { composeProductionHost, isProductionStartupCleanupError } from "../../../packages/connect/src/internal/composition/compose.js";
-import { runLifecycleCommand } from "./lifecycle.js";
+import { placeDetachedRuntime, runLifecycleCommand } from "./lifecycle.js";
 import { createDaemonStopController, endOwnProcessGroup } from "./stop-controller.js";
 import { runDaemon } from "./daemon-runner.js";
 import { harnessCredential } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runAgentCommand } from "../../../packages/connect/src/internal/cli/run-command.js";
 import { runConnectCommand } from "../../../packages/connect/src/internal/cli/connect-command.js";
 import { runOwnerCommand } from "../../../packages/connect/src/internal/cli/owner-command.js";
+import { placeDetachedRuntimeWith } from "../../../packages/connect/src/internal/cli/detached-service.js";
 import { runHarnessHook } from "../../../packages/connect/src/internal/cli/harness-hook-command.js";
 import { stopProbes } from "../../../packages/connect/src/internal/agents/adapters/agent-binary.js";
 import { isSea } from "node:sea";
@@ -29,6 +30,7 @@ if (process.argv[2] === "credential-helper") {
 } else if (process.argv[2] === "owner") {
   // The app's enclavis-connect runs here, and its lifecycle commands go to this same connectd.
   if (isSea()) process.env.ENCLAVIS_CONNECT_SIDECAR ??= process.execPath;
+  if (isSea() && process.platform === "linux") placeDetachedRuntimeWith(placeDetachedRuntime);
   void runOwnerCommand(process.argv.slice(3));
 } else if (process.argv[2] === "run") {
   void runAgentCommand(process.argv.slice(3));

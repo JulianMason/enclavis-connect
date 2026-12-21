@@ -345,8 +345,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   // With both stores "file", Codex reads a tool sign in only from its file, so the logout is needed only when the file holds one.
   const logsOut = (bytes: string | undefined): bytes is string => writesHelper(bytes) && (!fileOnly(bytes) || heldInFile(bytes));
   // Codex's keyring opens only the default keychain (keyring 3.6 macos.rs), so with none it keeps no sign in there.
-  // Then only one in its file needs the logout.
-  const clearsLogin = async (bytes: string | undefined): Promise<boolean> => logsOut(bytes) && (heldInFile(bytes) || await checkKeychain() !== "missing");
+  // Then only one in its file needs the logout. Connect looks for a kept sign in only in a Mac's keychain, as keptLogin
+  // does. On Linux only one in its file needs it, and a box with no keyring, such as a cloud computer, fails the logout.
+  const clearsLogin = async (bytes: string | undefined): Promise<boolean> => logsOut(bytes) && (heldInFile(bytes) || process.platform === "darwin" && await checkKeychain() !== "missing");
 
   // The logout always tries the keychain first (rmcp-client oauth.rs, 0.172.0).
   // Codex keeps both its sign ins in files only when the file it

@@ -7,12 +7,13 @@ import type { RunnerBridge } from "../reach/runner-bridge.js";
 import { TEAM_CHANGES, TEAM_READS, TeamRefused, type Team } from "../reach/team.js";
 import { SharedSetRefused, type SharedSets } from "../reach/shared-sets.js";
 import type { TeamSso } from "../reach/team-sso.js";
+import type { GuestHandover, HandoverTake } from "../reach/handover-take.js";
 import { addPairedDevice, pairedDeviceByKey } from "../persistence/paired-device-store.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 /** A paired device or shared set action and the owner route it runs on. */
 export type ReachActionV1 = { readonly kind: "reach"; readonly path: `/devices/${string}` | `/sets/${string}` | `/team/${string}`; readonly input: WireObject };
-export interface Reach { readonly link: MacLink; readonly team: Team; readonly sets: SharedSets; readonly sso: TeamSso; readonly runner?: RunnerBridge; readonly members?: MemberKeys }
+export interface Reach { readonly link: MacLink; readonly team: Team; readonly sets: SharedSets; readonly sso: TeamSso; readonly runner?: RunnerBridge; readonly members?: MemberKeys; readonly guest?: GuestHandover }
 
 const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
 const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
@@ -33,6 +34,8 @@ const routes: Record<string, { readonly operation: string; readonly path: ReachA
   "devices.runner": { operation: "query", path: "/devices/runner", valid: (input) => keys(input, []) },
   "devices.runner_repair": { operation: "commit", path: "/devices/runner-repair", valid: (input) => keys(input, []) },
   "sets.rotate_owner": { operation: "commit", path: "/sets/rotate-owner", valid: (input) => keys(input, []) },
+  "devices.handover_take": { operation: "commit", path: "/devices/handover-take", valid: (input) => keys(input, ["handover"]) && isWireObject(input.handover) },
+  "devices.handover_wipe": { operation: "commit", path: "/devices/handover-wipe", valid: (input) => keys(input, []) },
   "devices.relay": { operation: "commit", path: "/devices/relay", valid: (input) => keys(input, ["url"]) && (input.url === null || text(input.url, 2048) && (input.url as string).startsWith("wss://")) },
   "team.read": { operation: "query", path: "/team/read", valid: (input) => keys(input, ["action", "input"], ["action"]) && (TEAM_READS as readonly WireValue[]).includes(input.action!) && (input.input === undefined || isWireObject(input.input)) },
   "team.change": { operation: "commit", path: "/team/change", valid: (input) => keys(input, ["action", "input"], ["action"]) && (TEAM_CHANGES as readonly WireValue[]).includes(input.action!) && (input.input === undefined || isWireObject(input.input)) },
@@ -138,6 +141,8 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
     }
     if (path === "/devices/runner") return answer({ schema: "RunnerStateV1", state: await reach.runner?.state() ?? "missing" });
     if (path === "/devices/runner-repair") return answer({ schema: "RunnerStateV1", ...await reach.runner?.installOnce() ?? { state: "missing" } });
+    if (path === "/devices/handover-take") return reach.guest === undefined ? refused("This Connect has no store.") : answer({ schema: "HandoverTakenV1", ...await reach.guest.take(input.handover as unknown as HandoverTake, confirmationContext) });
+    if (path === "/devices/handover-wipe") return reach.guest === undefined ? refused("This Connect has no store.") : answer({ schema: "HandoverTakenV1", missing: [], ...await reach.guest.wipe(confirmationContext) });
     if (path === "/sets/rotate-owner") return answer({ schema: "SharedSetOwnerV1", ...await reach.sets.rotateOwner() });
     if (path === "/devices/relay") { await reach.link.setRelay(input.url === null ? undefined : String(input.url)); return answer({ schema: "PairedDevicesV1", ...reach.link.status() }); }
     if (path === "/team/read" || path === "/team/change") return answer(await reach.team.act(undefined, String(input.action), (input.input ?? {}) as WireObject));

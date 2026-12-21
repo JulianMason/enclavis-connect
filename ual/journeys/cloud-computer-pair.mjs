@@ -84,7 +84,7 @@ const activity = (ctx, name) => {
 };
 
 /** One cloud computer: a Debian container with Connect for Linux unpacked, idle until a line runs in it. */
-export const startGuest = async (ctx, state, n) => {
+export const startGuest = async (ctx, state, n, env = {}) => {
   const tarball = process.env.UAL_LINUX_TARBALL;
   state.install = `/opt/${basename(tarball).replace(/\.tar\.gz$/, "")}`;
   const container = `cloud-computer-${process.pid}-${n}`;
@@ -92,7 +92,7 @@ export const startGuest = async (ctx, state, n) => {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   writeFileSync(join(folder, "mac-mcp.mjs"), guestClient);
   ctx.onStop(() => run(docker, ["rm", "-f", container], dockerEnv, 60_000));
-  const started = await run(docker, ["run", "-d", "--rm", "--init", "--platform", "linux/amd64", "--name", container, "-v", `${dirname(tarball)}:/tarball:ro`, "-v", `${folder}:/guest:ro`, DEBIAN, "sleep", "infinity"], dockerEnv);
+  const started = await run(docker, ["run", "-d", "--rm", "--init", "--platform", "linux/amd64", "--name", container, ...Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]), "-v", `${dirname(tarball)}:/tarball:ro`, "-v", `${folder}:/guest:ro`, DEBIAN, "sleep", "infinity"], dockerEnv);
   if (started.code !== 0) fail("The guest container did not start.", ctx.save(`guest-${n}-start.txt`, started.out + started.err));
   const unpacked = await inGuest(ctx, state, container, `guest-${n}-unpack`, `tar -xzf /tarball/${basename(tarball)} -C /opt && mkdir -p -m 700 ${DATA}`);
   if (unpacked.code !== 0) fail("Connect for Linux did not unpack in the guest.", unpacked.path);

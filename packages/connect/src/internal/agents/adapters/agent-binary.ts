@@ -54,7 +54,7 @@ const nvmBins = (home: string): string[] => {
 
 /** Where version managers and package managers put a person's command line tools. */
 const homeBins = (home: string): string[] => [
-  join(home, ".local", "bin"), join(home, ".cargo", "bin"), join(home, ".bun", "bin"), join(home, ".npm-global", "bin"),
+  join(home, ".local", "bin"), join(home, ".opencode", "bin"), join(home, ".cargo", "bin"), join(home, ".bun", "bin"), join(home, ".npm-global", "bin"),
   join(home, ".volta", "bin"), join(home, "Library", "pnpm"), join(home, ".local", "share", "pnpm"), ...nvmBins(home),
   join(home, ".asdf", "shims"), join(home, ".local", "share", "mise", "shims"),
 ];

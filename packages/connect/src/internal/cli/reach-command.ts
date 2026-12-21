@@ -3,7 +3,7 @@ import { requestControl } from "../control/control-client.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { startRelay } from "../reach/relay.js";
 import { adoptPairing, deviceKey, devicePass, pairDevice, runDevice, signInDevice, teamAction } from "../reach/remote-side.js";
-import { followHandover, pullHandover } from "../reach/sign-in-handover.js";
+import { followHandover, pullHandover, wipeHandover } from "../reach/sign-in-handover.js";
 import { TEAM_READS } from "../reach/team.js";
 
 const flag = (args: readonly string[], name: string): string | undefined => { const at = args.indexOf(`--${name}`); return at === -1 ? undefined : args[at + 1]; };
@@ -84,7 +84,7 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       return 2;
     }
     if (command === "remote" && verb === "run") {
-      const device = await runDevice(dataDirectory(), Number(flag(args, "port") ?? 0), (text) => console.error(text), followHandover(dataDirectory(), (text) => console.error(text)));
+      const device = await runDevice(dataDirectory(), Number(flag(args, "port") ?? 0), (text) => console.error(text), followHandover(dataDirectory(), (text) => console.error(text)), () => void wipeHandover(dataDirectory(), (text) => console.error(text)));
       out(`Tools: http://127.0.0.1:${device.port}/mcp`);
       out(`Models: http://127.0.0.1:${device.port}/v1`);
       await untilStopped(() => device.close());

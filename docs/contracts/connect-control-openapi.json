@@ -496,6 +496,12 @@
                     "$ref": "#/components/schemas/sets.rotate_owner.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.handover_take.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/devices.handover_wipe.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/devices.relay.commit"
                   },
                   {
@@ -10577,6 +10583,85 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "SharedSets"
       },
+      "devices.handover_take.commit": {
+        "type": "object",
+        "title": "devices.handover_take commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.handover_take"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "handover"
+            ],
+            "properties": {
+              "handover": {
+                "type": "object",
+                "description": "The parts and harnesses of the HandoverV1 the owner's Mac answered. remote run sends it on the cloud computer."
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "handover": {}
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "Always, or --confirm on a headless Connect. remote run on the cloud computer sends it."
+      },
+      "devices.handover_wipe.commit": {
+        "type": "object",
+        "title": "devices.handover_wipe commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.handover_wipe"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {},
+            "title": "ReachActionV1",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "Always, or --confirm on a headless Connect. remote run sends it when the owner's Mac removed this computer."
+      },
       "devices.relay.commit": {
         "type": "object",
         "title": "devices.relay commit",
@@ -12165,6 +12250,8 @@
               "devices.runner",
               "devices.runner_repair",
               "sets.rotate_owner",
+              "devices.handover_take",
+              "devices.handover_wipe",
               "devices.relay",
               "team.read",
               "team.change",

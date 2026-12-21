@@ -41,8 +41,9 @@ const cli = (args, allowFail = false) => {
 // connectd runs jitless, so fetch, which needs WebAssembly, is not there.
 const get = (port, path, headers = {}) => new Promise((resolve, reject) => { request({ host: "127.0.0.1", port, path, headers }, (res) => { let text = ""; res.on("data", (chunk) => { text += chunk; }); res.on("end", () => resolve({ status: res.statusCode, text })); }).on("error", reject).end(); });
 const pids = () => readdirSync("/proc").filter((pid) => /^\d+$/.test(pid));
-// The daemon's command line ends with connectd and has no other words; under an emulator the emulator comes first.
-const connectds = () => pids().filter((pid) => { try { const words = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean); return words.at(-1) === join(install, "connectd") && !readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z "); } catch { return false; } });
+// The daemon runs from the copy start placed in the data folder, so a harness has Connect's installed program for its pass.
+// Its command line ends with that copy and has no other words; under an emulator the emulator comes first.
+const connectds = () => pids().filter((pid) => { try { const words = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean); return words.at(-1) === join(data, "runtime", readlinkSync(join(data, "runtime", "connectd"))) && !readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z "); } catch { return false; } });
 // Asked without blocking, so the stand in runner in this process can answer Connect's check.
 const runnerState = () => new Promise((resolve) => execFile(join(install, "bin", "enclavis-connect"), ["control", "devices.runner", "query", "{}"], { env, encoding: "utf8", timeout: 60_000 }, (error, stdout) => {
   console.log(`$ enclavis-connect control devices.runner query {}  (${error === null ? "exit 0" : error.message})\n${stdout.trim()}`);
