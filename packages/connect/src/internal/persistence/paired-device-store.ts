@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { defaultToolkitId } from "../../contracts/types.js";
-import { inheritTrust, setTrust, type TrustKey } from "../trust/trust-settings.js";
+import { inheritTrust, setTrust, TRUST, TRUST_PRESETS, type TrustKey } from "../trust/trust-settings.js";
 import { findLiveAttachment, insertStagedAttachment, nextAttachmentGeneration, releaseLiveAttachment, settleStagedAttachment } from "./attachment-store.js";
 import { projectionChanged } from "./projection-changes.js";
 import { memberOfAgent } from "./team-store.js";
@@ -55,11 +55,18 @@ export const deviceReadsOnly = (db: DatabaseSync, agentId: string | undefined): 
   return deviceId !== undefined && (db.prepare("SELECT reach FROM paired_devices WHERE device_id = ?").get(deviceId) as { reach: string } | undefined)?.reach !== "full";
 };
 
-export const setPairedDeviceReach = (db: DatabaseSync, deviceId: string, reach: DeviceReach): boolean => {
-  const changed = db.prepare("UPDATE paired_devices SET reach = ? WHERE device_id = ? AND removed_at IS NULL").run(reach, deviceId).changes === 1;
-  if (changed) projectionChanged(db);
-  return changed;
-};
+/**
+ * Full reach is the free preset's asks for this device alone: every switch it turns off that can be
+ * set for one harness goes off, until the owner turns one back on. Code mode stays as it was, since it
+ * shapes the tools the device sees, not whether it asks. Home settings, Never ask and Toolkit rules stay
+ * as they are, so a Toolkit rule that asks still asks. Reads needs no change: the reach gate refuses the rest.
+ */
+export const setPairedDeviceReach = (db: DatabaseSync, deviceId: string, reach: DeviceReach): boolean => inTransaction(db, () => {
+  if (db.prepare("UPDATE paired_devices SET reach = ? WHERE device_id = ? AND removed_at IS NULL").run(reach, deviceId).changes !== 1) return false;
+  const at = new Date().toISOString();
+  if (reach === "full") for (const [key, value] of Object.entries(TRUST_PRESETS.free) as [TrustKey, boolean][]) if (!value && (TRUST[key].levels as readonly string[]).includes("harness")) setTrust(db, `harness:${deviceId}`, key, value, at, "preset");
+  return true;
+});
 
 /** Inside the caller's transaction: an attached row for a device or a member's key, on the Toolkit it was given. */
 const attachCaller = (db: DatabaseSync, agentId: string, toolkitId: string, at: string): void => {

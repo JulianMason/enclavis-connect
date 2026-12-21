@@ -100,9 +100,20 @@ bearer_token_env_var = "ENCLAVIS_MAC_TOKEN"
 
 The browser tools show as `browser.*`. Call one with `invoke`, for example
 `{"path":"browser.navigate","input":{"url":"https://example.com"}}`. A new device reaches read
-tools only, so a browser call fails with `permission_denied` until the owner sets reach full. A
-call can still wait for the owner's yes on the Mac. When the Mac is off or Connect is not running,
-a call fails at once with HTTP 503 and code `mac_unreachable`.
+tools only, so a browser call fails with `permission_denied` until the owner sets reach full.
+
+Reach full also turns off every ask for that device alone, so its calls run without the owner's
+yes. Activity says each one was allowed by the owner's setting. Home settings stay as they are, and
+a Toolkit rule that asks still asks. The owner can turn an ask back on for the device in Trust, for
+example:
+
+```sh
+enclavis-connect control trust.change commit '{"scope":"harness:<device>","key":"ask_changes","value":true}' --confirm
+```
+
+That choice stays until the owner sets reach full again. Reach reads needs no ask, since the device
+then reaches read tools only. When the Mac is off or Connect is not running, a call fails at once
+with HTTP 503 and code `mac_unreachable`.
 
 ## Runtime fetched tools
 

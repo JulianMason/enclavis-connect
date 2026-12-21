@@ -4,7 +4,8 @@
 // bearer, the way Codex in the guest does. The Mac's Connect serves Browser (OpenCode Browse, set up
 // the way Connect ships it) into a stand in for the member's Chrome: Chrome for Testing with the
 // Browse extension. A device at reach reads cannot drive the browser; at full it opens a page and
-// reads its title; with the Mac's Connect stopped the guest's call fails fast with mac_unreachable.
+// reads its title with no ask; with ask_changes turned back on for the device the call waits for the
+// owner's yes, until reach full again; with the Mac's Connect stopped the call fails fast with mac_unreachable.
 // Needs Docker, Google Chrome in /Applications (Browser setup checks for it), Chrome for Testing
 // (UAL_CHROMIUM, else Playwright's copy) and UAL_LINUX_TARBALL: the Linux x64 tarball of this commit.
 import { spawn } from "node:child_process";
@@ -94,6 +95,35 @@ const guest = async (ctx, state, name, request) => {
 };
 /** The pages open in the member's browser. */
 const tabs = async (state) => (await (await fetch(`http://127.0.0.1:${state.devtools}/json/list`)).json()).filter((each) => each.type === "page").map((each) => each.url);
+
+/**
+ * Browser's navigate from the guest to a page of its own, while the Mac's status is watched. With an
+ * ask expected the owner allows it once; with none, any approval that shows is denied and the step fails.
+ */
+const navigate = async (ctx, state, step, asks) => {
+  const url = `${PAGE}/?step=${step}`;
+  const asking = guest(ctx, state, `navigate-${step}`, { method: "tools/call", params: { name: "invoke", arguments: { path: state.navigate, input: { url } } } });
+  let ended = false; let held; const evidence = [];
+  asking.finally(() => { ended = true; });
+  for (let tries = 0; tries < 60 && !ended && !held; tries += 1) {
+    const status = await ctx.type("enclavis-connect status");
+    held = (JSON.parse(status.out || "{}").pendingApprovals ?? []).find((each) => JSON.stringify(each).includes("navigate"));
+    if (held) evidence.push(ctx.save(`navigate-${step}-waiting.txt`, `$ enclavis-connect status\n${status.out}`));
+    else await pause(1_000);
+  }
+  if (held) {
+    const decision = asks ? "approve" : "deny";
+    evidence.push((await ctx.check(`${step}-${decision}`, `enclavis-connect control invocations.resume resume '${JSON.stringify({ invocationId: held.invocationId, continuationId: held.continuationId, decision })}' --confirm`)).path);
+  }
+  const answered = await asking;
+  const open = await tabs(state);
+  evidence.unshift(answered.path, ctx.save(`member-tabs-after-${step}.json`, JSON.stringify(open, null, 2)));
+  if (asks && !held) fail("The call ran without waiting for the owner.", ...evidence);
+  if (!asks && held) fail("The call waited for the owner at reach full.", ...evidence);
+  if (!answered.text.includes("Example Domain")) fail("The answer does not carry the page title.", ...evidence);
+  if (!open.some((each) => each.startsWith(url))) fail("The member's browser does not have the page open.", ...evidence);
+  return evidence;
+};
 
 export const steps = [
   {
@@ -245,38 +275,47 @@ export const steps = [
   },
   {
     user: `On the Mac: enclavis-connect devices reach <the guest's device> full --confirm.`,
-    see: "Connect says the device now reaches what any harness on its Toolkit may.",
-    run: async (ctx, state) => (await ctx.check("reach-full", `enclavis-connect devices reach ${state.deviceId} full --confirm`, "reaches what any harness")).path,
+    see: "Connect says the device now reaches what any harness on its Toolkit may, without asking you.",
+    run: async (ctx, state) => (await ctx.check("reach-full", `enclavis-connect devices reach ${state.deviceId} full --confirm`, "without asking you")).path,
   },
   {
-    user: `From the guest: invoke {path: <navigate>, input: {url: "${PAGE}"}}. If Connect asks the owner, the owner allows it once with control invocations.resume --confirm.`,
-    see: "The answer carries the page title Example Domain, and the member's browser has the page open.",
-    run: async (ctx, state) => {
-      const asking = guest(ctx, state, "navigate-at-full", { method: "tools/call", params: { name: "invoke", arguments: { path: state.navigate, input: { url: PAGE } } } });
-      let ended = false; const evidence = [];
-      asking.finally(() => { ended = true; });
-      for (let tries = 0; tries < 60 && !ended; tries += 1) {
-        const status = await ctx.type("enclavis-connect status");
-        const held = (JSON.parse(status.out || "{}").pendingApprovals ?? []).find((each) => JSON.stringify(each).includes("navigate"));
-        if (held) {
-          evidence.push(ctx.save("navigate-waiting.txt", `$ enclavis-connect status\n${status.out}`));
-          evidence.push((await ctx.check("allow-once", `enclavis-connect control invocations.resume resume '${JSON.stringify({ invocationId: held.invocationId, continuationId: held.continuationId, decision: "approve" })}' --confirm`)).path);
-          break;
-        }
-        await pause(1_000);
-      }
-      const answered = await asking;
-      const open = await tabs(state);
-      evidence.unshift(answered.path, ctx.save("member-tabs-after-full.json", JSON.stringify(open, null, 2)));
-      if (!answered.text.includes("Example Domain")) fail("The answer does not carry the page title.", ...evidence);
-      if (!open.some((url) => url.startsWith(PAGE))) fail("The member's browser does not have the page open.", ...evidence);
-      return evidence;
+    user: `From the guest: invoke {path: <navigate>, input: {url: "${PAGE}/?step=full"}}. The owner presses nothing.`,
+    see: "No approval waits on the Mac. The answer carries the page title Example Domain, and the member's browser has the page open.",
+    run: async (ctx, state) => navigate(ctx, state, "full", false),
+  },
+  {
+    user: `On the Mac: enclavis-connect control trust.change commit '{"scope":"harness:<the guest's device>","key":"ask_changes","value":true}' --confirm.`,
+    see: "Connect turns asks before a change back on for this device only.",
+    run: async (ctx, state) => (await ctx.check("asks-back-on", `enclavis-connect control trust.change commit '${JSON.stringify({ scope: `harness:${state.deviceId}`, key: "ask_changes", value: true })}' --confirm`, [])).path,
+  },
+  {
+    user: `From the guest: invoke {path: <navigate>, input: {url: "${PAGE}/?step=asks"}}. The owner allows it once with control invocations.resume --confirm.`,
+    see: "The call waits for the owner's yes, then the answer carries Example Domain and the member's browser has the page open.",
+    run: async (ctx, state) => navigate(ctx, state, "asks", true),
+  },
+  {
+    user: `On the Mac: enclavis-connect devices reach <the guest's device> full --confirm, again.`,
+    see: "Connect says the device reaches what any harness on its Toolkit may, without asking.",
+    run: async (ctx, state) => (await ctx.check("reach-full-again", `enclavis-connect devices reach ${state.deviceId} full --confirm`, "without asking you")).path,
+  },
+  {
+    user: `From the guest: invoke {path: <navigate>, input: {url: "${PAGE}/?step=again"}}. The owner presses nothing.`,
+    see: "No approval waits on the Mac, and the page opens.",
+    run: async (ctx, state) => navigate(ctx, state, "again", false),
+  },
+  {
+    user: "On the Mac: enclavis-connect log --tool navigate --limit 10.",
+    see: `Activity names ${GUEST} and each navigate call: the two at full say allowed by your setting, and only the one after asks came back on says approved by you.`,
+    run: async (ctx) => {
+      const log = await ctx.check("activity", "enclavis-connect log --tool navigate --limit 10", [GUEST, /navigate/i]);
+      const done = log.out.split("\n").filter((line) => line.includes(GUEST) && /navigate/i.test(line) && line.includes("|  done"));
+      const [again, asks, full] = done;
+      if (done.length < 3) fail("Activity does not show the three navigate calls.", log.path);
+      if (!full.includes("allowed by your setting") || full.includes("approved by you")) fail("The first call at full does not say your setting allowed it.", log.path);
+      if (!asks.includes("approved by you")) fail("The call after asks came back on does not say you approved it.", log.path);
+      if (!again.includes("allowed by your setting") || again.includes("approved by you")) fail("The call at full again does not say your setting allowed it.", log.path);
+      return log.path;
     },
-  },
-  {
-    user: "On the Mac: enclavis-connect log --limit 10.",
-    see: `Activity names ${GUEST} and Browser's navigate call.`,
-    run: async (ctx) => (await ctx.check("activity", "enclavis-connect log --limit 10", [GUEST, /navigate/i])).path,
   },
   {
     user: "Stops Connect on the Mac, then the guest calls again at once, and again until it fails.",

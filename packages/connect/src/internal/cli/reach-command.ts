@@ -133,7 +133,7 @@ export const runReachCommand = async (command: string, args: readonly string[]):
         if (String(error).includes("connect_window_required")) { console.error("Letting a device reach more is done in the Connect window on your Mac, or with --confirm on a headless Connect. Nothing changed."); return 1; }
         throw error;
       }
-      out(second === "reads" ? "This device now reaches read tools only, from its next call." : "This device now reaches what any harness on its Toolkit may, from its next call.");
+      out(second === "reads" ? "This device now reaches read tools only, from its next call." : "This device now reaches what any harness on its Toolkit may, without asking you, from its next call. You can turn its asks back on in Trust.");
       return 0;
     }
     if (command === "devices" && verb === "remove" && first !== undefined) { out(await requestControl("devices.remove", "commit", { deviceId: first })); return 0; }
