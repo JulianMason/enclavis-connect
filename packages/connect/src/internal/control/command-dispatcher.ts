@@ -243,7 +243,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/agents/progress") { if (!internal) return undefined; const asked = JSON.parse(raw) as { planId: string; after: number }; return { status: 200, body: JSON.stringify(await readRepairProgress(asked.planId, asked.after)) }; }
     if (path.startsWith("/skills/")) return internal ? handleSkills(path, raw, database, webhooks?.credentials) : undefined;
     if (path.startsWith("/hosted/")) return internal ? handleHosted(path, raw, { enclavis, database, status, run: (next, body) => execute(next, body, source, true, session) }) : undefined;
-    if (path.startsWith("/devices/") || path.startsWith("/sets/") || path.startsWith("/team/")) return internal ? (reach === undefined ? unavailable("reach_unavailable") : handleReach(reach, path, raw, source)) : undefined;
+    if (path.startsWith("/devices/") || path.startsWith("/sets/") || path.startsWith("/team/")) return internal ? (reach === undefined ? unavailable("reach_unavailable") : handleReach(reach, path, raw, source, database)) : undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if ((path === "/workbench/open" || path === "/agents/start-in-terminal") && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
@@ -374,6 +374,6 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       }, catalogue, presentation === undefined ? undefined : (action, context) => presentation.present(action, context), caller ?? { kind: "local-control" });
   };
   /** A settings change from a paired device: never run, only asked of the person. */
-  const askRemoteChange = (raw: string, who: string): Promise<CommandResponse> => deviceAsk(remoteAsk, { ...(JSON.parse(raw) as { actionId: string; operation: string; input: Readonly<Record<string, unknown>> }), who });
+  const askRemoteChange = (raw: string, who: string, deviceId: string): Promise<CommandResponse> => deviceAsk(remoteAsk, { ...(JSON.parse(raw) as { actionId: string; operation: string; input: Readonly<Record<string, unknown>> }), who }, deviceId);
   return { execute, executeEnvelope, askRemoteChange };
 };

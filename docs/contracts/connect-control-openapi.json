@@ -466,6 +466,9 @@
                     "$ref": "#/components/schemas/devices.pair.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.pair_computer.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/devices.rename.commit"
                   },
                   {
@@ -10070,6 +10073,59 @@
         "x-connect-owner": "Reach",
         "x-connect-window-only": "Always, or --confirm on a headless Connect."
       },
+      "devices.pair_computer.commit": {
+        "type": "object",
+        "title": "devices.pair_computer commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.pair_computer"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "publicKey",
+              "name"
+            ],
+            "properties": {
+              "publicKey": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "The cloud computer's own X25519 public key, 32 bytes in base64url with no padding, from enclavis-connect remote key."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "What the cloud computer is called here, 1 to 64 characters once trimmed."
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "name": "Cloud computer"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "Always. A paired phone may ask for it: a new key becomes the owner's ask, and remote_change.read answers the ComputerPairingV1 once approved. The key of the cloud computer paired now answers at once."
+      },
       "devices.rename.commit": {
         "type": "object",
         "title": "devices.rename commit",
@@ -12098,6 +12154,7 @@
               "workspaces.remove",
               "devices.read",
               "devices.pair",
+              "devices.pair_computer",
               "devices.rename",
               "devices.remove",
               "devices.reach",

@@ -28,6 +28,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "trust.change": "Change a trust setting",
   "agent_approvals.change": "Change agent approvals",
   "memory.change": "Change Brain's mode",
+  "devices.pair_computer": "Pair your cloud computer",
 };
 const body = (answer: CommandResponse): Record<string, unknown> => { try { return JSON.parse(answer.body) as Record<string, unknown>; } catch { return {}; } };
 
@@ -61,6 +62,8 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
       const mode = ({ on: "On", learn_only: "Learn only" } as Readonly<Record<string, string>>)[String(input.mode)];
       return input.op === "mode" && typeof input.agentId === "string" && mode !== undefined ? `Set Brain for ${agentLabelFor(EMPTY_AGENTS, input.agentId)} to ${mode}` : { refused: "Name an agent and a looser Brain mode." };
     }
+    // The phone door checked the key and the name before it asked.
+    if (actionId === "devices.pair_computer") return `Pair your cloud computer “${String(input.name).trim()}”. It gets full reach and replaces the cloud computer paired before.`;
     if (typeof input.toolkitId !== "string" || typeof input.on !== "boolean") return { refused: "Name a Toolkit and say on or off." };
     const label = toolkitLabel(database, input.toolkitId);
     if (label === undefined) return { refused: "That Toolkit is not on this Mac." };

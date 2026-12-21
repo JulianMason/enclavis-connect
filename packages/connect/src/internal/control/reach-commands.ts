@@ -17,11 +17,13 @@ export interface Reach { readonly link: MacLink; readonly team: Team; readonly s
 const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
 const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
 const name = (value: WireValue | undefined): boolean => text(value, 80) && (value as string).trim().length > 0;
+const x25519 = (value: WireValue | undefined): value is string => isWireText(value) && /^[A-Za-z0-9_-]{43}$/.test(value) && Buffer.from(value, "base64url").length === 32;
 const signIns = (value: WireValue | undefined): boolean => value === undefined || isWireObject(value) && Object.keys(value).length <= 256 && Object.values(value).every((key) => text(key, 8192));
 
 const routes: Record<string, { readonly operation: string; readonly path: ReachActionV1["path"]; readonly valid: (input: WireObject) => boolean }> = {
   "devices.read": { operation: "query", path: "/devices/read", valid: (input) => keys(input, []) },
   "devices.pair": { operation: "commit", path: "/devices/pair", valid: (input) => keys(input, ["name", "kind"], []) && (input.name === undefined || name(input.name)) && (input.kind === undefined || input.kind === "cloud") },
+  "devices.pair_computer": { operation: "commit", path: "/devices/pair-computer", valid: (input) => keys(input, ["publicKey", "name"]) && x25519(input.publicKey) && isWireText(input.name) && input.name.trim().length >= 1 && input.name.trim().length <= 64 },
   "devices.rename": { operation: "commit", path: "/devices/rename", valid: (input) => keys(input, ["deviceId", "name"]) && text(input.deviceId, 64) && name(input.name) },
   "devices.remove": { operation: "commit", path: "/devices/remove", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
   "devices.reach": { operation: "commit", path: "/devices/reach", valid: (input) => keys(input, ["deviceId", "reach"]) && text(input.deviceId, 64) && (input.reach === "reads" || input.reach === "full") },
@@ -74,7 +76,7 @@ const phone = async (link: MacLink, input: WireObject): Promise<unknown> => {
 export const pairCloud = async (link: MacLink, database: DatabaseSync, operation: unknown, input: WireObject): Promise<CommandResponse> => {
   const publicKey = input.publicKey;
   if (operation !== "commit" || !keys(input, ["publicKey", "name"]) || !name(input.name)) return refused("Send devices.pair_cloud as a commit with publicKey and name only.");
-  if (!isWireText(publicKey) || !/^[A-Za-z0-9_-]{43}$/.test(publicKey) || Buffer.from(publicKey, "base64url").length !== 32) return refused("publicKey must be an X25519 public key, 32 bytes in base64url with no padding.");
+  if (!x25519(publicKey)) return refused("publicKey must be an X25519 public key, 32 bytes in base64url with no padding.");
   if (pairedDeviceByKey(database, publicKey) !== undefined) return refused("That key is already paired.");
   const address = await link.address();
   if (address === undefined) return refused("Set a relay first.");
@@ -85,14 +87,43 @@ export const pairCloud = async (link: MacLink, database: DatabaseSync, operation
   return answer({ schema: "CloudPairingV1", deviceId, relay, route, macKey: key });
 };
 
+// ponytail: a cloud computer is marked by a trust_changes row Activity does not show, so no migration. Give paired_devices a column when a second marked kind comes.
+const COMPUTERS = "SELECT device_id FROM paired_devices WHERE removed_at IS NULL AND kind = 'device' AND json_quote(device_id) IN (SELECT value_json FROM trust_changes WHERE scope = 'device' AND key = 'cloud_computer')";
+/** The live cloud computer that holds this key, paired by devices.pair_computer and never by code. */
+export const cloudComputerByKey = (database: DatabaseSync, publicKey: string): string | undefined => (database.prepare(`${COMPUTERS} AND public_key = ?`).get(publicKey) as { device_id: string } | undefined)?.device_id;
+
+/**
+ * A member's cloud computer, paired on the owner's Approve of a phone's ask. The computer made its own X25519 pair
+ * and sent only the public half. It is an ordinary device at full reach, and it replaces the cloud computer paired
+ * before, never a device the owner paired by code. The same key again answers as it is, with its reach kept.
+ */
+export const pairComputer = async (link: MacLink, database: DatabaseSync, input: WireObject): Promise<CommandResponse> => {
+  const publicKey = String(input.publicKey);
+  const address = await link.address();
+  if (address === undefined) return refused("Set a relay first.");
+  const { relay, route, key } = JSON.parse(Buffer.from(address, "base64url").toString("utf8")) as { relay: string; route: string; key: string };
+  let deviceId = cloudComputerByKey(database, publicKey);
+  if (deviceId === undefined) {
+    if (pairedDeviceByKey(database, publicKey) !== undefined) return refused("That key is already paired.");
+    const at = new Date().toISOString();
+    const earlier = (database.prepare(COMPUTERS).all() as { device_id: string }[]).map((row) => row.device_id);
+    deviceId = addPairedDevice(database, String(input.name).trim(), publicKey, at);
+    database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('device', 'cloud_computer', ?, 'person', NULL, ?)").run(JSON.stringify(deviceId), at);
+    link.setReach(deviceId, "full");
+    for (const old of earlier) link.remove(old);
+  }
+  return answer({ schema: "ComputerPairingV1", deviceId, relay, route, macKey: key });
+};
+
 /** Runs a device or set route. The control action already checked the input and that the person asked. */
-export const handleReach = async (reach: Reach, path: string, raw: string, confirmationContext: string): Promise<CommandResponse> => {
+export const handleReach = async (reach: Reach, path: string, raw: string, confirmationContext: string, database?: DatabaseSync): Promise<CommandResponse> => {
   let input: WireValue | undefined;
   try { input = parseWireValue(JSON.parse(raw)); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_reach_command" }) }; }
   if (!isWireObject(input)) return { status: 400, body: JSON.stringify({ error: "invalid_reach_command" }) };
   try {
     if (path === "/devices/read") return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
     if (path === "/devices/pair") return answer({ schema: "PairingCodeV1", ...await reach.link.pair(input.name as string | undefined, undefined, input.kind === "cloud" ? "cloud" : undefined) });
+    if (path === "/devices/pair-computer") return database === undefined ? refused("This Connect has no store.") : await pairComputer(reach.link, database, input);
     if (path === "/devices/rename") return reach.link.rename(String(input.deviceId), String(input.name).trim()) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/remove") return reach.link.remove(String(input.deviceId)) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/reach") return reach.link.setReach(String(input.deviceId), input.reach === "full" ? "full" : "reads") ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();

@@ -107,14 +107,14 @@ const asked = async (ctx, state, name, actionId, operation, input, words) => {
   if (shown.ask.who !== "Enclavis web" || shown.ask.lines.join("|") !== words) fail(`The window does not show "Enclavis web asks to ${words}".`, shown.path, sent.path);
   return { askId: sent.body.askId, paths: [sent.path, shown.path] };
 };
-/** The owner answers in the window, and the web reads the outcome once. A second read finds nothing. */
+/** The owner answers in the window, and the web reads the outcome. An approved one reads the same again until the ask expires; any other is read once. */
 const answered = async (ctx, state, name, askId, op) => {
   const pressed = await windowAnswer(ctx, state, op, askId);
   const pressPath = ctx.save(`${name}-press.txt`, `${op}: ${pressed.status}\n${pressed.text}`);
   if (pressed.status !== 200) fail(`The window's ${op} was refused.`, pressPath);
   const read = await settled(ctx, state, `${name}-outcome`, askId);
   const again = await outcome(ctx, state, `${name}-outcome-again`, askId);
-  if (again.status !== 404) fail("A settled outcome could be read twice.", again.path);
+  if (op === "approve" ? again.status !== 200 || JSON.stringify(again.body) !== JSON.stringify(read.body) : again.status !== 404) fail(op === "approve" ? "An approved outcome did not read the same again." : "A declined outcome could be read twice.", again.path);
   return { read, paths: [pressPath, read.path, again.path] };
 };
 const noted = (ctx, name, before, note) => {

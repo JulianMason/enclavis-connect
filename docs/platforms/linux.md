@@ -86,6 +86,28 @@ enclavis-connect remote pair --relay wss://relay.enclavis.io/relay --code <code>
 exec enclavis-connect remote run --port 8751
 ```
 
+The guest can also pair with no code. No pairing secret then crosses the web, the team cloud or the
+backend:
+
+1. The guest runs `enclavis-connect remote key`. It makes its own X25519 key once and keeps it in
+   `paired-mac.json` with mode 0600. It prints `{"publicKey":"<43 characters>"}`. A second run prints
+   the same key.
+2. A paired phone link sends `devices.pair_computer` as a commit with `{"publicKey":"...","name":"..."}`.
+   The name has 1 to 64 characters. Any other caller gets HTTP 403 `connect_local_only`.
+3. Connect asks the owner "Pair your cloud computer" and answers `{"state":"waiting","askId":"..."}`.
+   Nothing is paired yet. The owner approves in the window or on the phone.
+4. The phone reads `remote_change.read` with that askId. Once approved, the answer is
+   `{"state":"approved","result":<ComputerPairingV1>}`. Only the phone that asked can read it, until the
+   ask expires.
+5. The guest runs `enclavis-connect remote adopt '<ComputerPairingV1 as JSON>'`. Then the same
+   `remote token` and `remote run` steps work.
+
+ComputerPairingV1 is `{"schema":"ComputerPairingV1","deviceId","relay","route","macKey"}`. An approved
+cloud computer starts at full reach with no asks, as below. It replaces the cloud computer paired
+before, never a device the owner paired with a code. The same key sent again answers ComputerPairingV1
+at once with no ask, and keeps the reach the owner set. A key that is paired as another device is
+refused.
+
 `remote run` stays in the foreground and listens on 127.0.0.1:8751 only. Keep it as the retained
 process. Port 8751 is fixed so the Codex entry does not change. It does not clash with the guest's
 own Connect. The token file has mode 0600.

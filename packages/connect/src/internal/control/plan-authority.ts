@@ -53,7 +53,7 @@ export const commitGivesPower = (actionId: string, confirmation: { readonly plan
  */
 export const reachGivesPower = (action: ReachActionV1): boolean => {
   if (action.path === "/devices/reach") return action.input.reach === "full";
-  if (action.path === "/devices/pair" || action.path === "/devices/rotate") return true;
+  if (action.path === "/devices/pair" || action.path === "/devices/pair-computer" || action.path === "/devices/rotate") return true;
   if (action.path === "/devices/phone") return ["on", "pair", "confirm"].includes(String(action.input.op));
   if (action.path === "/devices/team") return action.input.op !== "untrust";
   if (action.path === "/team/sso-change" || action.path === "/sets/import") return true;

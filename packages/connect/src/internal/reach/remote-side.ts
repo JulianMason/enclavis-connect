@@ -14,7 +14,9 @@ import { Handshake, keyPairFrom, newKeyPair, type KeyPair } from "./noise.js";
 interface PairedMac { readonly relay: string; readonly route: string; readonly macKey: string; readonly privateKey: string; readonly deviceId: string; readonly pass: string }
 
 export const pairedMacFile = (dataDirectory: string): string => join(dataDirectory, "paired-mac.json");
-const readPaired = (file: string): PairedMac | undefined => { try { return JSON.parse(readFileSync(file, "utf8")) as PairedMac; } catch { return undefined; } };
+const readHeld = (file: string): Partial<PairedMac> => { try { return JSON.parse(readFileSync(file, "utf8")) as Partial<PairedMac>; } catch { return {}; } };
+/** A pairing, not only this device's key from remote key. */
+const readPaired = (file: string): PairedMac | undefined => { const held = readHeld(file); return typeof held.relay === "string" ? held as PairedMac : undefined; };
 
 const unreachable = "Your Mac is not reachable. Check that it is awake and that Connect is running on it.";
 const removedText = "This device was removed from Connect on your Mac. Pair it again to use it.";
@@ -23,7 +25,7 @@ const pongWithinMs = 5_000;
 const firstBackoffMs = 250;
 const lastBackoffMs = 15_000;
 
-const keepPaired = (dataDirectory: string, paired: PairedMac): void => {
+const keepPaired = (dataDirectory: string, paired: PairedMac | Pick<PairedMac, "privateKey">): void => {
   const file = pairedMacFile(dataDirectory);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, `${JSON.stringify(paired)}\n`, { mode: 0o600 });
@@ -56,6 +58,30 @@ export const pairDevice = async (dataDirectory: string, relay: string, typed: st
   } catch {
     throw new Error("Pairing failed. The code was wrong or used, or something between this device and your Mac changed the messages. Ask for a new code.");
   } finally { messages.stop(); socket.terminate(); }
+};
+
+/** This device's own X25519 public key, made once and kept where a pairing keeps it. A cloud computer sends only this half to be paired. */
+export const deviceKey = (dataDirectory: string): string => {
+  let { privateKey } = readHeld(pairedMacFile(dataDirectory));
+  if (typeof privateKey !== "string") {
+    privateKey = newKeyPair().privateKey.toString("base64url");
+    keepPaired(dataDirectory, { privateKey });
+  }
+  return keyPairFrom(Buffer.from(privateKey, "base64url")).publicKey.toString("base64url");
+};
+
+const base64Key = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+/** Pairs this device with the ComputerPairingV1 the owner's Mac answered for its key, so remote run reaches that Mac. */
+export const adoptPairing = (dataDirectory: string, text: string): void => {
+  const held = readHeld(pairedMacFile(dataDirectory));
+  if (typeof held.privateKey !== "string") throw new Error("This device has no key yet. Run enclavis-connect remote key first.");
+  let given: Record<string, unknown> | undefined;
+  try { given = JSON.parse(text) as Record<string, unknown>; } catch { given = undefined; }
+  const relay = given?.relay;
+  if (typeof given !== "object" || given === null || Array.isArray(given) || Object.keys(given).sort().join() !== "deviceId,macKey,relay,route,schema" || given.schema !== "ComputerPairingV1"
+    || typeof given.deviceId !== "string" || !/^device-[0-9a-f-]{36}$/.test(given.deviceId) || typeof relay !== "string" || !/^wss:\/\/[^\s]{1,2040}$/.test(relay) || !URL.canParse(relay)
+    || !base64Key(given.route) || !base64Key(given.macKey)) throw new Error("That is not a ComputerPairingV1 from your Mac. Paste the result its approved ask answered.");
+  keepPaired(dataDirectory, { relay, route: given.route, macKey: given.macKey, privateKey: held.privateKey, deviceId: given.deviceId, pass: held.pass ?? randomBytes(32).toString("base64url") });
 };
 
 /** The pass a harness on this device uses for the local address. */

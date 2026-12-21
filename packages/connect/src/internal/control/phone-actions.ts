@@ -42,6 +42,9 @@ export const phoneAllows = (raw: string): boolean => allowedBy(phoneActions, raw
 /** Whether a phone asks to pair the Enclavis team cloud. Only a phone kind link may: the caller checks the kind, pairCloud the input. */
 export const phonePairsCloud = (raw: string): boolean => allowedBy({ "devices.pair_cloud": always }, raw);
 
+/** Whether a phone asks to pair the member's cloud computer. Only a phone kind link may, and the owner approves it on the Mac. */
+export const phonePairsComputer = (raw: string): boolean => allowedBy({ "devices.pair_computer": always }, raw);
+
 /** Whether this allowed envelope is a settings change, which goes to the owner as an ask. */
 export const phoneAsksChange = (raw: string): boolean => allowedBy(CHANGES, raw);
 
