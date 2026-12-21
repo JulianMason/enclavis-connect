@@ -134,13 +134,13 @@ Each pin below was fetched from the vendor's own release files and hashed here.
 | Herdr | 0.9.5 | https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-windows-x86_64.zip | `d2c6c9c971c43a0bfdde8c692a9a1a7a45c3e4807cd01ae45662b4734fac1cbf` | Recorded here. Connect reads Herdr's live `latest.json` and parses only `macos-aarch64`. |
 | Codex | 0.152.1 | https://registry.npmjs.org/@openai/codex/-/codex-0.152.1-win32-x64.tgz | `12d0f736c498891a88ed410dce5305759dc4e780c19362060ea8b0f0dffdce88` (npm integrity `sha512-B8h0/2Kt+rKQv2+vqBhlhWkMEdhf4dsn46FNKMEBTXj3YC5hwSioOcTX2hMgJxMEMtKIMH6Ire1eNrQPvaL9og==`), program `package/vendor/x86_64-pc-windows-msvc/bin/codex.exe` | Recorded here. |
 | Kimi Code | 0.43.0 | https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai/kimi-code%400.43.0/kimi-code-win32-x64.zip | `a9cdc000d9a3036e3856dedca8cff9204129760b9d41cafebf188097706d0566` | Recorded here. |
-| Node (headless zip) | 24.19.0 | `node-v24.19.0-win-x64.zip` from nodejs.org | `57f71ab3652e797d84acddc79c81cc9ff1c6ddb2a1974cdb83f00fee9bff4c73` | In `sources/runtime-pins.json` as `headless_node.win32-x64`. The workflow also checks it against the official `SHASUMS256.txt`. |
+| Node (headless zip) | 24.24.0 | `node-v24.24.0-win-x64.zip` from nodejs.org | `97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc` | In `sources/runtime-pins.json` as `headless_node.win32-x64`. The workflow also checks it against the official `SHASUMS256.txt`. |
 
 Connect's agent installer (`agent-access/acquisition-registry.ts`) is pinned for `darwin-arm64` only. Of its agents, only Codex (npm) and Kimi Code (archive) are installed by Connect; the rest are links to the vendor's own install page. On Windows the registry has no entry, so Connect says it cannot install the agent here. The Codex and Kimi Windows pins are recorded above but not wired: the installer assumes `aarch64-apple-darwin` and `unzip`.
 
 ## The headless zip
 
-`node scripts/package-headless.mjs --target win32-x64 --node-archive <node-v24.19.0-win-x64.zip>` builds `enclavis-connect-<version>-win32-x64.zip` and adds its SHA-256 to `SHA256SUMS`. It runs on macOS or Windows after `pnpm run package:daemon`. The zip holds `connectd.exe` (a Node single executable built on the pinned Node), `bin\enclavis-connect.cmd`, `bin\connect.cmd` and the notices. The exe is not signed.
+`node scripts/package-headless.mjs --target win32-x64 --node-archive <node-v24.24.0-win-x64.zip>` builds `enclavis-connect-<version>-win32-x64.zip` and adds its SHA-256 to `SHA256SUMS`. It runs on macOS or Windows after `pnpm run package:daemon`. The zip holds `connectd.exe` (a Node single executable built on the pinned Node), `bin\enclavis-connect.cmd`, `bin\connect.cmd` and the notices. The exe is not signed.
 
 ## Tests skipped on Windows
 

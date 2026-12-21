@@ -21,7 +21,7 @@ The jobs use the GitHub hosted runner labels from the GitHub runner reference at
 - `ubuntu-24.04` is Linux on x64, and `ubuntu-24.04-arm` is Linux on arm64.
 - `windows-2025` is Windows Server 2025 on x64.
 
-GitHub no longer offers `macos-14`. Every action is pinned by its full commit SHA, with the version in a comment above it. The shared setup is in `.github/actions/macos-setup`: Node 24.19.0, Bun 1.4.5, the same as Linux (OpenCode loads Connect's plugin under Bun, and the suite proves it), pnpm 10.33.0, Rust 1.97.1 for the runner's own chip, the cargo graph and `pnpm install --frozen-lockfile`.
+GitHub no longer offers `macos-14`. Every action is pinned by its full commit SHA, with the version in a comment above it. The shared setup is in `.github/actions/macos-setup`: Node 24.24.0, Bun 1.4.5, the same as Linux (OpenCode loads Connect's plugin under Bun, and the suite proves it), pnpm 10.33.0, Rust 1.97.1 for the runner's own chip, the cargo graph and `pnpm install --frozen-lockfile`.
 
 ## What each CI job proves
 

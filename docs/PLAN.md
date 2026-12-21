@@ -82,7 +82,7 @@ Apps and other packages:
 
 ## Build, test and release
 
-You need Node 24.19 or later in the 24 line, pnpm 10.33 and a Rust toolchain. Run every command from the repository root.
+You need Node 24.24 or later in the 24 line, pnpm 10.33 and a Rust toolchain. Run every command from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
