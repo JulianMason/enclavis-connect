@@ -15,7 +15,7 @@ import type WebSocket from "ws";
 import { onPath } from "../agents/adapters/agent-binary.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { loopbackSocket } from "./mac-link.js";
-import { installRunner, runnerNote, setAsideOther } from "./runner-install.js";
+import { installRunner, runnerBehind, runnerNote, setAsideOther } from "./runner-install.js";
 import type { LinkMember } from "./member-keys.js";
 import { sendOutbound, type OutboundResponse } from "../upstream/http-request.js";
 
@@ -91,6 +91,7 @@ export interface RunnerBridge {
   /**
    * Runs the runner's service install once for each time it is not ready, then gives the state. With no
    * runner, that one try first puts the pinned runner here; a note says in plain words why it cannot.
+   * Connect's own runner at a version other than the pin moves to the pin the same way, ready or not.
    */
   installOnce(): Promise<{ readonly state: RunnerState; readonly note?: string }>;
 }
@@ -356,13 +357,13 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
     state,
     installOnce: async () => {
       const now = await state();
-      // Only a Connect that finds the runner where it is installed puts one there.
-      const puts = now === "missing" && connectEnvironment.runner() === undefined;
+      // Only a Connect that finds the runner where it is installed puts one there, or moves its own to a new pin.
+      const puts = connectEnvironment.runner() === undefined && (now === "missing" || await runnerBehind());
       const note = puts ? await runnerNote(log) : undefined;
       if (note !== undefined) return { state: now, note };
-      if (now === "ready" || (now === "missing" && !puts)) return { state: now };
+      if (now !== "not_ready" && !puts) return { state: now };
       // A press while the one try still runs waits for it, so a slow download is not cut short.
-      if (installTried) return { state: await trying ?? now };
+      if (installTried || trying !== undefined) return { state: await trying ?? now };
       installTried = true;
       trying = (async () => {
         const put = puts ? await installRunner(log) : undefined;

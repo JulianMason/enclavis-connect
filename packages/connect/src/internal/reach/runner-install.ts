@@ -3,6 +3,7 @@
  * Mac, checks its digest before it unpacks one byte, unpacks it in its own data folder and links
  * ~/.local/bin/enclavis to it. The runner bridge then runs its service install as for any runner.
  * The runner's service install pins the version it runs from, so an installed version folder is never moved.
+ * When the pin moves, Connect's own link moves to the new version's folder and the old folder stays.
  * A platform with no pin gets a plain notice and no download.
  */
 import { execFile } from "node:child_process";
@@ -47,6 +48,13 @@ const runnerRoot = (): string => join(dataDirectory(), "runner");
 /** Connect's own link points into its runner folder. Undefined when nothing is there, false for anything else. */
 const ownLink = async (): Promise<boolean | undefined> => {
   try { return (await readlink(linkPath())).startsWith(join(runnerRoot(), sep)); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : false; }
+};
+
+/** True when ~/.local/bin/enclavis is Connect's own link to a version other than the pinned one. */
+export const runnerBehind = async (): Promise<boolean> => {
+  const pin = await pinned();
+  const target = await readlink(linkPath()).catch(() => undefined);
+  return pin !== undefined && target !== undefined && target.startsWith(join(runnerRoot(), sep)) && target !== join(runnerRoot(), pin.version, "enclavis-runner", "bin", "enclavis");
 };
 
 /** Why Set up this computer cannot put the runner here, in plain words, or undefined when it can. Nothing is downloaded. */

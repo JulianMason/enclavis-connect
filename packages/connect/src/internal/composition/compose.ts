@@ -33,6 +33,7 @@ import { createHandover } from "../reach/sign-in-handover.js";
 import { createGuestHandover } from "../reach/handover-take.js";
 import { createMemberKeys } from "../reach/member-keys.js";
 import { createRunnerBridge } from "../reach/runner-bridge.js";
+import { runnerBehind } from "../reach/runner-install.js";
 import { createPhoneDoor } from "../reach/phone-door.js";
 import { createPhonePresence } from "../reach/phone-presence.js";
 import { createOpenCodeServe } from "../agents/opencode-serve.js";
@@ -389,6 +390,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
     sso = createTeamSso({ database: database.database, credentials, link: macLink });
     const reach = { link: macLink, team, sso, runner, members, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }), guest: createGuestHandover({ database: database.database, credentials, toolkits, agentAccess, dataDirectory: dataDirectory() }) };
+    // A Connect update can move the runner pin: Connect's own older runner moves to it with no press.
+    void runnerBehind().then((behind) => behind ? runner.installOnce() : undefined).catch((error: unknown) => console.error(JSON.stringify({ event: "runner_setup", outcome: "move_failed", message: error instanceof Error ? error.message : String(error) })));
     // Only saves the first call a keychain read, so a stop never waits for it: the exit ends a read in flight.
     void warmModelCredentials(database.database, credentials).catch((error: unknown) => console.error(JSON.stringify({ event: "credential_warm_up_failed", message: error instanceof Error ? error.message : String(error) })));
     // An agent holds this address in its own configuration file. If another
