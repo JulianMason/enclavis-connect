@@ -60,7 +60,8 @@ export const brainAsk = (origin: () => string, pass: () => string): BrainAsk => 
  * Holds the owner's daily spend before each call, not after it. The call goes out only when
  * its prompt at the dearest rate any connection serving the model may charge fits in what is
  * left today, and its answer is bounded to the rest. Every prompt token is at least one byte, so
- * the prompt's bytes are its most tokens. A model with no known price is not called under a limit.
+ * the prompt's bytes are its most tokens, and a long context tier past them cannot apply. A model
+ * with no known price is not called under a limit.
  * ponytail: the Codex subscription refuses an answer bound and its seam takes the bound out, so
  * a Brain call there is not held to it; its cost is a plan's value, not money spent.
  */
@@ -69,11 +70,12 @@ export const spendGate = (database: DatabaseSync, ask: BrainAsk, left: () => num
   if (room === undefined) return ask(model, system, user);
   const prices = listCatalogueModels(database).filter((row) => row.operationKey === model).map((row) => modelPriceOf(database, row.connectionId, model));
   if (prices.length === 0 || prices.some((price) => price === undefined)) throw new SpendReached();
-  const rates = prices.flatMap((price) => [price!, ...price!.tiers]);
+  const bytes = Buffer.byteLength(JSON.stringify(messagesOf(system, user)));
+  const rates = prices.flatMap((price) => [price!, ...price!.tiers.filter((tier) => bytes > tier.above)]);
   // A long cache write costs at most two and a half times input; thinking is charged at its own rate when it has one.
   const input = Math.max(...rates.map((rate) => Math.max(2.5 * rate.input, rate.cacheWrite ?? 0, rate.cacheRead ?? 0)));
   const output = Math.max(...rates.map((rate) => Math.max(rate.output, rate.reasoning ?? 0)));
-  const promptCents = Buffer.byteLength(JSON.stringify(messagesOf(system, user))) * input / 10_000;
+  const promptCents = bytes * input / 10_000;
   const maxTokens = output === 0 ? undefined : Math.floor((room - promptCents) * 10_000 / output);
   if (promptCents >= room || maxTokens !== undefined && maxTokens < 1) throw new SpendReached();
   return ask(model, system, user, maxTokens);
