@@ -108,7 +108,12 @@ export const linkedToEnclavis = (db: DatabaseSync, deviceId: string): boolean =>
 export const notePairedDeviceLinked = (db: DatabaseSync, deviceId: string): void => { db.prepare("UPDATE paired_devices SET linked_at = ? WHERE device_id = ?").run(new Date().toISOString(), deviceId); };
 
 /** The live Enclavis web links: the phones a Link Enclavis press marked, and the ones the web named so before the mark existed. */
-export const enclavisWebLinks = (db: DatabaseSync): string[] => listPairedDevices(db).filter((device) => device.kind === "phone" && device.removedAt === undefined && (device.name === "Enclavis web" || linkedToEnclavis(db, device.deviceId))).map((device) => device.deviceId);
+export const enclavisWebLinks = (db: DatabaseSync): PairedDevice[] => listPairedDevices(db).filter((device) => device.kind === "phone" && device.removedAt === undefined && (device.name === "Enclavis web" || linkedToEnclavis(db, device.deviceId)));
+
+// ponytail: a browser that lost its key never tells Connect, so a link silent for a day counts as lost. Lower it if owners wait on it.
+export const STALE_LINK_MS = 24 * 60 * 60 * 1000;
+/** A link that has not reached this Mac for STALE_LINK_MS since it paired or last held its link. Give a device that holds its link now a linkedAt of now. */
+export const linkIsStale = (device: PairedDevice): boolean => Date.now() - Math.max(Date.parse(device.pairedAt), Date.parse(device.linkedAt ?? device.pairedAt)) > STALE_LINK_MS;
 
 /**
  * A key paired once comes back when a browser links again with its stable key. A live row of the same kind answers as it is,

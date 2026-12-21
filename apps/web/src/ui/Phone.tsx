@@ -225,20 +225,17 @@ function useLinkEnclavis(reread: () => void): { press: () => void; working: bool
 
 /** When the Enclavis web link last reached this computer: now while it holds its link, else when its link last ended or it paired. */
 const lastReached = (device: PhoneStatus["devices"][number]): number => Math.max(Date.parse(device.pairedAt), Date.parse(device.linkedAt ?? device.pairedAt));
-// ponytail: a browser that lost its key never tells Connect, so a link silent for a day counts as lost. Lower it if owners wait on it.
-const SILENT_MS = 24 * 60 * 60 * 1000;
 
 /**
- * One quiet line on Home and the first run until the Enclavis web is linked, and again once that link has
- * not reached this computer for a day, so one press links it again. The first run sets it apart as a group of its own.
+ * One quiet line on Home and the first run until the Enclavis web is linked, and again once Connect counts
+ * every Enclavis web link stale, so one press links it again. The first run sets it apart as a group of its own.
  */
 export function EnclavisEntry({ group = false }: { group?: boolean }) {
   const [status, reread] = usePhones();
   const linking = useLinkEnclavis(reread);
   const web = status?.devices.filter((device) => device.name === WEB) ?? [];
-  const reached = Math.max(0, ...web.map(lastReached));
-  if (status === undefined || Date.now() - reached < SILENT_MS && !linking.sheet) return null;
-  const say = web.length ? `Enclavis has not reached this computer since ${dayName(reached)}. Link again to reconnect.` : LINK_SAY;
+  if (status === undefined || web.some((device) => !device.stale) && !linking.sheet) return null;
+  const say = web.length ? `Enclavis has not reached this computer since ${dayName(Math.max(...web.map(lastReached)))}. Link again to reconnect.` : LINK_SAY;
   const line = (
     <p className="banner quiet">{ICONS.enclavis}<span>{linking.refused ?? say}</span>
       <span className="act-row"><button type="button" className="btn sm" disabled={linking.working} onClick={linking.press}>Link Enclavis</button></span>
