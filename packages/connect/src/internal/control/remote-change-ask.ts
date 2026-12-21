@@ -63,7 +63,7 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
       return input.op === "mode" && typeof input.agentId === "string" && mode !== undefined ? `Set Brain for ${agentLabelFor(EMPTY_AGENTS, input.agentId)} to ${mode}` : { refused: "Name an agent and a looser Brain mode." };
     }
     // The phone door checked the key and the name before it asked.
-    if (actionId === "devices.pair_computer") return `Pair your cloud computer “${String(input.name).trim()}”. It gets full reach and replaces the cloud computer paired before.`;
+    if (actionId === "devices.pair_computer") return `Pair your cloud computer “${String(input.name).trim()}”. It gets full reach and replaces the cloud computer paired before`;
     if (typeof input.toolkitId !== "string" || typeof input.on !== "boolean") return { refused: "Name a Toolkit and say on or off." };
     const label = toolkitLabel(database, input.toolkitId);
     if (label === undefined) return { refused: "That Toolkit is not on this Mac." };

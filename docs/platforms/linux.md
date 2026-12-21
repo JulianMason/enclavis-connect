@@ -93,7 +93,8 @@ backend:
    `paired-mac.json` with mode 0600. It prints `{"publicKey":"<43 characters>"}`. A second run prints
    the same key.
 2. A paired phone link sends `devices.pair_computer` as a commit with `{"publicKey":"...","name":"..."}`.
-   The name has 1 to 64 characters. Any other caller gets HTTP 403 `connect_local_only`.
+   The name has 1 to 64 characters. A cloud link gets HTTP 403 `connect_local_only`, and a device link,
+   the guest included, gets HTTP 403 at the link.
 3. Connect asks the owner "Pair your cloud computer" and answers `{"state":"waiting","askId":"..."}`.
    Nothing is paired yet. The owner approves in the window or on the phone.
 4. The phone reads `remote_change.read` with that askId. Once approved, the answer is
