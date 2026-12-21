@@ -70,8 +70,13 @@ const markerHits = (ctx, marks) => {
   const walk = (folder) => { for (const entry of readdirSync(folder, { withFileTypes: true })) { const path = join(folder, entry.name); if (entry.isDirectory()) walk(path); else if (entry.isFile()) files.push(path); } };
   walk(ctx.data);
   for (const name of readdirSync(ctx.dir)) if (name.endsWith(".log")) files.push(join(ctx.dir, name));
-  const hits = files.flatMap((path) => { const bytes = readFileSync(path); return marks.filter((mark) => bytes.includes(mark)).map((mark) => `${mark} in ${path.slice(ctx.dir.length + 1)}`); });
-  return { hits, path: ctx.save("marker-grep.txt", `Searched ${files.length} files (${files.reduce((sum, path) => sum + statSync(path).size, 0)} bytes) under data/ and *.log for ${marks.length} markers.\n${hits.length === 0 ? "No marker found." : hits.join("\n")}\n`) };
+  const found = (path) => { const bytes = readFileSync(path); return marks.filter((mark) => bytes.includes(mark)); };
+  const hits = files.flatMap((path) => found(path).map((mark) => `${mark} in ${path.slice(ctx.dir.length + 1)}`));
+  // The positive control: the same search finds the marker in the Mac's own OpenCode sign-in file.
+  const control = found(join(ctx.home, FILES.opencode));
+  const path = ctx.save("marker-grep.txt", `Searched ${files.length} files (${files.reduce((sum, each) => sum + statSync(each).size, 0)} bytes) under data/ and *.log for ${marks.length} markers.\n${hits.length === 0 ? "No marker found." : hits.join("\n")}\nControl: home/${FILES.opencode} holds ${control.join(", ") || "no marker"}.\n`);
+  if (control.length === 0) fail("The marker search did not find the marker in the Mac's own sign-in file.", path);
+  return { hits, path };
 };
 
 export const steps = [
@@ -183,7 +188,7 @@ export const steps = [
     see: "remote run removes the Codex sign-in on its next pull. The guest's auth.json is gone, and the other two stay.",
     run: async (ctx, state) => {
       const off = await ctx.change("detach-codex", "agents.attach", { kind: "detach", agentId: "codex" }, { timeoutMs: 120_000 });
-      if (off.result.status !== "applied") fail("Codex did not turn off.", off.paths);
+      if (off.result.status !== "detached") fail("Codex did not turn off.", off.paths);
       const said = await until(ctx, "codex-off", (text) => text.includes("Removed the Codex sign-in, as your Mac no longer hands it over."));
       const { files, path } = await guestFiles(ctx, state, "guest-files-codex-off");
       if (files[FILES.codex] !== undefined || files[FILES["claude-code"]]?.mark !== state.marks["claude-1"] || files[FILES.opencode]?.mark !== state.marks["opencode-1"]) fail("The Codex file is not the only one removed.", path, said);
