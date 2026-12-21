@@ -1,0 +1,88 @@
+/*
+ * Connect as a detached background program, with no service manager: on Windows, and on Linux where
+ * there is no systemd user manager, such as a container or a microVM guest. start runs connectd in
+ * its own session with its output in the service logs and waits until it answers; stop ends it.
+ */
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import { isSea } from "node:sea";
+import { controlEndpoint, controlSocketPath, readHealth } from "../control/control-client.js";
+import { dataDirectory } from "../persistence/owner-database.js";
+import { connectVersion } from "../host/runtime-identity.js";
+import { ownerLockIsHeld } from "../lifecycle/owner-lock.js";
+import { checkServiceLogs } from "../lifecycle/data-directory.js";
+import { serviceLogDirectory } from "../lifecycle/connect-environment.js";
+
+/** The daemon program: the packaged connectd, or Node with the daemon script in a source checkout. */
+export const daemon = (): string[] => isSea() ? [process.execPath] : [process.execPath, "--jitless", "--disable-sigusr1", process.argv[1]!];
+
+const tail = (path: string): string => { try { return readFileSync(path, "utf8").slice(-4000); } catch { return ""; } };
+
+export const startDetached = async (register?: (pid: number) => Promise<void>, beforeStart?: () => void): Promise<number> => {
+  const current = await readHealth(controlSocketPath());
+  if (current !== undefined) {
+    if (register || current.version !== connectVersion()) { console.error("Stop the running Connect service before installing or switching versions."); return 1; }
+    process.stdout.write("Connect is already running.\n"); return 0;
+  }
+  const data = dataDirectory();
+  if (ownerLockIsHeld(data)) { console.error("Another Connect process still owns this data folder."); return 1; }
+  const logDirectory = serviceLogDirectory(data);
+  // With no window, the daemon always takes the owner's --confirm from the command line.
+  const [program, ...args] = daemon();
+  const logs: number[] = [];
+  let child;
+  try {
+    checkServiceLogs(data);
+    mkdirSync(logDirectory, { recursive: true, mode: 0o700 });
+    for (const name of ["connectd.log", "connectd.error.log"]) logs.push(openSync(join(logDirectory, name), "a", 0o600));
+    beforeStart?.();
+    child = spawn(program!, args, { detached: true, windowsHide: true, stdio: ["ignore", logs[0]!, logs[1]!], env: { ...process.env, ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data } });
+  } finally { for (const fd of logs) closeSync(fd); }
+  let failed = false;
+  child.once("error", () => { failed = true; });
+  child.unref();
+  for (const end = Date.now() + 60_000; !failed && child.exitCode === null && Date.now() < end; await new Promise((done) => setTimeout(done, 250))) {
+    const health = await readHealth(controlSocketPath());
+    if (health === undefined) continue;
+    if (health.processId !== child.pid || health.version !== connectVersion()) { console.error("A different Connect service answered. Check service status before retrying."); return 1; }
+    if (register) await register(health.processId);
+    process.stdout.write("Connect is running.\n"); return 0;
+  }
+  // A failed start leaves no copy behind to hold the data folder against the next one. A connectd
+  // that never answered can be stuck where SIGTERM never runs, so it ends with SIGKILL.
+  if (child.exitCode === null) child.kill("SIGKILL");
+  const errorLog = join(logDirectory, "connectd.error.log");
+  console.error(`Connect could not confirm startup. The end of ${errorLog}:\n${tail(errorLog)}\nThe end of ${join(logDirectory, "connectd.log")}:\n${tail(join(logDirectory, "connectd.log"))}`);
+  return 1;
+};
+
+/** Windows sends no signal another program can catch, so stop asks over the owner pipe. Elsewhere it sends SIGTERM to the process the socket names. */
+export const stopDetached = async (): Promise<number> => {
+  const health = await readHealth(controlSocketPath());
+  if (health === undefined) {
+    if (ownerLockIsHeld(dataDirectory())) { console.error("Connect still owns this data folder and did not answer."); return 1; }
+    process.stdout.write("Connect is not running.\n"); return 0;
+  }
+  if (process.platform !== "win32") process.kill(health.processId, "SIGTERM");
+  else await new Promise<void>((done) => {
+    const asked = request({ socketPath: controlEndpoint(controlSocketPath()), path: "/v1/control/stop", method: "POST", headers: { host: "connectd" }, agent: false }, (res) => {
+      res.on("error", () => done()); res.on("end", done); res.resume();
+    });
+    const deadline = setTimeout(() => { asked.destroy(); done(); }, 5_000);
+    asked.once("close", () => { clearTimeout(deadline); done(); });
+    asked.on("error", () => done()); asked.end();
+  });
+  for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((done) => setTimeout(done, 250))) {
+    if (await readHealth(controlSocketPath()) === undefined && !ownerLockIsHeld(dataDirectory())) { process.stdout.write("Connect stopped.\n"); return 0; }
+  }
+  console.error("Connect did not stop in time.");
+  return 1;
+};
+
+export const statusDetached = async (): Promise<number> => {
+  const health = await readHealth(controlSocketPath());
+  process.stdout.write(health === undefined ? "Connect is not running.\n" : `Connect ${health.version} is running as process ${health.processId}.\n`);
+  return 0;
+};

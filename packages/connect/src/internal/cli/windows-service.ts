@@ -3,24 +3,17 @@
  * user's Run key, which needs no administrator, and runs as that user with no window. Documented in
  * docs/platforms/windows.md.
  */
-import { spawn, spawnSync } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
-import { request } from "node:http";
+import { spawnSync } from "node:child_process";
 import { isAbsolute, join, normalize } from "node:path";
-import { isSea } from "node:sea";
-import { controlEndpoint, controlSocketPath, readHealth } from "../control/control-client.js";
-import { dataDirectory } from "../persistence/owner-database.js";
+import { controlSocketPath, readHealth } from "../control/control-client.js";
 import { connectVersion } from "../host/runtime-identity.js";
-import { ownerLockIsHeld } from "../lifecycle/owner-lock.js";
-import { checkServiceLogs } from "../lifecycle/data-directory.js";
 import { withServiceChange } from "./headless-command.js";
+import { daemon, startDetached as start, statusDetached, stopDetached as stop } from "./detached-service.js";
 import { windowsSignIn } from "../lifecycle/windows-host.js";
 
 const runKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const valueName = "Enclavis Connect";
 const reg = (args: readonly string[]) => spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "reg.exe"), args, { encoding: "utf8", windowsHide: true, timeout: 30_000 });
-/** The daemon program: the packaged connectd.exe, or Node with the daemon script in a source checkout. */
-const daemon = (): string[] => isSea() ? [process.execPath] : [process.execPath, "--jitless", "--disable-sigusr1", process.argv[1]!];
 // A sign-in does not inherit the install shell. Persist only paths, never key bytes or headers.
 const settings = ["ENCLAVIS_CONNECT_DATA_DIR", "ENCLAVIS_CONNECT_SOCKET", "ENCLAVIS_CONNECT_DATABASE", "ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE"] as const;
 const paths = () => settings.map(name => process.env[name] || "");
@@ -30,59 +23,6 @@ export const runKeyLine = (): string => {
   if (!validPaths(values)) throw new Error("Use absolute local paths for Windows sign-in.");
   return [...daemon(), "owner", "service", "start", "--registered", ...values.map(value => value && normalize(value))]
     .map(part => `"${part.replace(/\\+$/, tail => tail + tail)}"`).join(" ");
-};
-
-const start = async (register?: (pid: number) => Promise<void>, beforeStart?: () => void): Promise<number> => {
-  const current = await readHealth(controlSocketPath());
-  if (current !== undefined) {
-    if (register || current.version !== connectVersion()) { console.error("Stop the running Connect service before installing or switching versions."); return 1; }
-    process.stdout.write("Connect is already running.\n"); return 0;
-  }
-  const data = dataDirectory();
-  if (ownerLockIsHeld(data)) { console.error("Another Connect process still owns this data folder."); return 1; }
-  // There is no window on Windows, so the daemon always takes the owner's --confirm from the command line.
-  const [program, ...args] = daemon();
-  const logs: number[] = [];
-  let child;
-  try {
-    checkServiceLogs(data);
-    for (const name of ["connectd.log", "connectd.error.log"]) logs.push(openSync(join(data, name), "a"));
-    beforeStart?.();
-    child = spawn(program!, args, { detached: true, windowsHide: true, stdio: ["ignore", logs[0]!, logs[1]!], env: { ...process.env, ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data } });
-  } finally { for (const fd of logs) closeSync(fd); }
-  let failed = false;
-  child.once("error", () => { failed = true; });
-  child.unref();
-  for (const end = Date.now() + 60_000; !failed && child.exitCode === null && Date.now() < end; await new Promise((done) => setTimeout(done, 250))) {
-    const health = await readHealth(controlSocketPath());
-    if (health === undefined) continue;
-    if (health.processId !== child.pid || health.version !== connectVersion()) { console.error("A different Connect service answered. Check service status before retrying."); return 1; }
-    if (register) await register(health.processId);
-    process.stdout.write("Connect is running.\n"); return 0;
-  }
-  console.error(`Connect could not confirm startup. Check service status and ${join(data, "connectd.error.log")} before retrying or signing out.`);
-  return 1;
-};
-
-/** Windows sends no signal another program can catch, so stop asks over the owner pipe and the daemon ends as it does on SIGTERM. */
-const stop = async (): Promise<number> => {
-  if (await readHealth(controlSocketPath()) === undefined) {
-    if (ownerLockIsHeld(dataDirectory())) { console.error("Connect still owns this data folder and did not answer."); return 1; }
-    process.stdout.write("Connect is not running.\n"); return 0;
-  }
-  await new Promise<void>((done) => {
-    const asked = request({ socketPath: controlEndpoint(controlSocketPath()), path: "/v1/control/stop", method: "POST", headers: { host: "connectd" }, agent: false }, (res) => {
-      res.on("error", () => done()); res.on("end", done); res.resume();
-    });
-    const deadline = setTimeout(() => { asked.destroy(); done(); }, 5_000);
-    asked.once("close", () => { clearTimeout(deadline); done(); });
-    asked.on("error", () => done()); asked.end();
-  });
-  for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((done) => setTimeout(done, 250))) {
-    if (await readHealth(controlSocketPath()) === undefined && !ownerLockIsHeld(dataDirectory())) { process.stdout.write("Connect stopped.\n"); return 0; }
-  }
-  console.error("Connect did not stop in time.");
-  return 1;
 };
 
 /** enclavis-connect service unit|install|start|stop|restart|status|uninstall on Windows. */
@@ -125,11 +65,7 @@ const checkRegistration = (verb: string, previous: string | undefined, line: str
 const changeWindows = async (verb: string, registered: boolean): Promise<number> => {
   if (verb === "unit") { process.stdout.write(`${runKey}\\${valueName} = ${runKeyLine()}\n`); return 0; }
   if (verb === "stop") return stop();
-  if (verb === "status") {
-    const health = await readHealth(controlSocketPath());
-    process.stdout.write(health === undefined ? "Connect is not running.\n" : `Connect ${health.version} is running as process ${health.processId}.\n`);
-    return 0;
-  }
+  if (verb === "status") return statusDetached();
   const previous = windowsSignIn();
   const line = runKeyLine();
   checkRegistration(verb, previous, line, registered);

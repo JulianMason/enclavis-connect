@@ -19,7 +19,7 @@ Shared code: `defaultDataDirectory`, `defaultSocketPath` and `serviceLogDirector
 
 | Part | On a Mac | On Linux |
 |------|----------|----------|
-| Start at login | Launch agent, `enclavis-connect install`, `start`, `stop` | systemd user service: `enclavis-connect service install`, `start`, `stop`, `restart`, `status`, `uninstall`. `service unit` prints it. Run `loginctl enable-linger` to keep it running after you log out. |
+| Start at login | Launch agent, `enclavis-connect install`, `start`, `stop` | systemd user service: `enclavis-connect service install`, `start`, `stop`, `restart`, `status`, `uninstall`. `service unit` prints it. Run `loginctl enable-linger` to keep it running after you log out. With no systemd user manager, as in a container or a microVM guest, `service start` runs connectd detached in its own session with its output in the service logs, waits up to 60 s for it to answer status and exits 0, or ends it, prints the end of both logs and exits 1. A second start finds the running connectd and starts no copy. `service stop` ends it with SIGTERM; `restart` and `status` work the same way. `install` and `uninstall` still need systemd. |
 | `connectd lifecycle ...` | Drives the launch agent | `install`, `start`, `restart`, `stop`, `uninstall`, `diagnose` and `paths` drive the same systemd user service. The desktop app uses them. The rest refuse plainly and name the `service` commands. |
 | Stop and remove from the control API | Drives the launch agent | Answers 503 `lifecycle_unavailable`. The product view still lists the action, so the refusal comes from the daemon. |
 | Hints in `reset`, `credentials` and `docs` | `enclavis-connect stop` or `start` | `enclavis-connect service stop` or `start`. |
@@ -140,6 +140,8 @@ Each runner job installs, runs `pnpm run ci` (typecheck, cargo test, the full vi
 9. stops the daemon, the relay and the device with SIGTERM;
 10. checks the systemd unit with `systemd-analyze verify`, then installs it as a user service, checks status, the runtime socket and the state folder log, stops it and removes it;
 11. searches every log and data folder log for the stand in key, which must appear 0 times. A positive control first finds it where it is known to be.
+
+A second step runs the tarball in the Dockerfile's pinned base image, which has no systemd, with `scripts/no-systemd-smoke.mjs`. One `service start` must exit 0 and leave connectd running in its own session, logging to the data folder and holding its harness port on 127.0.0.1, where `/v1/models` refuses no pass and answers a delegation. A second start must find it and start no copy, and `service stop` must end it.
 
 ## Tests skipped on Linux
 

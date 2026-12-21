@@ -119,6 +119,15 @@ jobs:
           sudo sysctl -w user.max_user_namespaces="$namespaces"
           mv "$(dirname "$connectd")/connectd-runner" "$held/connectd-runner.aside"
           smoke none none
+      # A box with no systemd, as a container or a microVM guest: the tarball in the Dockerfile's
+      # pinned base, where one service start must leave connectd running detached and holding its
+      # harness port on loopback, a second start must find it, and service stop must end it.
+      - name: Start and stop with no systemd
+        if: ${{ !cancelled() }}
+        run: |
+          tarball=$(basename artifacts/headless/enclavis-connect-*-linux-${{ matrix.arch }}.tar.gz)
+          docker run --rm --init -v "$PWD/artifacts/headless:/tarball:ro" -v "$PWD/scripts:/scripts:ro" "$(sed -n 's/^ARG BASE=//p' packaging/docker/Dockerfile)" \
+            sh -c 'tar -xzf "/tarball/$1" -C /opt && install=$(echo /opt/enclavis-connect-*) && mkdir /work && "$install/connectd" node-package /scripts/no-systemd-smoke.mjs "$install" /work' journey "$tarball"
       # actions/upload-artifact v7.0.2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}

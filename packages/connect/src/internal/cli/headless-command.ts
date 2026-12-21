@@ -8,7 +8,6 @@ import { linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, write
 import { request } from "node:http";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { isSea } from "node:sea";
 import { promisify } from "node:util";
 import { controlCommandOperations, controlSocketPath, readHealth, requestControl, requestStatus, type ControlCommandOperation } from "../control/control-client.js";
 import { connectVersion } from "../host/runtime-identity.js";
@@ -20,6 +19,7 @@ import { dataDirectory, databasePath, storedSchemaVersion } from "../persistence
 import { latestSchemaVersion } from "../persistence/migrations.js";
 import { checkControlSocket, checkServiceLogs, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { withLifecycleLock } from "../lifecycle/owner-lock.js";
+import { daemon, startDetached, statusDetached, stopDetached } from "./detached-service.js";
 
 export const said = (error: unknown): string => {
   const text = error instanceof Error ? error.message : String(error);
@@ -135,7 +135,7 @@ export const systemdUnit = (runtime?: ServiceRuntime): string => {
   const keyFile = connectEnvironment.credentialKeyFile();
   if (keyFile !== undefined && !isAbsolute(keyFile)) throw new Error("Use an absolute path for the service credential key file.");
   if (![unitPath(), databasePath(), controlSocketPath(), serviceLogDirectory(dataDirectory())].every(isAbsolute)) throw new Error("Use absolute service, database, socket and log paths for systemd.");
-  const start = runtime !== undefined ? [runtime.sidecar] : isSea() ? [process.execPath] : [process.execPath, "--jitless", "--disable-sigusr1", process.argv[1]!];
+  const start = runtime !== undefined ? [runtime.sidecar] : daemon();
   // The service command is the headless choice; the desktop app's service names its window for the seat check instead.
   const placed = runtime === undefined ? [["ENCLAVIS_CONNECT_HEADLESS", "on"]] : [["ENCLAVIS_CONNECT_HEADLESS", "off"], ["ENCLAVIS_CONNECT_WINDOW_PATH", runtime.window], ["ENCLAVIS_CONNECT_SIDECAR", runtime.sidecar], ["ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR", runtime.conductor], ["ENCLAVIS_CONNECT_RUNTIME_VERSION", runtime.version], ["ENCLAVIS_CONNECT_PI_EXTENSION", runtime.piExtension]];
   // The data folder and socket this command uses, so the service listens where this command line looks.
@@ -156,7 +156,7 @@ export const systemdUnit = (runtime?: ServiceRuntime): string => {
 
 export const systemctl = async (...args: string[]): Promise<string> => {
   try { return (await promisify(execFile)("systemctl", ["--user", ...args], { timeout: 30_000, encoding: "utf8" })).stdout; } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("systemctl was not found. Connect runs as a systemd user service only where systemd is.");
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("systemctl was not found. Without systemd, enclavis-connect service start and stop run Connect as a background program.");
     throw new Error(`systemctl ${args.join(" ")} did not succeed.`);
   }
 };
@@ -296,10 +296,18 @@ export const withServiceChange = async (verb: string, change: () => Promise<numb
   });
 };
 
-/** enclavis-connect service unit|install|start|stop|restart|status|uninstall: Connect as a systemd user service. */
+/** A systemd user manager answers. A container or a microVM guest often has none, or no systemctl at all. */
+const userManager = (): Promise<boolean> => systemctl("show-environment").then(() => true, () => false);
+
+/** Where no systemd user manager answers, Connect runs as a detached program in its own session. */
+const changeDetached = async (verb: string): Promise<number> =>
+  verb === "status" ? statusDetached() : verb === "stop" ? stopDetached() : verb === "restart" && await stopDetached() !== 0 ? 1 : startDetached();
+
+/** enclavis-connect service unit|install|start|stop|restart|status|uninstall: Connect as a systemd user service, or a detached program with no systemd. */
 export const runSystemdService = async (verb: string): Promise<number> => {
   try {
     if (process.platform !== "linux") { console.error("On a Mac use enclavis-connect install to register the background service."); return 1; }
+    if (["start", "stop", "restart", "status"].includes(verb) && !await userManager()) return await withServiceChange(verb, () => changeDetached(verb));
     return await withServiceChange(verb, () => changeSystemd(verb));
   } catch (error) { console.error(error instanceof Error ? error.message : "The service command failed."); return 1; }
 };
