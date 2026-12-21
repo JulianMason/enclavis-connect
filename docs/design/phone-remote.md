@@ -165,7 +165,7 @@ request. A body field it does not know is dropped; a bad value gets `400` `phone
 | `POST /api/session/S/interrupt` | stops the turn |
 | `POST /api/session/S/revert/stage`, `/revert/commit`, `DELETE /revert` | takes back a prompt the model has not answered |
 | `GET /api/session/S/permission`, `GET /api/permission/request` | the waiting permission requests, and what waits for the owner (below) |
-| `POST /api/session/S/permission/P/reply` | `{"decision":"once"\|"always"\|"reject","message"?}`. A yes needs Face ID, below |
+| `POST /api/session/S/permission/P/reply` | `{"decision":"once"\|"always"\|"reject","message"?}`. A yes may need Face ID, below |
 | `GET /api/session/S/form`, `GET /api/form`; `POST .../form/F/reply`, `DELETE .../form/F` | the harness's questions, answered or dismissed |
 | `GET /api/model`, `/api/model/default`, `/api/provider`, `/api/agent` | the harness's models, providers and agents. Keys and provider settings never leave the Mac |
 | `GET /api/event` | a server sent event stream of every harness's live events in 2.x shape, with a heartbeat every 10 seconds |
@@ -241,10 +241,11 @@ by you in the app" or "approved by you on your phone “<device name>”". Every
 
 ### The re-check for a yes
 
-Every yes to a permission a harness asks in its own session on the phone, "Always allow" too, needs
-a fresh Face ID for that one request. The challenge is bound to the session and the request id, and the phone sends the
-same reply again with header `x-enclavis-presence`: the assertion below as base64url JSON. A reject
-never asks.
+A yes to a permission a harness asks in its own session on the phone, "Always allow" too, needs
+a fresh Face ID for that one request only when "A yes needs your own click or key" is on, or "Touch
+ID for approvals" is on (Connect cannot name such a call, so it counts as one that sends outside).
+The challenge is bound to the session and the request id, and the phone sends the same reply again
+with header `x-enclavis-presence`: the assertion below as base64url JSON. A reject never asks.
 
 For a Connect call, when the Connect window would ask for Touch ID or the owner's own press before
 a yes, the phone must give a fresh Face ID for that one call. That is when "A yes needs your own click or key" is

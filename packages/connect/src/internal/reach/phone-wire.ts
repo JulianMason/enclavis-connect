@@ -1,7 +1,8 @@
 /*
  * The phone wire: the one harness neutral API a paired phone speaks, OpenCode's 2.x /api shape. Each
  * harness has a driver that reads and drives its own sessions; a session's id names its harness. The
- * routes the phone app does not need answer empty. A yes to a permission needs the phone's passkey.
+ * routes the phone app does not need answer empty. A yes needs the phone's passkey when the window would
+ * ask Touch ID or the owner's press for it.
  * See docs/design/phone-remote.md.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -686,8 +687,8 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
         if (input.message !== undefined && !text(input.message, 4096)) throw bad("That note is too long.");
         const driver = drivers.find((each) => each.holds?.(requestId) === true) ?? await driverOf(sessionId, signal);
         if (driver.decide !== undefined) return await driver.decide(deviceId, sessionId, requestId, decision, answered, signal);
-        // Every yes, "always" too, needs a fresh passkey answer for exactly this request.
-        if (decision !== "reject") {
+        // A yes, "always" too, needs a fresh passkey answer for exactly this request when the window would ask Touch ID or the owner's press.
+        if (decision !== "reject" && presence.needed(requestId)) {
           if (answered === undefined) {
             const asked = presence.ask(deviceId, sessionId, requestId);
             if (asked === undefined) throw new PhoneRefusal(403, "phone_passkey_missing", "This phone has no passkey on this Mac. Pair it again.");
