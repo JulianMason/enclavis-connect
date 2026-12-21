@@ -69,6 +69,8 @@ const interrupt = (key, index) => ({
     paths.push(ctx.save(`${key}-delivered.json`, JSON.stringify(before, null, 2)));
     if (call?.sent !== "dispatching" || call.parent !== "dispatching" || start?.lifecycle_state !== "dispatching" || !(start.deadline > Date.now()) ||
         !before.counts.some(r => r.key === key && r.value === "1")) fail("No proof of arrival before interruption.", paths);
+    const inFlight = key === "answered" ? await ctx.check("activity-in-flight", "enclavis-connect control activity", "\"busy\": true") : undefined;
+    if (inFlight) paths.push(inFlight.path);
     if (key === "crash") {
       await ctx.stopConnect({ crash: true });
       if (!isDeepStrictEqual(snapshot(ctx), before)) fail("The call finished before the crash.", paths);
@@ -94,6 +96,19 @@ const interrupt = (key, index) => ({
         row.run_id !== call.run_id || row.child !== call.child || row.invocation_id !== call.invocation_id || row.outcome || row.state_json || row.failures || remote.invocation_id !== start.invocation_id ||
         !JSON.parse(activity.out).entries.some(e => e.invocationId === row.child && e.outcome === row.sent && !e.stoppable && e.settledAt === row.received)) fail("A delivery or receipt changed identity.", paths);
     if (key === "answered") {
+      // Activity reads the same ledger: busy while the MCP calls were dispatching, idle once they settled, the newest
+      // ledger or run time as lastActivityAt, and the earliest next run that Schedules lists as nextDueAt.
+      const idle = await ctx.check("activity-settled", "enclavis-connect control activity", "\"busy\": false");
+      const listed = await ctx.check("schedules-listed", "enclavis-connect control built_tools.read query '{}'");
+      const said = JSON.parse(idle.out);
+      const [{ at: ledgerAt }] = rows(ctx, "SELECT max(updated_at) AS at FROM invocations");
+      const [{ at: runAt }] = rows(ctx, "SELECT max(coalesce(finished_at, started_at)) AS at FROM schedule_runs");
+      const newest = Math.max(Date.parse(ledgerAt), Date.parse(runAt));
+      const { schedules, scripts } = JSON.parse(listed.out);
+      const nextRuns = [...schedules, ...scripts].filter(item => item.status === "live" && item.nextAt).map(item => Date.parse(item.nextAt));
+      paths.push(idle.path, listed.path, ctx.save("activity.json", JSON.stringify({ inFlight: JSON.parse(inFlight.out), settled: said, ledgerAt, runAt, nextRuns: nextRuns.map(at => new Date(at).toISOString()) }, null, 2)));
+      if (Date.parse(said.lastActivityAt) !== newest || newest < Date.parse(row.received) || newest < Date.parse(row.finished_at)) fail("lastActivityAt is not the settled call's time.", paths);
+      if (!nextRuns.length || Date.parse(said.nextDueAt) !== Math.min(...nextRuns)) fail("nextDueAt is not the earliest next run Schedules lists.", paths);
       if (row.result !== "stopped" || row.status !== "live" || row.sent !== "succeeded" || row.remote !== remote.invocation_id || row.count !== 1 || !row.result_sha256 || !remote.result_sha256 || row.finished_at < row.received) fail("Stop lost a confirmed receipt.", paths);
     } else if (row.result !== "failed" || row.sent !== "effect_unknown" || row.status !== "paused" || row.next_at || !row.reason.startsWith("Outcome unknown.") ||
         remote.lifecycle_state !== (key === "crash" ? "effect_unknown" : "succeeded")) fail("The interrupted delivery did not remain unknown.", paths);
