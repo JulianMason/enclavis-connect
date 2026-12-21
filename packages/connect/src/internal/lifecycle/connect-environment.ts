@@ -25,6 +25,7 @@ const NAMES = {
   scratchPairing: "ENCLAVIS_CONNECT_SCRATCH_PAIRING_MS",
   scratchWebSockets: "ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS",
   runner: "ENCLAVIS_CONNECT_RUNNER",
+  testRunnerPin: "ENCLAVIS_CONNECT_TEST_RUNNER_PIN",
   testTeamListStale: "ENCLAVIS_CONNECT_TEST_TEAM_LIST_STALE_MS",
 } as const;
 type Setting = keyof typeof NAMES;
@@ -98,6 +99,13 @@ export const connectEnvironment = {
     try { asked = JSON.parse(read("runner") ?? "null") as typeof asked; } catch { return null; }
     return typeof asked?.command === "string" && typeof asked.baseDir === "string" ? { command: asked.command, baseDir: asked.baseDir } : null;
   },
+  /**
+   * A file that holds the runner pin Set up this computer uses, as JSON: {"url":"...","sha256":"...","version":"..."},
+   * for a scratch Connect only. Undefined on the default data folder, which ignores it and uses the shipped pin.
+   * Null on a named data folder with none set: such a Connect never reads the shipped pin, so it downloads nothing.
+   * A missing file is no pin. Only this pin may name http on 127.0.0.1.
+   */
+  testRunnerPin: (): string | null | undefined => read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory() ? read("testRunnerPin") || null : undefined,
 };
 
 /** The command that starts or stops Connect: the launch agent on a Mac, the service command elsewhere (a systemd user service on Linux, the start at sign in on Windows). */

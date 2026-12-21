@@ -29,3 +29,22 @@ The line runs `scripts/install.sh`. It checks that the release's `SHA256SUMS` is
 ## Updates
 
 Connect updates itself, and an update does not stop at the block again. The daemon downloads the new DMG itself, so the file has no quarantine mark. It checks the SHA-256 and the update signature, and it checks that the new app has the same signer as the old one. It does not update an app that runs straight from the DMG, so move the app to Applications first.
+
+## Set up this computer
+
+The Enclavis web reaches your Mac through the Enclavis runner. Connect sets it up when you click **Set up this computer** in the Connect menu, and once when the menu starts.
+
+If your Mac has no `enclavis` command, Connect installs the runner first:
+
+1. It downloads the runner pinned for your Mac, over HTTPS only.
+2. It checks the SHA-256 before it unpacks anything. On a mismatch it stops and keeps nothing.
+3. It unpacks the runner in its own data folder, in `runner/<version>/enclavis-runner`. It refuses a file or link that points outside that folder.
+4. It links `~/.local/bin/enclavis` to the runner. If `~/.local/bin/enclavis` is already there and is not Connect's own link, Connect leaves it alone.
+5. If the runner's own folder, `~/.enclavis/runtime/versions/<version>`, holds that version from an older install elsewhere, Connect runs `enclavis service uninstall` and renames that folder to `<version>.replaced-<time>`. It never deletes it.
+6. It runs `enclavis service install`, which starts the runner.
+
+Keep the folder in Connect's data folder. The runner runs from it.
+
+Connect tries once each time the runner is not ready. If the try fails, restart Connect to try again.
+
+Connect downloads only a pinned runner. Apple silicon Macs have one. On an Intel Mac, Connect says: "The Enclavis runner is not available for this Mac yet."

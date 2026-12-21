@@ -102,6 +102,7 @@ Connect reads settings from the process that starts it. Use the same absolute pa
 | `ENCLAVIS_CONNECT_API_PORT` | The port the control API listens on when you turn it on in Settings, from 1024 to 65535. Connect uses it only when the API has no port yet, and tries 4791 when neither is set. It never carries the key. |
 | `ENCLAVIS_CONNECT_DATA_DIR` | The folder that holds Connect's data. |
 | `ENCLAVIS_CONNECT_RUNNER` | The Enclavis runner a Connect on a named data folder reaches, as JSON: `{"command":"/path/enclavis","baseDir":"/path/home"}`. `discover` finds it as the installed Connect does, only under a `HOME` that is not the account's own. A named data folder with no setting reaches no runner. The default data folder ignores it and finds the installed runner. |
+| `ENCLAVIS_CONNECT_TEST_RUNNER_PIN` | For a test Connect on a named data folder only: a file that holds the runner pin Set up this computer uses, as JSON: `{"url":"...","sha256":"...","version":"..."}`. It may name `http` on `127.0.0.1`. A missing file means no pin. A named data folder with no setting has no pin, so it downloads nothing. The default data folder ignores it and uses the shipped pin. |
 | `ENCLAVIS_CONNECT_SOCKET` | The owner socket, or on Windows the file that names the pipe. |
 | `ENCLAVIS_CONNECT_DATABASE` | Optional database path on Linux and Windows. A Mac launch agent requires `connect.sqlite` in its data folder. |
 | `ENCLAVIS_CONNECT_SOURCE_ROOT` | The folder Connect loads its built parts from. For a copy built from source. |

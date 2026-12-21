@@ -137,7 +137,7 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
       return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
     }
     if (path === "/devices/runner") return answer({ schema: "RunnerStateV1", state: await reach.runner?.state() ?? "missing" });
-    if (path === "/devices/runner-repair") return answer({ schema: "RunnerStateV1", state: await reach.runner?.installOnce() ?? "missing" });
+    if (path === "/devices/runner-repair") return answer({ schema: "RunnerStateV1", ...await reach.runner?.installOnce() ?? { state: "missing" } });
     if (path === "/sets/rotate-owner") return answer({ schema: "SharedSetOwnerV1", ...await reach.sets.rotateOwner() });
     if (path === "/devices/relay") { await reach.link.setRelay(input.url === null ? undefined : String(input.url)); return answer({ schema: "PairedDevicesV1", ...reach.link.status() }); }
     if (path === "/team/read" || path === "/team/change") return answer(await reach.team.act(undefined, String(input.action), (input.input ?? {}) as WireObject));

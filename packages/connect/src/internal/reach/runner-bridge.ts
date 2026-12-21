@@ -15,6 +15,7 @@ import type WebSocket from "ws";
 import { onPath } from "../agents/adapters/agent-binary.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { loopbackSocket } from "./mac-link.js";
+import { installRunner, runnerNote, setAsideOther } from "./runner-install.js";
 import type { LinkMember } from "./member-keys.js";
 import { sendOutbound, type OutboundResponse } from "../upstream/http-request.js";
 
@@ -87,8 +88,11 @@ export interface RunnerBridge {
   close(): Promise<void>;
   /** Whether this Mac's runner answers: ready, installed but not answering, or no command at all. */
   state(): Promise<RunnerState>;
-  /** Runs the runner's service install once for each time it is not ready, then gives the state. */
-  installOnce(): Promise<RunnerState>;
+  /**
+   * Runs the runner's service install once for each time it is not ready, then gives the state. With no
+   * runner, that one try first puts the pinned runner here; a note says in plain words why it cannot.
+   */
+  installOnce(): Promise<{ readonly state: RunnerState; readonly note?: string }>;
 }
 
 export type RunnerState = "ready" | "not_ready" | "missing";
@@ -197,6 +201,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
   const off = (): boolean => closed || options.paused();
   // Set by an install while the runner is not ready; a ready state clears it, so each episode tries once.
   let installTried = false;
+  let trying: Promise<RunnerState> | undefined;
   const state = async (): Promise<RunnerState> => {
     const place = await findRunner();
     if (place === undefined) return "missing";
@@ -351,12 +356,22 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
     state,
     installOnce: async () => {
       const now = await state();
-      if (now !== "not_ready" || installTried) return now;
+      // Only a Connect that finds the runner where it is installed puts one there.
+      const puts = now === "missing" && connectEnvironment.runner() === undefined;
+      const note = puts ? await runnerNote(log) : undefined;
+      if (note !== undefined) return { state: now, note };
+      if (now === "ready" || (now === "missing" && !puts)) return { state: now };
+      // A press while the one try still runs waits for it, so a slow download is not cut short.
+      if (installTried) return { state: await trying ?? now };
       installTried = true;
-      const place = await findRunner();
-      if (place === undefined) return state();
-      log({ event: "runner_install", outcome: await runner(place, ["service", "install"]) === undefined ? "failed" : "ok" });
-      return state();
+      trying = (async () => {
+        const put = puts ? await installRunner(log) : undefined;
+        const place = await findRunner();
+        if (place !== undefined && put !== undefined) await setAsideOther(place.baseDir, put, () => runner(place, ["service", "uninstall"]), log).catch(() => log({ event: "runner_setup", outcome: "set_aside_failed" }));
+        if (place !== undefined) log({ event: "runner_install", outcome: await runner(place, ["service", "install"]) === undefined ? "failed" : "ok" });
+        return state();
+      })();
+      try { return { state: await trying }; } finally { trying = undefined; }
     },
     close: async () => {
       closed = true;

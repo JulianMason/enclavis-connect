@@ -59,8 +59,12 @@ pub(crate) fn log(line: &str) { crate::notify::log_to("companion.log", line); }
 
 /// One control action with the window seat, as the tray sends it.
 pub(crate) fn action(action_id: &str, operation: &str, input: serde_json::Value) -> Result<serde_json::Value, String> {
+    action_within(action_id, operation, input, Duration::from_secs(10))
+}
+
+fn action_within(action_id: &str, operation: &str, input: serde_json::Value, within: Duration) -> Result<serde_json::Value, String> {
     let body = serde_json::json!({ "schema": "connect.control.v1", "actionId": action_id, "operation": operation, "input": input }).to_string();
-    crate::control_client::request_within(&crate::control_client::post_request("/v1/control/action", &body)?, Duration::from_secs(10))
+    crate::control_client::request_within(&crate::control_client::post_request("/v1/control/action", &body)?, within)
 }
 
 /// Starts the companion for the life of the app: menu bar only, the login item, the runner, and the code notice.
@@ -147,19 +151,23 @@ pub(crate) fn open_enclavis() {
 }
 
 /// Set up this computer in the menu: connectd's one runner install while it is not ready, then
-/// what it found, in plain words. The runner's service starts it after the install returns, so the
-/// runner may answer a little later.
+/// what it found, in plain words. With no runner, connectd downloads it first, so the press may wait
+/// some minutes. The runner's service starts it after the install returns, so the runner may answer a
+/// little later.
 pub(crate) fn set_up() {
-    crate::tray::set_up_said(Some(crate::tray::SETTING_UP));
-    let runner = |id: &str, operation: &str| action(id, operation, serde_json::json!({})).map(|said| said.get("state").and_then(serde_json::Value::as_str).unwrap_or("unknown").to_string());
-    let mut state = runner("devices.runner_repair", "commit");
+    crate::tray::set_up_said(Some(crate::tray::SETTING_UP.to_string()));
+    let state_of = |said: Result<serde_json::Value, String>| said.map(|said| said.get("state").and_then(serde_json::Value::as_str).unwrap_or("unknown").to_string());
+    let repaired = action_within("devices.runner_repair", "commit", serde_json::json!({}), Duration::from_secs(660));
+    // Why connectd cannot set up the runner here, in its own plain words.
+    let note = repaired.as_ref().ok().and_then(|said| said.get("note")?.as_str()).map(str::to_string);
+    let mut state = state_of(repaired);
     for _ in 0..20 {
         if state.as_deref() != Ok("not_ready") { break; }
         std::thread::sleep(Duration::from_secs(1));
-        state = runner("devices.runner", "query");
+        state = state_of(action("devices.runner", "query", serde_json::json!({})));
     }
-    log(&format!("set up: {}", state.as_deref().unwrap_or_else(|error| error)));
-    crate::tray::set_up_said(match state.as_deref() { Ok("ready") => None, Ok("missing") => Some("Enclavis runner not found. Try again"), _ => Some("Computer not ready. Try again") });
+    log(&format!("set up: {}{}", state.as_deref().unwrap_or_else(|error| error), note.as_deref().map(|note| format!(": {note}")).unwrap_or_default()));
+    crate::tray::set_up_said(match state.as_deref() { Ok("ready") => None, _ if note.is_some() => note, Ok("missing") => Some("Enclavis runner not set up. Try again".to_string()), _ => Some("Computer not ready. Try again".to_string()) });
 }
 
 /// The team row's press: lets the member key that waits link to this computer, with the window seat.
