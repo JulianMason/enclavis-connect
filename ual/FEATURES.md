@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 115 covered, 65 missing, 6 pending live evidence.
+Totals: 116 covered, 65 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -235,6 +235,7 @@ The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.
 | Runner browser stream: a phone opens the runner's live browser stream on /api/preview-stream/ws and uses its download and upload routes, each with Connect's own ticket in place of the phone's, under the same 25 MB cap, and a paired device that is not a phone gets 403 on all three | web app, `devices pair` | runner-bytes | covered |
 | Activity: `control activity` prints busy, lastActivityAt and nextDueAt with no confirm; busy is true while a runner WebSocket is open and false after it closes, with lastActivityAt at the close | `control activity` | runner-bytes | covered |
 | Runner install: Set up this computer on a Mac with no enclavis command downloads the pinned runner once, checks its SHA-256 before it unpacks, unpacks it in Connect's data folder, links ~/.local/bin/enclavis to it and runs service install, then the runner is ready with no restart; an older install's t3 of the same version is set aside, never deleted; a wrong SHA-256, a ../ entry or a link out of the folder is refused with nothing kept, a second press after a failure does not download again, an enclavis of the member's own is left alone, and with no pin the press gives a plain notice and downloads nothing; when the pin moves, Connect's own runner moves to it at Connect's start with no press (one download, new link, service install from the new version, old folder and the runner's data kept) while a member's own link stays put; the companion's computer row shows the notice and then Computer ready | Connect menu `Set up this computer`, `devices.runner_repair` | runner-install | covered |
+| Runner state by answer: the runner reads ready when its recorded port answers as a runner, even when the pid it recorded is one Connect cannot see (another pid namespace); a dead port reads not_ready at once, and a port that answers but not as a runner reads not_ready | Connect window `devices.runner` | runner-pid-hidden | covered |
 | Problem report to fix loop | hosted service | none | missing |
 | Local HTTP API | HTTP | none | missing |
 | A Send press in Enclavis approves one call | Enclavis socket | today-press | covered |

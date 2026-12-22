@@ -128,17 +128,16 @@ const findRunner = async (): Promise<RunnerPlace | undefined> => {
   return named === undefined ? await installedRunner() : named ?? undefined;
 };
 
-const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
-
 /**
- * The port the runner records in its home while it runs, once a live process holds it and that
- * port answers its description as a runner does. The description comes back too.
+ * The port the runner records in its home while it runs, once that port answers its description as a
+ * runner does. The recorded pid is not checked: a runner started in another pid namespace (the cloud
+ * computer runs each operation in its own) has a pid Connect cannot see. The description comes back too.
  */
 const running = async (place: RunnerPlace): Promise<{ readonly port: number; readonly described: string } | undefined> => {
-  let state: { pid?: unknown; port?: unknown };
+  let state: { port?: unknown };
   try { state = JSON.parse(await readFile(join(place.baseDir, "userdata", "server-runtime.json"), "utf8")) as typeof state; } catch { return undefined; }
-  const { pid, port } = state;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || !alive(pid) || typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) return undefined;
+  const { port } = state;
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) return undefined;
   const described = await loopback(port, describePath, "GET", 5_000).then((answer) => answer.status === 200 ? answer.body : undefined, () => undefined);
   let said: { environmentId?: unknown; serverVersion?: unknown; capabilities?: unknown } | undefined;
   try { said = described === undefined ? undefined : JSON.parse(described) as typeof said; } catch { return undefined; }
