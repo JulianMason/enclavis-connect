@@ -29,6 +29,8 @@ const failuresEndCode = 3;
 const idleMs = 45_000;
 const firstBackoffMs = 250;
 const lastBackoffMs = 15_000;
+const relayPingMs = 20_000;
+const relaySilentMs = 40_000;
 const relayAnswerMs = 15_000;
 
 /** Headers a device may pass on. Its own pass and any address it names are never among them. */
@@ -260,7 +262,10 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
           if (binary) return;
           try { const call = JSON.parse(String(data)) as { type?: unknown; channel?: unknown }; if (call.type === "call" && typeof call.channel === "string") answer(call.channel); } catch { /* not a call */ }
         });
-        socket.on("close", again);
+        // A path that dies with no close (a dropped NAT mapping) says nothing, so two silent pings end it and it dials again.
+        let heard = Date.now(); const hear = (): void => { heard = Date.now(); };
+        const beat = setInterval(() => { if (Date.now() - heard > relaySilentMs) opened.socket.terminate(); else opened.socket.ping(); }, relayPingMs);
+        socket.on("message", hear).on("ping", hear).on("pong", hear).on("close", () => { clearInterval(beat); again(); });
       } catch { again(); }
     };
     void open();
