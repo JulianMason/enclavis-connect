@@ -17,6 +17,7 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import { disconnectToolConnection, insertStagedToolConnection, listCatalogueToolsForConnection, listToolConnections, replaceCatalogueTools, settleStagedToolConnection } from "../persistence/tool-connection-store.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import { googleToolsFor, isGoogleToolRecipe } from "../protocols/google-tools.js";
+import { forgetCloudSources } from "./cloud-source.js";
 import { setGoogleServed } from "./connect-status.js";
 import type { CommandResponse } from "./connection-commands.js";
 
@@ -178,11 +179,12 @@ export const cloudConnections = async (database: DatabaseSync, raw: string, cred
   return undefined;
 };
 
-/** The cloud was removed: its tokens go at once, every refresh token held for it, and the sources it offered. */
+/** The cloud was removed: its tokens go at once, every refresh token held for it, the sources it offered and its own. */
 export const forgetCloudConnections = async (database: DatabaseSync, credentials: CredentialStore): Promise<void> => {
   dropCloudLeases();
   setGoogleServed([]);
   const ended = await endMissing(database, credentials, new Set());
+  const sourced = await forgetCloudSources(database, credentials);
   await dropRefreshTokens(database, credentials, "cloud", () => true);
-  if (ended) projectionChanged(database);
+  if (ended || sourced) projectionChanged(database);
 };

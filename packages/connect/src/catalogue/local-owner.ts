@@ -39,6 +39,7 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { withCall } from "../internal/upstream/call-trace.js";
 import { isBrowseSource } from "../internal/upstream/browse-pin.js";
+import { cloudSourceRun } from "../internal/upstream/cloud-source-call.js";
 import { bindingChanged, clearLogin, loginGate, settleLoginAnswer, withLoginVerdict, type LoginBindingV1 } from "../internal/logins/login-gate.js";
 import { isLoginCall, loginInputDigest } from "../internal/logins/login-input-digest.js";
 import { locateTool, toolPath } from "./tool-path.js";
@@ -472,7 +473,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (login?.cleared !== undefined) clearLogin(invocationId, login.cleared);
         const send = async (key: string | undefined) => isBuiltToolsConnection(connection)
           ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, withdrawn, closing, invoke: (started) => owner.invoke(started), attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs })
-          : await protocols.invoke(connection.protocol, connection.source, key, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, ...(scheduled ? { withdrawn } : {}), connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, server: connection.server, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs, readArtifact: place.agentId === enclavisChatAgentId ? undefined : (artifactId) => artifacts?.readDelivery(artifactId) });
+          : await protocols.invoke(connection.protocol, connection.source, key, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, ...(scheduled ? { withdrawn } : {}), connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, server: connection.server, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs, readArtifact: place.agentId === enclavisChatAgentId ? undefined : (artifactId) => artifacts?.readDelivery(artifactId), ...cloudSourceRun(database, connection.accountLabel, lineage, invocationId, place.agentId) });
         // A machine to machine sign in the source refused fetches one fresh token and tries once more; a second refusal stands.
         const delivered = await withCall(invocationId, () => counted(place, request.attachmentId, async () => {
           const first = await send(secret);

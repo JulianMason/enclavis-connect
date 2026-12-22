@@ -31,6 +31,7 @@ import { linkedToEnclavis, noteCloudPaired, pairedDeviceKind, pairedDeviceName }
 import { cloudConnections } from "./cloud-connections.js";
 import { connectStatus } from "./connect-status.js";
 import { connectionKeys } from "./connection-keys.js";
+import { cloudSource } from "./cloud-source.js";
 import { brainSync } from "./brain-sync.js";
 import { loosensMemoryMode } from "./memory-commands.js";
 import { linkSeatChange, phoneAllows, phoneAnswersOneCall, phoneAsksChange, phonePairsCloud, phonePairsComputer } from "./phone-actions.js";
@@ -369,9 +370,9 @@ export const startBrowserServer = async (projection: ProductProjection, database
     openMcpApp,
     readMcpAppArtifact: readAppArtifact,
     phoneAction: async (raw, deviceId) => {
-      // The Enclavis team cloud reaches only Brain sync and the accounts it offers, never the phone's list.
+      // The Enclavis team cloud reaches only Brain sync, the accounts it offers and its own tools, never the phone's list.
       const kind = pairedDeviceKind(database.database, deviceId);
-      const keyed = await connectionKeys(database.database, credentials, raw, kind);
+      const keyed = await connectionKeys(database.database, credentials, raw, kind) ?? await cloudSource(database.database, credentials, raw, kind);
       if (keyed !== undefined) return keyed;
       // The Enclavis web link is the seat: a change any other phone asks the owner for runs now, and Activity says it came over the link.
       const linked = linkedToEnclavis(database.database, deviceId);

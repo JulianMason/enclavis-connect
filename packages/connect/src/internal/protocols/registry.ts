@@ -1,5 +1,6 @@
 import type { ContractJsonObjectV1, ToolProtocolV1 } from "../../contracts/types.js";
 import { parseHostedProviderEffect, type HostedProviderReconciliationAvailabilityV1, type HostedProviderReconciliationRequestV1, type HostedProviderReconciliationResultV1, type ProtocolAdapterInvocationResultV1, type ProtocolInvocationResultV1 } from "../../connections/hosted-provider-effect.js";
+import { callCloudSource, type CloudRun } from "../upstream/cloud-source-call.js";
 import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChannel, type ToolSourceDiscovery, type ToolSourceProbe } from "../upstream/mcp-client.js";
 import { parseWireValue } from "../agents/wire-value.js";
 import { redactValues } from "../upstream/credential-egress.js";
@@ -37,6 +38,8 @@ export interface ToolInvocationContextV1 {
   readonly server?: string;
   /** Reads an artifact the caller may already read, so a file is named rather than carried; absent when the caller may read none. */
   readonly readArtifact?: (artifactId: string) => { readonly bytes: Buffer; readonly mediaType: string } | undefined;
+  /** Present only for a source an Enclavis team cloud handed over: the run this call belongs to. */
+  readonly run?: CloudRun;
 }
 
 export interface ProtocolAdapter {
@@ -52,7 +55,9 @@ export type ProtocolAdapters = Partial<Record<ToolProtocolV1, ProtocolAdapter>>;
 export const createMcpProtocolAdapter = (probe: ToolSourceProbe = createHttpToolSourceProbe(), calls: ToolCallChannel = createHttpToolCallChannel()): ProtocolAdapter => {
   const ordinary: ProtocolAdapter = {
     discoverTools: (source, secret) => probe.discoverTools(source, secret),
-    callTool: (source, secret, operationKey, _deliveryRecipe, input, budgetMs, _audience, context) => calls.callTool(source, secret, operationKey, input, budgetMs, context?.withdrawn),
+    callTool: (source, secret, operationKey, _deliveryRecipe, input, budgetMs, _audience, context) => context?.run === undefined
+      ? calls.callTool(source, secret, operationKey, input, budgetMs, context?.withdrawn)
+      : callCloudSource(calls, source, secret, operationKey, input, budgetMs, { ...context, run: context.run }),
   };
   const agentCard = createAgentCardProtocolAdapter(probe, calls);
   const logins = createDeadboltAdapter(probe, calls);

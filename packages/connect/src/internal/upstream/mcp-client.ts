@@ -321,7 +321,8 @@ export type ToolCallResult =
 
 export interface ToolCallChannel {
   /** `budgetMs` is what is left of the caller's pass. The whole call fits inside it. */
-  callTool(source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>, budgetMs?: number, withdrawn?: () => boolean): Promise<ToolCallResult>;
+  /** `meta` goes as the call's `_meta`; a source sent it may explain its own refusal, and that text is kept. */
+  callTool(source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>, budgetMs?: number, withdrawn?: () => boolean, meta?: Readonly<Record<string, unknown>>): Promise<ToolCallResult>;
 }
 
 const toolCallTimeoutMs = 60_000;
@@ -338,7 +339,7 @@ const failureOf = (error: unknown): ToolCallResult => {
 };
 
 export const createHttpToolCallChannel = (): ToolCallChannel => ({
-  callTool: async (source, secret, operationKey, input, budgetMs, withdrawn) => {
+  callTool: async (source, secret, operationKey, input, budgetMs, withdrawn, meta) => {
     if (secret !== undefined && !mayCarry(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
     const outside = browsePathRefusal(source, secret, operationKey, input);
     if (outside !== undefined) return { outcome: "refused", message: outside };
@@ -358,9 +359,10 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       const remaining = timeLeft(endsAt, toolCallTimeoutMs);
       if (remaining <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
       if (withdrawn?.()) return { outcome: "refused", message: "The schedule stopped before the tool call." };
-      const received = await ask(talk, 2, "tools/call", { name: operationKey, arguments: input });
+      const received = await ask(talk, 2, "tools/call", { name: operationKey, arguments: input, ...(meta === undefined ? {} : { _meta: meta }) });
       if (received === undefined) return { outcome: "uncertain", message: "the tool source answered without a result" };
-      if (received.isError === true) return { outcome: "refused", message: "the tool source refused this call" };
+      const said = meta === undefined || !Array.isArray(received.content) ? undefined : text(asRecord(received.content[0])?.text);
+      if (received.isError === true) return { outcome: "refused", message: said?.slice(0, 2048) ?? "the tool source refused this call" };
       return { outcome: "answered", result: received, ...(talk.toolsChanged || talk.stdio?.toolsChanged() ? { toolsChanged: true as const } : {}) };
     } catch (error) {
       // Once Client.callTool has started, a transport failure cannot tell us
