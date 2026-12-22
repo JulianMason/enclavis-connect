@@ -1148,6 +1148,9 @@
                 ]
               }
             }
+          },
+          "turnId": {
+            "type": "string"
           }
         },
         "title": "MemoryReadQueryV1"
@@ -1365,6 +1368,21 @@
               },
               "cents": {
                 "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "enabled"
+            ],
+            "properties": {
+              "op": {
+                "const": "cloud_sync"
+              },
+              "enabled": {
+                "type": "boolean"
               }
             }
           },

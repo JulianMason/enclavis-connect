@@ -2,7 +2,7 @@
 // and a Google Calendar account, and leases a token for each call as in cloud-connections. Connect reads each
 // source itself: the last 7 days first, then only what changed, by Gmail's history id and Calendar's sync token.
 // Each mail and event joins Brain's queue once, as Personal, and Brain's own learning step makes it a Brain item.
-// Personal items never go to the cloud in brain.changes. The cloud may also send items itself with brain.observe
+// Personal items go to the cloud in brain.changes, as everything does. The cloud may also send items itself with brain.observe
 // {source: "service"}. A loopback stand in serves Gmail and Calendar and answers only the leased token. No token
 // is written anywhere. The stand in serves one item a page, so a read spans more pages than Connect reads in one
 // run: Connect keeps its page token and goes on next run, and moves its history id and sync token only at the end.
@@ -101,7 +101,7 @@ const notes = (sent) => {
   const system = words(sent.messages?.[0]?.content), prompt = words(sent.messages?.at(-1)?.content);
   if (system.startsWith("Identify semantic repeats")) return "<observations></observations>";
   if (!prompt.endsWith("Write the new notes.")) return undefined;
-  const turns = [...prompt.matchAll(/\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] person to [^:\n]+: ([\s\S]*?)(?=\n\n\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\] person to |\n<\/conversation>)/g)];
+  const turns = [...prompt.matchAll(/\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] person to [^:\n]+: ([\s\S]*?)(?=\n\n(?:\(T\d+\)\n)?\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\] person to |\n<\/conversation>)/g)];
   const bullets = turns.flatMap(([, stamp, text]) => { const fact = /Note: ([^.\n]+)\./.exec(text)?.[1]; return fact ? [`* medium (${stamp}) [general] {Service note} ${fact}`] : []; });
   return `<observations>\n${bullets.join("\n")}\n</observations>`;
 };
@@ -271,14 +271,15 @@ export const steps = [
   },
   {
     user: "The cloud pulls Brain from the start with brain.changes.",
-    see: "The answer holds none of the service items: they are Personal and stay on this Mac.",
+    see: "The answer holds every service item Brain learned, each as Personal, with no project.",
     run: async (ctx, state) => {
-      const read = await cloud(ctx, state, "brain-changes", "brain.changes", "query", { after: null, limit: 500 });
-      const sent = JSON.stringify(read.body);
-      if (read.status !== 200 || read.body?.schema !== "BrainChangesV1" || ["lantern", "harbor", "willow", "cedar", "maple", "comet", "orchid", "pebble"].some((word) => sent.includes(word))) fail("brain.changes sent a service item to the cloud.", read.path);
       await until(() => learned(ctx).some((item) => item.text.includes("pebble")), 150_000);
-      if (learned(ctx).length < 8) fail("Brain lost its service items.", ctx.save("brain-items-end.json", JSON.stringify(learned(ctx), null, 2)));
-      return read.path;
+      const items = learned(ctx), kept = ctx.save("brain-items-end.json", JSON.stringify(items, null, 2));
+      if (items.length < 8) fail("Brain lost its service items.", kept);
+      const read = await cloud(ctx, state, "brain-changes", "brain.changes", "query", { after: null, limit: 500 });
+      const sent = read.body?.changes?.filter((each) => each.op === "upsert").map((each) => each.item) ?? [];
+      if (read.status !== 200 || read.body?.schema !== "BrainChangesV1" || !items.every((item) => sent.some((each) => each.text === item.text && each.project === null))) fail("brain.changes did not send every service item as Personal.", read.path, kept);
+      return [read.path, kept];
     },
   },
 ];

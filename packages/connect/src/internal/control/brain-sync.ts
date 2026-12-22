@@ -1,8 +1,8 @@
 /*
  * Brain sync with the Enclavis team cloud, a paired device of kind cloud. The cloud pulls Brain's
- * changes by cursor, sends the Enclavis PA's turns as evidence, and moves a member's items in once
- * when the member links this Mac. Connect stays the only writer of what it learns. An item from a
- * private agent, or with no project (Personal), never leaves this Mac.
+ * changes by cursor, sends its own with brain.apply, sends the Enclavis PA's turns as evidence, and
+ * moves a member's items in once when the member links this Mac. Every item and kept turn goes,
+ * Personal and private ones too, each with its mode, while Sync Brain with Enclavis is on.
  */
 import type { DatabaseSync } from "node:sqlite";
 import { currentMemoryProject, projectNameOf, registeredMemoryFolder, registeredMemoryKey } from "../agents/memory-project.js";
@@ -14,9 +14,12 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
 import { observeService } from "./brain-sources.js";
 import { modeOf } from "./memory-commands.js";
+import { brainApply, syncDevice, syncPaused } from "./brain-apply.js";
+import { citedTurns } from "../agents/memory-turns.js";
 
 type Input = Readonly<Record<string, unknown>>;
-type Row = { seq: number; item_id: number | null; id: number | null; text: string; topic: string; priority: string; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; origin: string; state: string };
+type Row = { seq: number; item_id: number | null; turn_id: string | null; made_by: string | null; id: number | null; text: string; topic: string; priority: string; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; sources_json: string; origin: string; state: string; sync_item_id: string | null;
+  kept: string | null; session_hash: string; agent_id: string; turn_project: string | null; at: string; user_text: string; assistant_text: string; session_mode: string | null };
 
 const paAgentId = "enclavis-pa";
 const answer = (status: number, value: unknown): CommandResponse => ({ status, body: JSON.stringify(value) });
@@ -30,36 +33,47 @@ const objects = (value: unknown, maximum: number): value is Input[] => Array.isA
 const changes = (database: DatabaseSync, input: Input): CommandResponse => {
   const { after = null, limit = 200 } = input;
   if (!only(input, ["after", "limit"]) || !(after === null || text(after, 32)) || !Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 500) return invalid("Send after as a cursor or null, and a limit from 1 to 500.");
+  const modes = new Map<string, string>();
+  const mode = (agentId: string): string => { if (!modes.has(agentId)) modes.set(agentId, modeOf(database, agentId)); return modes.get(agentId)!; };
+  const known = database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' UNION SELECT DISTINCT value FROM memory_items, json_each(agent_ids_json) WHERE state = 'active' UNION SELECT ?").all(paAgentId) as { agent_id: string }[];
+  // SAFETY: the one row of memory_state.
+  const learning = database.prepare("SELECT observer_model AS observer, reflector_model AS reflector FROM memory_state WHERE singleton = 1").get() as { observer: string | null; reflector: string | null };
+  const device = syncDevice(database), origin = `connect:${device}`;
+  const about = { modes: known.map(({ agent_id }) => ({ agentId: agent_id, mode: mode(agent_id) })), learning: { observer: learning.observer, reflector: learning.reflector }, origin };
+  // Off sends nothing and moves no cursor, so on again picks up where it stopped.
+  if (syncPaused(database)) return answer(200, { schema: "BrainChangesV1", paused: true, cursor: after ?? "0", reset: false, more: false, changes: [], ...about });
   const top = (database.prepare("SELECT coalesce(max(seq), 0) AS top FROM memory_changes").get() as { top: number }).top;
   const from = after === null ? 0 : /^\d{1,15}$/.test(after) ? Number(after) : Number.NaN;
   const reset = !(from <= top);
   const start = reset ? 0 : from;
-  // SAFETY: the change rows with their item's named columns, null where the item is gone.
-  const rows = database.prepare("SELECT c.seq, c.item_id, i.id, i.text, i.topic, i.priority, i.project, i.happened_at, i.learned_at, i.agent_ids_json, i.origin, i.state FROM memory_changes c LEFT JOIN memory_items i ON i.id = c.item_id WHERE c.seq > ? ORDER BY c.seq LIMIT ?").all(start, limit as number) as Row[];
-  const modes = new Map<string, string>();
-  const mode = (agentId: string): string => { if (!modes.has(agentId)) modes.set(agentId, modeOf(database, agentId)); return modes.get(agentId)!; };
-  const identity = (database.prepare("SELECT installation_identity FROM connect_installation WHERE singleton = 1").get() as { installation_identity: string }).installation_identity;
-  const itemId = (id: number): string => `mac-${sha256(identity).slice(0, 16)}:${id}`;
+  // SAFETY: the change rows with their item's or kept turn's named columns, null where it is gone.
+  const rows = database.prepare(`SELECT c.seq, c.item_id, c.turn_id, c.origin AS made_by, i.id, i.text, i.topic, i.priority, i.project, i.happened_at, i.learned_at, i.agent_ids_json, i.sources_json, i.origin, i.state, i.sync_item_id,
+    t.turn_id AS kept, t.session_hash, t.agent_id, t.project AS turn_project, t.at, t.user_text, t.assistant_text, s.mode AS session_mode
+    FROM memory_changes c LEFT JOIN memory_items i ON i.id = c.item_id LEFT JOIN memory_kept_turns t ON t.turn_id = c.turn_id LEFT JOIN memory_sessions s ON s.session_hash = t.session_hash
+    WHERE c.seq > ? ORDER BY c.seq LIMIT ?`).all(start, limit as number) as Row[];
+  // The strictest mode of the agents behind a change: private, then learn only, then on.
+  const strictest = (each: readonly (string | null)[]): string => ["private", "learn_only"].find((one) => each.includes(one)) ?? "on";
+  const itemId = (row: Row): string => row.sync_item_id ?? `mac-${device}:${row.item_id}`;
   const listed = rows.flatMap((row) => {
-    if (row.item_id === null) return [{ seq: row.seq, op: "forget_all" }];
-    const forget = [{ seq: row.seq, op: "forget", itemId: itemId(row.item_id) }];
-    if (row.id === null) return forget;
-    // A Personal item (no project) is never sent, not even as a forget.
-    if (row.project === null) return [];
+    // A change the cloud sent with brain.apply goes no further.
+    if (row.made_by !== null) return [];
+    if (row.turn_id !== null) {
+      if (row.kept === null) return [{ seq: row.seq, op: "turn_forget", origin, turnId: row.turn_id }];
+      return [{ seq: row.seq, op: "turn", origin, mode: strictest([mode(row.agent_id), row.session_mode]), turnId: row.kept, sessionId: row.session_hash, agentId: row.agent_id, at: row.at,
+        project: row.turn_project, user: redactSecrets(row.user_text), assistant: redactSecrets(row.assistant_text) }];
+    }
+    if (row.item_id === null) return [{ seq: row.seq, op: "forget_all", origin }];
+    if (row.id === null || row.state !== "active") return [{ seq: row.seq, op: "forget", origin, itemId: itemId(row) }];
     const agents = JSON.parse(row.agent_ids_json) as string[];
-    // A forgotten item, or one from a private agent, is a forget, so the cloud erases any copy it holds.
-    if (row.state !== "active" || agents.some((agentId) => mode(agentId) === "private")) return forget;
-    return [{ seq: row.seq, op: "upsert", item: {
-      itemId: itemId(row.id), text: redactSecrets(row.text), topic: redactSecrets(row.topic), priority: row.priority, project: row.project,
-      projectFolder: registeredMemoryFolder(row.project) ?? null, projectLabel: projectNameOf(database, row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, agents, origin: row.origin,
+    return [{ seq: row.seq, op: "upsert", origin, mode: strictest(agents.map(mode)), item: {
+      itemId: itemId(row), text: redactSecrets(row.text), topic: redactSecrets(row.topic), priority: row.priority, project: row.project,
+      projectFolder: row.project === null ? null : registeredMemoryFolder(row.project) ?? null, projectLabel: row.project === null ? null : projectNameOf(database, row.project),
+      happenedAt: row.happened_at, learnedAt: row.learned_at, agents, origin: row.origin, sources: citedTurns(row.sources_json),
     } }];
   });
   const cursor = rows.at(-1)?.seq ?? start;
   const more = database.prepare("SELECT 1 FROM memory_changes WHERE seq > ? LIMIT 1").get(cursor) !== undefined;
-  const known = database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' UNION SELECT DISTINCT value FROM memory_items, json_each(agent_ids_json) WHERE state = 'active' UNION SELECT ?").all(paAgentId) as { agent_id: string }[];
-  // SAFETY: the one row of memory_state.
-  const learning = database.prepare("SELECT observer_model AS observer, reflector_model AS reflector FROM memory_state WHERE singleton = 1").get() as { observer: string | null; reflector: string | null };
-  return answer(200, { schema: "BrainChangesV1", cursor: String(cursor), reset: after !== null && reset, more, changes: listed, modes: known.map(({ agent_id }) => ({ agentId: agent_id, mode: mode(agent_id) })), learning: { observer: learning.observer, reflector: learning.reflector } });
+  return answer(200, { schema: "BrainChangesV1", paused: false, cursor: String(cursor), reset: after !== null && reset, more, changes: listed, ...about });
 };
 
 /** A project the cloud names by its Connect key: one still registered, or null for Personal. */
@@ -132,6 +146,7 @@ export const brainSync = (database: DatabaseSync, raw: string): CommandResponse 
   if (input !== undefined && sent.actionId === "brain.changes" && sent.operation === "query") return changes(database, input);
   if (input !== undefined && sent.actionId === "brain.observe" && sent.operation === "commit") return input.source === "service" ? observeService(database, input) : observe(database, input);
   if (input !== undefined && sent.actionId === "brain.import" && sent.operation === "commit") return importItems(database, input);
+  if (input !== undefined && sent.actionId === "brain.apply" && sent.operation === "commit") return brainApply(database, input);
   return answer(403, { error: "connect_local_only" });
 };
 

@@ -6,6 +6,7 @@ import { pastHomes } from "./memory-backfill-read.js";
 import { batchesOf, notLive, pastProject, readPastSource, scanPastHistory, sourceRevision, turnTokens } from "./memory-backfill-scan.js";
 import { redactSecrets } from "./memory-redact.js";
 import type { ObserveTurns } from "./memory-runner.js";
+import { turnIdOf } from "./memory-turns.js";
 
 export type BackfillState = "none" | "scanning" | "ready" | "running" | "paused" | "done";
 type Source = { source_key: string; kind: "session" | "notes"; agent_id: string; locator: string; session_hash: string | null; folder: string | null; project: string | null; done_at: string | null; last_at: string; turns: number; tokens: number; size: number };
@@ -127,7 +128,8 @@ export const runBackfill = async (database: DatabaseSync, observe: ObserveTurns,
       const askedAt = new Date().toISOString();
       let advanced = false;
       try {
-        await observe(batch.map((turn) => ({ at: turn.at, agentId: source.agent_id, canCorrect: source.kind === "session",
+        const sessionId = source.session_hash ?? sha256(source.source_key);
+        await observe(batch.map((turn) => ({ at: turn.at, agentId: source.agent_id, canCorrect: source.kind === "session", sessionId, turnId: turnIdOf(sessionId, turn.at, turn.user, turn.assistant),
           user: redactSecrets(turn.user), assistant: redactSecrets(turn.assistant) })), source.project, () => {
           database.prepare("UPDATE memory_backfill_sources SET done_at = ?, done_tokens = done_tokens + ? WHERE source_key = ?").run(last, batch.reduce((sum, turn) => sum + turnTokens(turn), 0), source.source_key);
           advanced = true;

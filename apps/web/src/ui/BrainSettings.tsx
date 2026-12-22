@@ -122,6 +122,15 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
             </div>
           </section>
           <section>
+            <h2>Enclavis</h2>
+            <div className="list">
+              <div className="set">
+                <span>Sync Brain with Enclavis<small>Everything Brain knows and the chats it learned from go to your Enclavis team, and what Enclavis learns comes back. Off sends and takes nothing.</small></span>
+                <Switch aria-label="Sync Brain with Enclavis" checked={read.cloudSync} onCheckedChange={(on) => { change({ op: "cloud_sync", enabled: on }).then(() => toast(on ? "Brain syncs with Enclavis." : "Brain sync with Enclavis is off."), (error: unknown) => toast(said(error))); }} />
+              </div>
+            </div>
+          </section>
+          <section>
             <h2>Past work</h2>
             <div className="list">
               <div className="set">

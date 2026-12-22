@@ -44,6 +44,8 @@ export interface MemoryReadV1 {
   readonly backfill: MemoryBackfillV1;
   /** When the Enclavis team cloud, a paired device, last pulled Brain's changes. Null while none is paired or none has pulled. */
   readonly cloudSyncedAt: string | null;
+  /** Sync Brain with Enclavis: while off, the cloud gets no changes and cannot send any. */
+  readonly cloudSync: boolean;
   /** A saved permission without a current folder can only be revoked. */
   readonly sessionReading: readonly { readonly project: string; readonly label: string; readonly enabled: boolean; readonly folder?: string }[];
   /** Each connected service Brain may learn from. */
@@ -121,8 +123,21 @@ export interface MemoryBackfillV1 {
   readonly progress: { readonly sessions: number; readonly sessionsDone: number; readonly files: number; readonly filesDone: number; readonly tokens: number; readonly tokensDone: number; readonly spentCents: number } | null;
 }
 
-/** Read what Brain knows; search keeps the items whose text or topic holds these words. Backfill asks for totals of choices not yet made. */
-export interface MemoryReadQueryV1 { readonly search?: string; readonly backfill?: MemoryBackfillChoicesV1 }
+/** Read what Brain knows; search keeps the items whose text or topic holds these words. Backfill asks for totals of choices not yet made. turnId reads one kept turn instead. */
+export interface MemoryReadQueryV1 { readonly search?: string; readonly backfill?: MemoryBackfillChoicesV1; readonly turnId?: string }
+
+/** One turn Brain kept, as it was said on this Mac: the person's words and the answer. locator is turn://sessionId/turnId. */
+export interface MemoryTurnV1 {
+  readonly schema: "MemoryTurnV1";
+  readonly turnId: string;
+  readonly sessionId: string;
+  readonly agentId: string;
+  readonly at: string;
+  readonly project: string | null;
+  readonly user: string;
+  readonly assistant: string;
+  readonly locator: string;
+}
 
 /** Forget one item, forget everything, set one harness's mode, set the daily spend limit in cents, or work the backfill. */
 export type MemoryChangeV1 =
@@ -136,6 +151,8 @@ export type MemoryChangeV1 =
   | { readonly op: "forget_all" }
   | { readonly op: "mode"; readonly agentId: string; readonly mode: MemoryModeV1 }
   | { readonly op: "spend"; readonly cents: number }
+  /** Sync Brain with Enclavis on or off. Off keeps the cursor, so on again sends what changed meanwhile. */
+  | { readonly op: "cloud_sync"; readonly enabled: boolean }
   /** Choose Brain's observer and reflector models; null goes back to Connect's default. */
   | { readonly op: "model"; readonly observer: string | null; readonly reflector: string | null }
   | { readonly op: "backfill_scan" | "backfill_pause" | "backfill_resume" | "backfill_cancel" }

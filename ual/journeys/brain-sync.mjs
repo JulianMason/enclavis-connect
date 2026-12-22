@@ -197,7 +197,7 @@ export const steps = [
   },
   {
     user: "The cloud pulls Brain from the start, 200 changes a page: brain.changes {after: null, limit: 200}, then again from the cursor it got.",
-    see: "The first page says more, the second does not. Between them: 241 notes with text, each with a stable id, its project folder and label; secret-bot's note only as a forget with no text; no trace of the Personal note. The Beta note's password reads [secret], as on Brain's own page. The modes say secret-bot is private.",
+    see: "The first page says more, the second does not. Between them: all 243 notes with text, each with a stable id, its project folder and label; secret-bot's note with mode private; the Personal note with no project. The Beta note's password reads [secret], as on Brain's own page. The modes say secret-bot is private.",
     run: async (ctx, state) => {
       const first = await changes(ctx, state, "page-1", null, 200);
       const second = await changes(ctx, state, "page-2", first.body.cursor, 200);
@@ -210,10 +210,11 @@ export const steps = [
       const beta = upserts.find((each) => each.item.itemId === idOf(state.betaId))?.item;
       const shownBeta = (await brain(ctx, "beta-on-brain-page")).view.items.find((each) => each.id === state.betaId);
       const privateEntries = all.filter((each) => each.itemId === idOf(state.privateId) || each.item?.itemId === idOf(state.privateId));
-      const summary = ctx.save("pages.json", JSON.stringify({ firstCount: first.body.changes.length, secondCount: second.body.changes.length, upserts: upserts.length, privateEntries, beta, shownBeta: shownBeta?.text, modes: first.body.modes, learning: first.body.learning }, null, 2));
-      if (upserts.length !== 241 || !upserts.every((each) => /^mac-[0-9a-f]{16}:\d+$/.test(each.item.itemId))) fail("The cloud did not get 241 notes with stable ids.", summary);
-      if (privateEntries.length !== 1 || privateEntries[0].op !== "forget" || "item" in privateEntries[0]) fail("secret-bot's note did not come as a forget with no text.", summary);
-      if (JSON.stringify(all).includes(idOf(state.personalId)) || JSON.stringify(all).includes("walks the dog")) fail("The Personal note left the Mac.", summary);
+      const personal = upserts.find((each) => each.item.itemId === idOf(state.personalId))?.item;
+      const summary = ctx.save("pages.json", JSON.stringify({ firstCount: first.body.changes.length, secondCount: second.body.changes.length, upserts: upserts.length, privateEntries, personal, beta, shownBeta: shownBeta?.text, modes: first.body.modes, learning: first.body.learning }, null, 2));
+      if (upserts.length !== 243 || !upserts.every((each) => /^mac-[0-9a-f]{16}:\d+$/.test(each.item.itemId))) fail("The cloud did not get 243 notes with stable ids.", summary);
+      if (privateEntries.length !== 1 || privateEntries[0].op !== "upsert" || privateEntries[0].mode !== "private" || !privateEntries[0].item.text.includes("salary sheet")) fail("secret-bot's note did not come with mode private.", summary);
+      if (personal?.project !== null || personal.projectFolder !== null || !personal.text.includes("walks the dog")) fail("The Personal note did not come with no project.", summary);
       if (beta === undefined || beta.text.includes(SECRET) || !beta.text.includes("[secret]") || beta.text !== shownBeta?.text) fail("The Beta note's password was not hidden as Brain's page hides it.", summary);
       if (beta.projectFolder !== state.beta.folder || beta.projectLabel !== "Beta" || beta.project !== state.beta.key || beta.agents.join() !== "opencode") fail("The Beta note does not carry its project.", summary);
       const alphaOne = upserts.find((each) => each.item.itemId === idOf(state.alphaIds[0]))?.item;
@@ -268,7 +269,7 @@ export const steps = [
   },
   {
     user: "The member linked this Mac after the cloud kept their Brain, so the cloud moves their items in once with brain.import: one for Beta, one for Alpha, one Personal and one for a folder that is no project here. Then it sends the same set again.",
-    see: "The first import takes 3 and refuses the unknown folder. From its cursor the cloud gets the Beta and Alpha items back as upserts from enclavis-pa, and the Personal one stays on the Mac. The second import takes none, counts 3 duplicates, and leaves no new changes.",
+    see: "The first import takes 3 and refuses the unknown folder. From its cursor the cloud gets the Beta, Alpha and Personal items back as upserts from enclavis-pa. The second import takes none, counts 3 duplicates, and leaves no new changes.",
     run: async (ctx, state) => {
       const at = new Date(Date.now() - 86_400_000).toISOString();
       const items = [
@@ -282,7 +283,7 @@ export const steps = [
       const after = await changes(ctx, state, "import-changes", state.cursor);
       const upserts = after.body.changes.filter((each) => each.op === "upsert").map((each) => each.item);
       const texts = upserts.map((each) => each.text).sort();
-      if (after.body.changes.length !== 2 || texts.join("|") !== [items[0].text, items[1].text].sort().join("|") || !upserts.every((each) => each.agents.join() === "enclavis-pa")) fail("brain.changes did not return the imported Beta and Alpha items as upserts.", after.path);
+      if (after.body.changes.length !== 3 || texts.join("|") !== [items[0].text, items[1].text, items[2].text].sort().join("|") || !upserts.every((each) => each.agents.join() === "enclavis-pa")) fail("brain.changes did not return the imported Beta, Alpha and Personal items as upserts.", after.path);
       if (upserts.find((each) => each.text === items[0].text)?.projectFolder !== state.beta.folder) fail("The Beta import landed in another project.", after.path);
       const shown = (await brain(ctx, "import-brain")).view.items.filter((each) => items.some((item) => item.text === each.text));
       const shownPath = ctx.save("import-on-brain-page.json", JSON.stringify(shown, null, 2));

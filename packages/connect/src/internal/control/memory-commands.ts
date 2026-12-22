@@ -6,6 +6,7 @@ import { readBackfill } from "../agents/memory-backfill-view.js";
 import { projectNameOf } from "../agents/memory-project.js";
 import { redactSecrets } from "../agents/memory-redact.js";
 import { fingerprints, forgottenEvidence, identifierKeys, locationKeys, markErased, scrubQueuedEvidence, type FingerprintRow } from "../agents/memory-quality.js";
+import { citedTurns, dropUncitedTurns, readKeptTurn } from "../agents/memory-turns.js";
 import { importSession } from "../agents/session-import.js";
 import { sharedSession, type SharedStage } from "../agents/shared-session.js";
 import { sessionSettings, setSessionReading } from "../agents/session-settings.js";
@@ -86,14 +87,15 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
       problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind, pausedUntil !== null),
     },
     backfill: readBackfill(database, (agentId) => agentLabelFor(snapshot, agentId), reflectTokens, backfill),
+    cloudSync: trustOn(database, "brain_cloud_sync"),
     cloudSyncedAt: (database.prepare("SELECT max(a.at) AS at FROM phone_actions a JOIN paired_devices d ON d.device_id = a.device_id WHERE d.kind = 'cloud' AND d.removed_at IS NULL AND a.operation = 'control:brain.changes' AND a.stage = 'answered' AND a.status = 200").get() as { at: string | null }).at,
   };
 };
 
 const servableModels = (database: DatabaseSync): string[] => [...new Set(memoryServable(database).map((row) => row.operationKey))].sort();
 
-/* Erase matching copies too, including notes learned before fingerprints existed. */
-const forget = (database: DatabaseSync, itemId: number | undefined): number => {
+/* Erase matching copies too, including notes learned before fingerprints existed, and the turns only they cited. */
+export const forget = (database: DatabaseSync, itemId: number | undefined): number => {
   database.exec("BEGIN IMMEDIATE");
   try {
     // SAFETY: named active item columns.
@@ -102,6 +104,7 @@ const forget = (database: DatabaseSync, itemId: number | undefined): number => {
     const match = target && fingerprints(target);
     const erase = database.prepare("UPDATE memory_items SET text = '', topic = '', state = 'forgotten', sources_json = ? WHERE id = ?");
     let changed = 0;
+    const cited: string[] = [];
     for (const row of rows) {
       if (itemId !== undefined && (!target || target.project !== null && row.project !== target.project)) continue;
       const lengths = new Set<number>();
@@ -109,10 +112,13 @@ const forget = (database: DatabaseSync, itemId: number | undefined): number => {
       if (match && row.id !== itemId && ![...keys].some(key => match.has(key))) continue;
       for (const key of identifierKeys(`${row.topic} ${row.text}`)) keys.add(key);
       for (const key of locationKeys(row.text)) keys.add(key);
+      cited.push(...citedTurns(row.sources_json).map((ref) => ref.turnId));
       erase.run(JSON.stringify([{ keys: [...keys], lengths: [...lengths] }]), row.id);
       changed++;
     }
+    if (itemId !== undefined) dropUncitedTurns(database, cited);
     if (itemId === undefined) {
+      database.prepare("DELETE FROM memory_kept_turns").run();
       // One forget_all change replaces every change before it, so a cloud copy erases all it holds.
       const marker = database.prepare("INSERT INTO memory_changes (item_id) VALUES (NULL)").run().lastInsertRowid;
       database.prepare("DELETE FROM memory_changes WHERE seq < ?").run(marker);
@@ -134,9 +140,16 @@ const forget = (database: DatabaseSync, itemId: number | undefined): number => {
 export const handleMemory = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess): Promise<CommandResponse | undefined> => {
   if (path !== "/memory/read" && path !== "/memory/change") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "memory_unavailable" }) };
-  if (path === "/memory/read") { const query = JSON.parse(raw) as MemoryReadQueryV1; return { status: 200, body: JSON.stringify(await readMemory(database, agents, query.search, query.backfill)) }; }
+  if (path === "/memory/read") {
+    const query = JSON.parse(raw) as MemoryReadQueryV1;
+    if (query.turnId !== undefined) {
+      const turn = readKeptTurn(database, query.turnId);
+      return turn ? { status: 200, body: JSON.stringify(turn) } : { status: 404, body: JSON.stringify({ error: "not_found", message: "Brain keeps no turn with this turnId. It was never kept, or it was forgotten." }) };
+    }
+    return { status: 200, body: JSON.stringify(await readMemory(database, agents, query.search, query.backfill)) };
+  }
   // The spend limit arrives as a Trust change, so raising it takes the Connect window as any looser Trust choice does.
-  const change = JSON.parse(raw) as Exclude<MemoryChangeV1, { readonly op: "spend" }>;
+  const change = JSON.parse(raw) as Exclude<MemoryChangeV1, { readonly op: "spend" | "cloud_sync" }>;
   if (change.op === "shared_link" || change.op === "shared_read" || change.op === "shared_unlink") {
     // Opt-in local diagnosis: request-local stage only, fixed category, never history, IDs or errors.
     const diag = change.op === "shared_read" && process.env.ENCLAVIS_RESUME_DIAG === "1";
@@ -176,7 +189,7 @@ export const handleMemory = async (path: string, raw: string, database: Database
     setTrust(database, `harness:${change.agentId}`, "memory_use", change.mode === "on", at);
     if (change.mode !== "on") database.prepare("UPDATE memory_sessions SET snapshot_text = NULL WHERE agent_id = ?").run(change.agentId);
     if (change.mode === "private") database.prepare("DELETE FROM memory_turns WHERE agent_id = ?").run(change.agentId);
-    // A mode to or from private changes whether the agent's items sync, so each one counts as changed.
+    // Each synced item carries its agent's mode, so each one counts as changed.
     database.prepare("UPDATE memory_items SET id = id WHERE EXISTS (SELECT 1 FROM json_each(agent_ids_json) WHERE value = ?)").run(change.agentId);
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };

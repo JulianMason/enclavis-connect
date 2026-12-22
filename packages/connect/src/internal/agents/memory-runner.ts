@@ -10,6 +10,7 @@ import { brainAsk, BrainCallFailed, memoryProbe, pickMemoryModels, spendGate, Sp
 import { currentMemoryProject } from "./memory-project.js";
 import { observerPrompt, observerSystem, parseNotes, reflectorPrompt, reflectorSystem, type WrittenNote } from "./memory-prompts.js";
 import { redactSecrets } from "./memory-redact.js";
+import { keepTurn, turnIdOf, turnRefs, type TurnRef } from "./memory-turns.js";
 import { confirmedUpdate, currentFact, digest, eraseGeneration, factKeys, fingerprints, forgottenEvidence, identifierKeys, memoryContext, needsExactFact, noteHash, recalledFact, remainingEvidence, replacementQuote, retiredEvidence, scrubQueuedEvidence } from "./memory-quality.js";
 
 /* Batch sizes, not limits: a session is read once it holds this much or has gone quiet, and a log is rewritten once it grows past this. */
@@ -20,7 +21,7 @@ const keepTurnsMs = 7 * 24 * 60 * 60_000;
 
 type Turn = { id: number; agent_id: string; project: string | null; at: string; user_text: string; assistant_text: string };
 type Item = { id: number; text: string; text_hash: string; priority: string; project: string | null; happened_at: string; agent_ids_json: string; sources_json: string; topic: string };
-type Source = { agent: string; at: string; hash?: string; keys?: string[]; lengths?: number[] };
+type Source = { agent: string; at: string; hash?: string; keys?: string[]; lengths?: number[]; turns?: TurnRef[] };
 
 class UnreadableNotes extends Error { constructor() { super("Brain's model gave notes Connect could not read"); this.name = "UnreadableNotes"; } }
 class NoMemoryModel extends Error { constructor() { super("No priced model passed Brain's probe"); this.name = "NoMemoryModel"; } }
@@ -64,7 +65,8 @@ const lineage = (items: Item[], first?: Source, current = "") => {
         for (const key of factKeys(item.text, lengths)) keys.add(key);
         if (first) for (const key of identifierKeys(`${item.topic} ${recalledFact(item.text)}`)) if (!retained.has(key)) keys.add(key);
       }
-      sources.add(JSON.stringify({ agent: source.agent, at: source.at, hash, keys: [...keys], lengths: [...lengths] }));
+      const turns = turnRefs(source.turns);
+      sources.add(JSON.stringify({ agent: source.agent, at: source.at, hash, keys: [...keys], lengths: [...lengths], ...(turns.length ? { turns } : {}) }));
     }
   }
   return { agents: JSON.stringify([...agents]), sources: `[${[...sources].join(",")}]` };
@@ -76,7 +78,7 @@ export const memorySpentToday = (database: DatabaseSync, now: Date): number => {
   return memorySpentSince(database, midnight.toISOString());
 };
 
-const insertNote = (database: DatabaseSync, note: WrittenNote, project: string | null, turn: ObservedTurn, now: Date, prior?: Item): void => {
+const insertNote = (database: DatabaseSync, note: WrittenNote, project: string | null, turn: ObservedTurn, now: Date, cites: readonly TurnRef[], prior?: Item): void => {
   const text = redactSecrets(prior ? currentFact(note.text) : note.text).replace(/\s+/g, " ").trim();
   const hash = noteHash(text);
   const lengths = new Set<number>();
@@ -84,7 +86,7 @@ const insertNote = (database: DatabaseSync, note: WrittenNote, project: string |
   const current = recalledFact(text);
   if (!text || !current || prior && current === recalledFact(prior.text)) return;
   if (prior) keys.push(...factKeys(current, lengths).filter(key => !keys.includes(key)));
-  const { agents, sources } = lineage(prior ? [prior] : [], { agent: turn.agentId, at: turn.at, hash, keys, lengths: [...lengths] }, current);
+  const { agents, sources } = lineage(prior ? [prior] : [], { agent: turn.agentId, at: turn.at, hash, keys, lengths: [...lengths], ...(cites.length ? { turns: [...cites] } : {}) }, current);
   if (known(database, text, hash, project, prior !== undefined, keys)) return;
   let topic = note.topic;
   if (prior) {
@@ -119,7 +121,7 @@ const topicsInUse = (database: DatabaseSync, project: string | null, excluded: R
 };
 
 /** A notes file can supply observations, but its lines are not owner corrections. */
-export interface ObservedTurn { readonly at: string; readonly agentId: string; readonly user: string; readonly assistant: string; readonly canCorrect?: boolean }
+export interface ObservedTurn { readonly at: string; readonly agentId: string; readonly user: string; readonly assistant: string; readonly canCorrect?: boolean; readonly turnId?: string; readonly sessionId?: string }
 /** Writes notes from turns of one project, in order. Each note is dated inside the turns' own times; then, in the same step, done runs. */
 export type ObserveTurns = (turns: readonly ObservedTurn[], project: string | null, done: () => void, current: () => boolean, source: readonly (string | number | null)[]) => Promise<void>;
 export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observer: string, now: Date, queued: readonly ObservedTurn[], project: string | null, done: () => void, current: () => boolean = () => backfillRunning(database)): Promise<void> => {
@@ -129,7 +131,7 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
   const generation = eraseGeneration(database);
   const turns = queued.flatMap(turn => {
     const kept = remainingEvidence(redactSecrets(turn.user), redactSecrets(turn.assistant), text => excluded(text, true) || retired(text, turn.at));
-    return kept ? [{ ...turn, ...kept }] : [];
+    return kept ? [{ ...turn, ...kept, said: turn }] : [];
   });
   if (!turns.length) { inOneStep(database, () => { if (current()) done(); }); return; }
   const visible = new Set<number>();
@@ -147,6 +149,17 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
     retired = retiredEvidence(database, project, true);
     if (turns.some(turn => excluded(turn.user, true) || excluded(turn.assistant, true)
       || retired(turn.user, turn.at) || retired(turn.assistant, turn.at))) return;
+    // Every turn read is kept as it was said, without what is forgotten, before any item cites it.
+    for (const { said, turnId, sessionId } of turns) {
+      const kept = turnId && sessionId ? remainingEvidence(said.user, said.assistant, text => excluded(text, true) || retired(text, said.at)) : undefined;
+      if (kept) keepTurn(database, { turnId: turnId!, sessionId: sessionId!, agentId: said.agentId, project, at: said.at, ...kept });
+    }
+    // The turns a note names by label, or else every turn of its session in this batch.
+    const cites = (note: WrittenNote, turn: ObservedTurn): TurnRef[] => {
+      const named = note.turns.map(label => turns[label - 1]).filter(each => each?.turnId !== undefined);
+      const chosen = named.length ? named : turns.filter(each => each.turnId !== undefined && each.sessionId === turn.sessionId);
+      return chosen.map(each => ({ turnId: each.turnId!, sessionId: each.sessionId! }));
+    };
     const byMinute = new Map<string, ObservedTurn[]>();
     for (const turn of turns) {
       const minute = turn.at.slice(0, 16);
@@ -191,7 +204,7 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
         // An uncited replacement would leave both versions in future prompts.
         if (note.priority === "high" && recalledFact(note.text) !== note.text) continue;
         if (note.priority === "low" && /\b(?:resolved|unblocked|no longer blocked|fixed|cleared|no remaining blockers?)\b/i.test(note.text)) continue;
-        if (!retired(note.text, turn.at) && !retired(note.topic, turn.at)) insertNote(database, note, project, turn, now);
+        if (!retired(note.text, turn.at) && !retired(note.topic, turn.at)) insertNote(database, note, project, turn, now, cites(note, turn));
         continue;
       }
       if (turn.canCorrect === false || note.from.length !== 1 || ambiguous.has(id) || !visible.has(id) || note.priority === "medium") continue;
@@ -206,7 +219,7 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
         const keys = new Set([...fingerprints(prior, lengths), ...identifierKeys(`${prior.topic} ${prior.text}`)]);
         database.prepare("UPDATE memory_items SET text = '', topic = '', state = 'forgotten', sources_json = ? WHERE id = ? AND project IS ? AND state = 'active' AND priority = 'low'")
           .run(JSON.stringify([{ resolvedAt: turn.at, keys: [...keys], lengths: [...lengths] }]), id, project);
-      } else insertNote(database, { ...note, text: quote }, project, turn, now, prior);
+      } else insertNote(database, { ...note, text: quote }, project, turn, now, cites(note, turn), prior);
       changed = true;
       retired = retiredEvidence(database, project, true);
     }
@@ -243,7 +256,7 @@ const observe = async (database: DatabaseSync, sessionHash: string, write: Obser
       && since !== undefined && memoryLearningSince(database, agentId) === since;
   };
   if (!allowed()) { done(); return; }
-  await write(batch.map((turn) => ({ at: turn.at, agentId: turn.agent_id, user: turn.user_text, assistant: turn.assistant_text })), project,
+  await write(batch.map((turn) => ({ at: turn.at, agentId: turn.agent_id, user: turn.user_text, assistant: turn.assistant_text, sessionId: sessionHash, turnId: turnIdOf(sessionHash, turn.at, turn.user_text, turn.assistant_text) })), project,
     done, () => allowed() && JSON.stringify(read().slice(0, batch.length)) === JSON.stringify(batch), [sessionHash, batch[0]!.id, last.id]);
 };
 
