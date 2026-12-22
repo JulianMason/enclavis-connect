@@ -35,9 +35,9 @@
   "enclavis_runner": {
     "note": "The Enclavis runner Connect installs when Set up this computer finds none. When this pin moves, Connect moves its own runner to it when Connect starts. The version is the one the runner reports. A platform with no entry has no pin, and Connect downloads nothing for it.",
     "darwin-arm64": {
-      "version": "0.1.19",
-      "url": "https://app.enclavis.io/downloads/enclavis-runner-darwin-arm64-0.1.19-a23f810f40.tar.gz",
-      "sha256": "be69077cb49e3f140e8089791eb32315429b2039e781d9e8740216637af08949"
+      "version": "0.1.20",
+      "url": "https://app.enclavis.io/downloads/enclavis-runner-darwin-arm64-0.1.20-6081262657.tar.gz",
+      "sha256": "30e9e9bffd4eb5bfa338ad0af2d45f57e116e379d7051313315be7d084b17315"
     }
   }
 }
