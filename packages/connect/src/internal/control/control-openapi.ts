@@ -99,7 +99,7 @@ const WINDOW: { readonly [key: string]: string } = {
   "built_tools.skill commit": "Always.",
   "built_tools.data_change commit": "Always, except export.",
   "built_tools.decide commit": "For make_live and rollback.",
-  "tokens.change commit": "For everything but revoke. A rotated token is shown only there.",
+  "tokens.change commit": "For everything but revoke. A rotated token is shown only there. Over the Enclavis web link, delegate and revoke for the agent delegation run with no ask, and a delegation lasts at most an hour.",
   "product.command_line commit": "For link and shell.",
   "product.api commit": "For on and replace, which answer the new key once. Off works from any caller on this Mac.",
   "product.lan commit": "For on and pair, which let a new device in. Off and removing a device work from any caller on this machine.",

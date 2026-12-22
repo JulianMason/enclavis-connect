@@ -109,8 +109,10 @@ never makes the mark.
 The link is the owner's seat. A change any other phone asks the owner for (`phoneAsksChange`:
 choose a model, turn a model on or off, a trust change, agent approvals, a looser Brain mode, a
 source, and `devices.pair_computer` with a new key) runs at once as the window. So do a Brain import,
-`sessions`, `backfill_start` and `backfill_resume` (`linkSeatChange`), which any other phone gets as
-`403` `connect_local_only`. The answer is `{"state":"approved","result":...}`, the same as an approved
+`sessions`, `backfill_start` and `backfill_resume`, and `tokens.change` `delegate` or `revoke` for the
+agent `delegation` (`linkSeatChange`), which any other phone gets as `403` `connect_local_only`. A
+delegation the link issues lasts at most an hour, and an hour when the web names no lifetime or a
+longer one. Its answer carries the token once. The answer is `{"state":"approved","result":...}`, the same as an approved
 `remote_change.read`. Activity writes the usual row, "<change>. Asked by <link name>, approved by you
 over the Enclavis link <device id>", and the `phone_actions` row keeps the device id.
 

@@ -48,8 +48,11 @@ export const phonePairsComputer = (raw: string): boolean => allowedBy({ "devices
 /** Whether this allowed envelope is a settings change, which goes to the owner as an ask. The Enclavis web link runs it with no ask. */
 export const phoneAsksChange = (raw: string): boolean => allowedBy(CHANGES, raw);
 
-/** What only the Enclavis web link may send too, as the window would: a Brain import, session reading and learning from past sessions. Any other phone gets connect_local_only. */
-export const linkSeatChange = (raw: string): boolean => allowedBy({ "memory.change": (operation, input) => operation === "commit" && ["import", "sessions", "backfill_start", "backfill_resume"].includes(String(input.op)) }, raw);
+/** What only the Enclavis web link may send too, as the window would: a Brain import, session reading, learning from past sessions, and a model delegation issued or revoked. Any other phone gets connect_local_only. */
+export const linkSeatChange = (raw: string): boolean => allowedBy({
+  "memory.change": (operation, input) => operation === "commit" && ["import", "sessions", "backfill_start", "backfill_resume"].includes(String(input.op)),
+  "tokens.change": (operation, input) => operation === "commit" && input.agentId === "delegation" && (input.op === "delegate" || input.op === "revoke"),
+}, raw);
 
 /**
  * Whether this envelope answers exactly one waiting call: approve or deny, never remembered, never as

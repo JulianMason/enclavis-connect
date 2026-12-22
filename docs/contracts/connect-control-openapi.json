@@ -6107,7 +6107,7 @@
         },
         "x-connect-effect": "owner.command",
         "x-connect-owner": "BuiltTools",
-        "x-connect-window-only": "For everything but revoke. A rotated token is shown only there."
+        "x-connect-window-only": "For everything but revoke. A rotated token is shown only there. Over the Enclavis web link, delegate and revoke for the agent delegation run with no ask, and a delegation lasts at most an hour."
       },
       "schedules.change.commit": {
         "type": "object",

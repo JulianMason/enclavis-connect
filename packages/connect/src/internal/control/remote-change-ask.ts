@@ -4,18 +4,21 @@
  * shows who asked. Nothing runs before the owner's yes. On Approve Connect runs exactly that change as
  * the window, once; choosing a model is a prepare and then its commit. Activity says which device asked
  * and who approved or declined it: the window, or a paired phone. The Enclavis web link's change runs with no
- * ask (command-dispatcher.ts linkedChange), and Activity says it came over the link.
+ * ask (command-dispatcher.ts linkedChange), and Activity says it came over the link. A model delegation the
+ * link issues lasts at most an hour.
  */
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { EMPTY_AGENTS } from "../../contracts/empty.js";
 import { projectNameOf, sessionScope } from "../agents/memory-project.js";
 import { cloudConnectionOf } from "../credentials/cloud-lease.js";
+import { delegationRefused, modelDelegations } from "../persistence/harness-token-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
 import { noteProgramChange, type ProgramPlan, type ProgramSetup } from "./browser-access.js";
 import { offeredRows } from "./cloud-connections.js";
 import type { CommandResponse } from "./connection-commands.js";
+import { delegationWords } from "./delegation-ask.js";
 import { toolkitLabel } from "./governance-commands.js";
 
 type Input = Readonly<Record<string, unknown>>;
@@ -31,7 +34,10 @@ const LABELS: Readonly<Record<string, string>> = {
   "agent_approvals.change": "Change agent approvals",
   "memory.change": "Change Brain's mode",
   "devices.pair_computer": "Pair your cloud computer",
+  "tokens.change delegate": "Delegate your models",
+  "tokens.change revoke": "Revoke a model delegation",
 };
+const HOUR = 3_600_000;
 const MEMORY_LABELS: Readonly<Record<string, string>> = { source: "Change what Brain learns from", import: "Import a session", sessions: "Change what Brain reads", backfill_start: "Learn from past sessions", backfill_resume: "Learn from past sessions" };
 const body = (answer: CommandResponse): Record<string, unknown> => { try { return JSON.parse(answer.body) as Record<string, unknown>; } catch { return {}; } };
 
@@ -70,6 +76,15 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
       const mode = ({ on: "On", learn_only: "Learn only" } as Readonly<Record<string, string>>)[String(input.mode)];
       return input.op === "mode" && typeof input.agentId === "string" && mode !== undefined ? `Set Brain for ${agentLabelFor(EMPTY_AGENTS, input.agentId)} to ${mode}` : { refused: "Name an agent and a looser Brain mode." };
     }
+    if (actionId === "tokens.change" && input.op === "delegate") {
+      const asked = { label: String(input.name ?? ""), lifetimeMs: input.lifetimeMs as number, models: input.models as readonly string[] | undefined };
+      const refused = delegationRefused(database, asked.label, asked.lifetimeMs, asked.models);
+      return refused === undefined ? delegationWords(asked) : { refused };
+    }
+    if (actionId === "tokens.change") {
+      const label = modelDelegations(database).find((made) => made.tokenId === input.tokenId || made.label === input.name)?.label;
+      return label === undefined ? { refused: "That delegation is not on this Mac." } : `Revoke the model delegation “${label}”`;
+    }
     // The phone door checked the key and the name before it asked.
     if (actionId === "devices.pair_computer") return `Pair your cloud computer “${String(input.name).trim()}”. It gets full reach and replaces the cloud computer paired before`;
     if (typeof input.toolkitId !== "string" || typeof input.on !== "boolean") return { refused: "Name a Toolkit and say on or off." };
@@ -83,10 +98,12 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
     return body(answer);
   };
   return {
-    name: async (asked) => {
+    name: async (sent) => {
+      // A delegation lasts at most an hour, and an hour when the ask names no lifetime or a longer one.
+      const asked = sent.actionId === "tokens.change" && sent.input.op === "delegate" ? { ...sent, input: { ...sent.input, lifetimeMs: Math.min(Number(sent.input.lifetimeMs) || HOUR, HOUR) } } : sent;
       const line = await words(asked);
       if (typeof line !== "string") return line;
-      const label = asked.actionId === "memory.change" ? MEMORY_LABELS[String(asked.input.op)] ?? LABELS[asked.actionId]! : LABELS[asked.actionId] ?? asked.actionId;
+      const label = asked.actionId === "memory.change" ? MEMORY_LABELS[String(asked.input.op)] ?? LABELS[asked.actionId]! : LABELS[`${asked.actionId} ${String(asked.input.op)}`] ?? LABELS[asked.actionId] ?? asked.actionId;
       return { digest: createHash("sha256").update(JSON.stringify([asked.actionId, asked.operation, asked.input])).digest("hex"), lines: [line], asked, label };
     },
     async run(plan, by) {
