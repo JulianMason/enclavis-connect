@@ -19,14 +19,17 @@ export const harnessNotes = /<(system-reminder|environment_context|user_instruct
 /*
  * Where each harness states this session's folder. Codex sends a text part that is wholly an
  * <environment_context> block, and a new one when the folder changes, so the latest counts. Codex
- * puts it in the message just before the person's prompt; a block the person typed as a prompt is
- * the last message of its own call and is followed by the answer after it, so it never counts.
+ * puts it before the person's prompt, with only its own developer notes and app context outputs
+ * between; a block the person typed as a prompt is the last message of its own call and is
+ * followed by the answer after it, so it never counts.
  * ponytail: a typed block whose turn left no answer in the history, such as one that failed, is
  * followed by the next prompt and still counts; closing that needs a harness signal Codex lacks.
  * OpenCode and Claude Code open an environment section in their system prompt ahead of any
  * project instructions, so the first counts. A path anywhere else is data.
  */
 const contextPart = /^<environment_context>[\s\S]*<\/environment_context>$/;
+/** What Codex adds between its environment block and the prompt: developer notes and app context outputs, never the model's answer. */
+const harnessAdded = (turn: WireObject): boolean => turn.role === "developer" || turn.role === "system" || typeof turn.type === "string" && turn.type.endsWith("_output");
 const contextFolder = /<cwd>\s*(\/[^<\n]*?)\s*<\/cwd>/;
 const systemFolder = /(?:<env>\s*|following environment:\s*-\s*primary\s+)working directory:[ \t]*(\/[^<\n]*?)[ \t]*$/im;
 export const sessionMarker = /\[(private|no memory) session\]/i;
@@ -72,7 +75,7 @@ const promptOf = (asked: WireObject) => {
   const said = turns.filter((turn) => turn.role === "user").map((turn) => textsOf(contentOf(turn)));
   const setting = [asked.system, asked.instructions, isWireObject(asked.systemInstruction) ? asked.systemInstruction.parts : undefined, ...turns.filter((turn) => turn.role === "system" || turn.role === "developer").map(contentOf)].map(textOf);
   const folder = setting.map((text) => systemFolder.exec(text)?.[1]).find((found) => found !== undefined)
-    ?? turns.flatMap((turn, index) => turn.role === "user" && turns[index + 1]?.role === "user" ? textsOf(contentOf(turn)) : []).map((text) => text.trim()).filter((text) => contextPart.test(text)).map((text) => contextFolder.exec(text)?.[1]).filter((found) => found !== undefined).at(-1);
+    ?? turns.flatMap((turn, index) => turn.role === "user" && turns.find((next, at) => at > index && !harnessAdded(next))?.role === "user" ? textsOf(contentOf(turn)) : []).map((text) => text.trim()).filter((text) => contextPart.test(text)).map((text) => contextFolder.exec(text)?.[1]).filter((found) => found !== undefined).at(-1);
   let human = "";
   let promptMode: MemoryMode = "on";
   let sessionMode: MemoryMode = turns.some(turn => hasCall(turn, privateCall)) ? "private" : "on";
