@@ -8,7 +8,7 @@ import { currentMemoryProject, registeredMemoryKey } from "../agents/memory-proj
 import { noteHash } from "../agents/memory-quality.js";
 import { redactSecrets } from "../agents/memory-redact.js";
 import { keepTurn, turnRefs } from "../agents/memory-turns.js";
-import { sha256 } from "../persistence/memory-store.js";
+import { syncDevice } from "../persistence/memory-store.js";
 import { projectContaining } from "../persistence/project-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { trustOn } from "../trust/trust-settings.js";
@@ -17,9 +17,6 @@ import { forget } from "./memory-commands.js";
 
 type Input = Readonly<Record<string, unknown>>;
 
-/** This Connect as brain sync names it: the same short id its item ids carry. */
-export const syncDevice = (database: DatabaseSync): string =>
-  sha256((database.prepare("SELECT installation_identity FROM connect_installation WHERE singleton = 1").get() as { installation_identity: string }).installation_identity).slice(0, 16);
 export const syncPaused = (database: DatabaseSync): boolean => !trustOn(database, "brain_cloud_sync");
 
 const answer = (status: number, value: unknown): CommandResponse => ({ status, body: JSON.stringify(value) });

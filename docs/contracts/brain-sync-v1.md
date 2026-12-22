@@ -10,7 +10,7 @@ Trust setting `brain_cloud_sync`, shown in Brain settings as "Sync Brain with En
 
 While it is off:
 
-* `brain.changes` answers 200 with `paused: true`, no changes and the cursor it was sent (or `"0"`).
+* `brain.changes` answers 200 with `paused: true`, no changes and the cursor it was sent (or `"0"`). `held` is the number of changes after that cursor that it would send when on: changes made on this Connect, as the live answer filters them.
 * `brain.apply` answers 409 `{error: "brain_sync_paused"}` and keeps nothing.
 
 Nothing is deleted while it is off. Turned on again, the cloud resumes from its own cursor and gets every change made while it was off.
@@ -32,6 +32,7 @@ BrainChangesV1 {
   schema: "BrainChangesV1"
   origin: "connect:<deviceId>"
   paused: boolean
+  held: number
   cursor: string
   reset: boolean
   more: boolean
@@ -41,17 +42,17 @@ BrainChangesV1 {
 }
 ```
 
-Every change has `seq`, `op` and `origin`. Only changes made on this Connect are sent: a change that came in by `brain.apply` is never sent back, but the cursor still moves past it.
+`held` is 0 when `paused` is false. Every change has `seq`, `op` and `origin`. Only changes made on this Connect are sent: a change that came in by `brain.apply` is never sent back, but the cursor still moves past it.
 
 | op | Fields |
 | --- | --- |
-| `turn` | `mode`, `turnId`, `sessionId`, `agentId`, `at`, `project`, `user`, `assistant` |
+| `turn` | `mode`, `turnId`, `sessionId`, `agentId`, `at`, `project`, `projectFolder`, `projectLabel`, `user`, `assistant` |
 | `turn_forget` | `turnId` |
 | `upsert` | `mode`, `item` |
 | `forget` | `itemId` |
 | `forget_all` | none |
 
-`item` is `{itemId, text, topic, priority, project, projectFolder, projectLabel, happenedAt, learnedAt, agents, origin, sources}`. `item.origin` is how Brain made the item, `observer` or `reflector`. `sources` is `[{turnId, sessionId}]`, the turns the item was learned from. `project` is null for Personal.
+`item` is `{itemId, text, topic, priority, project, projectFolder, projectLabel, happenedAt, learnedAt, agents, origin, sources}`. `item.origin` is how Brain made the item, `observer` or `reflector`. `sources` is `[{turnId, sessionId}]`, the turns the item was learned from. `project` is null for Personal. A turn carries `projectFolder` and `projectLabel` as an item does: project keys differ between computers, so the folder is what maps a turn or an item to a project on another one.
 
 `mode` is `on`, `learn_only` or `private`: the strictest mode of the item's agents, or of the turn's agent and session, at the time of sending.
 
@@ -63,7 +64,7 @@ Input `{changes: Change[]}`, 1 to 500, in the shapes `brain.changes` gives. Each
 
 * A change whose `origin` is this Connect's is ignored.
 * `upsert` makes or updates the item as an active Brain item. Mac agents get it as any other item. `agents` defaults to `["enclavis-pa"]`. `project` is a project key this Mac knows, or `projectFolder` a folder inside a registered project, or both null for Personal.
-* `turn` keeps the turn. `turn_forget` deletes it. `forget` forgets the item by `itemId`. `forget_all` forgets everything.
+* `turn` keeps the turn. Its project is found the same way as an item's: `project` a key this Mac knows, or `projectFolder` a folder inside a registered project, or both null for Personal. `turn_forget` deletes it. `forget` forgets the item by `itemId`. `forget_all` forgets everything.
 * A `mode` sent in is accepted and not stored. The Mac uses its own modes.
 
 Answer:
@@ -90,9 +91,18 @@ Input `{items: Item[]}`, 1 to 500, each `{itemId?, origin?, text, topic?, priori
 ```
 MemoryTurnV1 {
   schema: "MemoryTurnV1"
-  turnId, sessionId, agentId, at, project, user, assistant
+  turnId, sessionId, agentId, at, project, projectFolder, user, assistant
   locator: "turn://<sessionId>/<turnId>"
 }
 ```
 
 or 404 `{error: "not_found"}` when Brain keeps no turn with that id. The text is as kept on the Mac. Every other `memory.read` input works as before.
+
+## memory.read items
+
+Each item in `memory.read` `items` also carries:
+
+* `syncItemId`: the exact `itemId` `brain.changes` sends for it. The cloud's own id for an item the cloud sent, else `mac-<deviceId>:<id>`.
+* `sources`: `[{turnId, sessionId, locator}]`, the turns it was learned from, with `locator` `turn://<sessionId>/<turnId>`. Empty when there are none.
+
+With these, a note made on another computer opens its source with `memory.read {turnId}`.

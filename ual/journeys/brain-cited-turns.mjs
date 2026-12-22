@@ -8,6 +8,8 @@
 // An item moved in with brain.import does not go back either. When Brain's reflector merges away an item
 // the cloud sent, the forget names the cloud's own id. With no delegation set, a loopback stand in writes the
 // notes instead, one per turn, citing its label, and merges only the notes that are word for word the same.
+// memory.read gives each item the itemId brain.changes sends and its turn sources with locators, turns carry
+// their project folder both ways, and a paused brain.changes says how many changes it holds back.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -159,12 +161,13 @@ export const steps = [
   },
   {
     user: "The cloud pulls Brain from the start: brain.changes {after: null}.",
-    see: "Each change says this Connect made it. Both turns come before the items that cite them; each item cites a kept turn. The Personal item and its turn have no project. Every item and turn has mode on. The password reads [secret] everywhere.",
+    see: "Each change says this Connect made it. Both turns come before the items that cite them; each item cites a kept turn. The Personal item and its turn have no project. Every item and turn has mode on. The password reads [secret] everywhere. The Alpha turn carries the Alpha folder and label; the Personal turn none. memory.read gives each item the itemId the cloud got and the turns it cites, each with its locator. The live answer holds 0.",
     run: async (ctx, state) => {
       const read = await changes(ctx, state, "pull-all", null);
       const all = read.body.changes, turns = all.filter((each) => each.op === "turn"), upserts = all.filter((each) => each.op === "upsert");
       const keptIds = state.kept.map((each) => each.turn_id).sort();
       if (read.body.paused !== false || !ownOrigin(read.body)) fail("A change does not say this Connect made it.", read.path);
+      if (read.body.held !== 0) fail("The live brain.changes does not say it holds 0.", read.path);
       if (turns.map((each) => each.turnId).sort().join() !== keptIds.join() || !turns.every((each) => /^[0-9a-f]{64}$/.test(each.sessionId) && each.agentId === "enclavis-pa")) fail("The cloud did not get both kept turns.", read.path);
       if (![...turns, ...upserts].every((each) => each.mode === "on")) fail("A turn or item does not carry mode on.", read.path);
       for (const upsert of upserts) {
@@ -174,25 +177,33 @@ export const steps = [
       const personal = upserts.find((each) => each.item.project === null), personalTurn = turns.find((each) => each.project === null);
       if (personal === undefined || personal.item.projectFolder !== null || personalTurn === undefined || personalTurn.user.includes("British English") === false) fail("The Personal item and its turn did not come with no project.", read.path);
       if (JSON.stringify(read.body).includes(SECRET) || !turns.some((each) => each.user.includes("[secret]"))) fail("The password left the Mac.", read.path);
-      const first = turns[0];
+      const alphaTurn = turns.find((each) => each.project === state.alpha.key);
+      if (alphaTurn?.projectFolder !== state.alpha.folder || alphaTurn.projectLabel !== "Alpha" || personalTurn.projectFolder !== null || personalTurn.projectLabel !== null) fail("A turn does not carry its project folder and label.", read.path);
+      const listed = await brain(ctx, "read-sync-ids");
+      for (const upsert of upserts) {
+        const shown = listed.view?.items?.find((each) => each.syncItemId === upsert.item.itemId);
+        const want = upsert.item.sources.map(({ turnId, sessionId }) => ({ turnId, sessionId, locator: `turn://${sessionId}/${turnId}` }));
+        if (shown === undefined || shown.syncItemId !== `mac-${read.body.origin.slice(8)}:${shown.id}` || JSON.stringify(shown.sources) !== JSON.stringify(want)) fail("memory.read does not give an item the itemId brain.changes sent, or its sources with locators.", listed.path, read.path);
+      }
+      const first = alphaTurn;
       const one = await brain(ctx, "read-turn", { turnId: first.turnId });
-      if (one.view?.schema !== "MemoryTurnV1" || one.view.turnId !== first.turnId || one.view.sessionId !== first.sessionId || one.view.locator !== `turn://${first.sessionId}/${first.turnId}` || one.view.user !== first.user) fail("memory.read by turnId does not give the turn and its locator.", one.path);
+      if (one.view?.schema !== "MemoryTurnV1" || one.view.turnId !== first.turnId || one.view.sessionId !== first.sessionId || one.view.locator !== `turn://${first.sessionId}/${first.turnId}` || one.view.user !== first.user || one.view.projectFolder !== state.alpha.folder) fail("memory.read by turnId does not give the turn, its locator and its folder.", one.path);
       state.cursor = read.body.cursor;
       state.origin = read.body.origin;
       state.personalTurn = personalTurn.turnId;
       state.personalItems = readDb(ctx, "SELECT id FROM memory_items WHERE state = 'active' AND project IS NULL").map((each) => each.id);
-      return [read.path, one.path];
+      return [read.path, listed.path, one.path];
     },
   },
   {
-    user: "Control: the owner turns Sync Brain with Enclavis off: memory.change {op: cloud_sync, enabled: false}. The cloud asks for changes, then sends an item with brain.apply. While it is off, the owner forgets every Personal item.",
-    see: "memory.read says sync is off. brain.changes answers paused, with no changes and the same cursor. brain.apply is refused with 409 brain_sync_paused, and Brain does not hold the item.",
+    user: "Control: the owner turns Sync Brain with Enclavis off: memory.change {op: cloud_sync, enabled: false}. The cloud asks for changes, then sends an item with brain.apply. While it is off, the owner forgets every Personal item, and the cloud asks for changes again.",
+    see: "memory.read says sync is off. brain.changes answers paused, with no changes, the same cursor and held 0. brain.apply is refused with 409 brain_sync_paused, and Brain does not hold the item. After the forgets, brain.changes still sends nothing, and says it holds one change for each Personal item and one for the Personal turn.",
     run: async (ctx, state) => {
       const off = await change(ctx, "sync-off", { op: "cloud_sync", enabled: false });
       const shown = await brain(ctx, "sync-off-read");
       if (shown.view?.cloudSync !== false) fail("memory.read does not say sync is off.", shown.path);
       const paused = await changes(ctx, state, "paused-pull", state.cursor);
-      if (paused.body.paused !== true || paused.body.changes.length !== 0 || paused.body.cursor !== state.cursor) fail("brain.changes did not answer paused with nothing.", paused.path);
+      if (paused.body.paused !== true || paused.body.changes.length !== 0 || paused.body.cursor !== state.cursor || paused.body.held !== 0) fail("brain.changes did not answer paused with nothing and held 0.", paused.path);
       const item = { itemId: "cloud:paused-1", text: "The paused cloud note must not land.", priority: "low", project: null, happenedAt: new Date().toISOString() };
       const refused = await cloud(ctx, state, "paused-apply", "brain.apply", "commit", { changes: [{ op: "upsert", origin: "cloud", item }] });
       if (refused.status !== 409 || refused.body?.error !== "brain_sync_paused") fail("brain.apply was not refused with brain_sync_paused.", refused.path);
@@ -200,12 +211,15 @@ export const steps = [
       for (const id of state.personalItems) forgot.push((await change(ctx, `forget-personal-${id}`, { op: "forget", itemId: id })).path);
       const after = await brain(ctx, "paused-brain");
       if (after.view.items.some((each) => each.text === item.text)) fail("Brain holds the item sent while paused.", after.path);
-      return [off.path, shown.path, paused.path, refused.path, ...forgot, after.path];
+      const held = await changes(ctx, state, "paused-held", state.cursor);
+      if (held.body.paused !== true || held.body.changes.length !== 0 || held.body.cursor !== state.cursor || held.body.held !== state.personalItems.length + 1) fail("brain.changes while paused does not say it holds the forgets and the turn_forget.", held.path);
+      state.held = held.body.held;
+      return [off.path, shown.path, paused.path, refused.path, ...forgot, after.path, held.path];
     },
   },
   {
     user: "The owner turns Sync Brain with Enclavis on again. The cloud resumes from its cursor. Then it asks memory.read for the Personal turn on the Mac.",
-    see: "The cloud gets what changed while it was off: a forget for each Personal item and a turn_forget for the Personal turn, each made by this Connect. The Mac answers it keeps no such turn.",
+    see: "The cloud gets what changed while it was off: a forget for each Personal item and a turn_forget for the Personal turn, each made by this Connect, as many as the paused answer held. The Mac answers it keeps no such turn.",
     run: async (ctx, state) => {
       const on = await change(ctx, "sync-on", { op: "cloud_sync", enabled: true });
       const read = await changes(ctx, state, "resume-pull", state.cursor);
@@ -213,6 +227,7 @@ export const steps = [
       const forgets = ops.filter((each) => each.op === "forget"), dropped = ops.filter((each) => each.op === "turn_forget");
       if (read.body.paused !== false || read.body.origin !== state.origin || !ownOrigin(read.body)) fail("The resumed changes do not say this Connect made them.", read.path);
       if (forgets.length !== state.personalItems.length || dropped.map((each) => each.turnId).join() !== state.personalTurn) fail("The cloud did not get the forgets and the turn_forget made while it was off.", read.path);
+      if (ops.length !== state.held || read.body.held !== 0) fail("The resumed changes are not the ones the paused answer held.", read.path);
       const gone = await brain(ctx, "personal-turn-gone", { turnId: state.personalTurn });
       if (gone.code === 0 || !gone.text.includes("Brain keeps no turn with this turnId")) fail("memory.read still gives the forgotten turn.", gone.path);
       state.cursor = read.body.cursor;
@@ -220,14 +235,14 @@ export const steps = [
     },
   },
   {
-    user: `The cloud sends its own Alpha item and the turn it came from with brain.apply, origin cloud; the turn names the password ${CLOUD_SECRET}. It also sends one change marked with this Connect's own origin. Then it sends the same changes again.`,
-    see: "Brain applies the item and the turn, ignores the change marked as its own, and refuses nothing. memory.read lists the item, and memory.read by turnId gives the turn with its locator and the password as [secret]. The second send makes no copy.",
+    user: `The cloud sends its own Alpha item and the turn it came from with brain.apply, origin cloud; the turn names the password ${CLOUD_SECRET}, and names Alpha by another computer's project key and the Alpha folder. It also sends one change marked with this Connect's own origin. Then it sends the same changes again.`,
+    see: "Brain applies the item and the turn, ignores the change marked as its own, and refuses nothing. Brain keeps the turn in Alpha. memory.read lists the item with the cloud's itemId cloud:item-1 and its turn as a source; opening that source with memory.read by turnId gives the turn with the same locator, the Alpha folder and the password as [secret]. The second send makes no copy.",
     run: async (ctx, state) => {
       const at = new Date(Date.now() - 600_000).toISOString(), sessionId = "c".repeat(64);
       state.cloudTurn = "cloud-turn-1";
       state.cloudText = "Alpha demos run on the second floor screen.";
       const sent = [
-        { op: "turn", origin: "cloud", mode: "on", turnId: state.cloudTurn, sessionId, agentId: "enclavis-pa", at, project: state.alpha.key, user: `Alpha demos run on the second floor screen. The demo login password: ${CLOUD_SECRET}`, assistant: "Noted." },
+        { op: "turn", origin: "cloud", mode: "on", turnId: state.cloudTurn, sessionId, agentId: "enclavis-pa", at, project: "registered:peer-alpha:/peer/Alpha", projectFolder: state.alpha.folder, user: `Alpha demos run on the second floor screen. The demo login password: ${CLOUD_SECRET}`, assistant: "Noted." },
         { op: "upsert", origin: "cloud", mode: "on", item: { itemId: "cloud:item-1", text: state.cloudText, topic: "Demos", priority: "high", project: state.alpha.key, projectFolder: state.alpha.folder, happenedAt: at, agents: ["opencode"], sources: [{ turnId: state.cloudTurn, sessionId }] } },
         { op: "upsert", origin: state.origin, mode: "on", item: { itemId: "cloud:echo-1", text: "A change marked as this Mac's own must be ignored.", priority: "low", project: null, happenedAt: at } },
       ];
@@ -236,8 +251,10 @@ export const steps = [
       const read = await brain(ctx, "applied-brain");
       const listed = read.view.items.filter((each) => each.text === state.cloudText);
       if (listed.length !== 1 || listed[0].project !== state.alpha.key || read.view.items.some((each) => each.text.includes("must be ignored"))) fail("memory.read does not list the cloud's item once, or lists the ignored one.", read.path);
-      const one = await brain(ctx, "read-cloud-turn", { turnId: state.cloudTurn });
-      if (one.view?.schema !== "MemoryTurnV1" || one.view.locator !== `turn://${sessionId}/${state.cloudTurn}` || one.view.user.includes(CLOUD_SECRET) || !one.view.user.includes("[secret]")) fail("memory.read by turnId does not give the cloud's turn with the password hidden.", one.path);
+      const source = listed[0].sources?.[0];
+      if (listed[0].syncItemId !== "cloud:item-1" || listed[0].sources.length !== 1 || source.turnId !== state.cloudTurn || source.sessionId !== sessionId || source.locator !== `turn://${sessionId}/${state.cloudTurn}`) fail("memory.read does not give the cloud's item its own itemId and its turn as a source.", read.path);
+      const one = await brain(ctx, "read-cloud-turn", { turnId: source.turnId });
+      if (one.view?.schema !== "MemoryTurnV1" || one.view.locator !== source.locator || one.view.project !== state.alpha.key || one.view.projectFolder !== state.alpha.folder || one.view.user.includes(CLOUD_SECRET) || !one.view.user.includes("[secret]")) fail("Opening the source does not give the cloud's turn in Alpha with the password hidden.", one.path);
       const second = await cloud(ctx, state, "apply-2", "brain.apply", "commit", { changes: sent });
       const again = await brain(ctx, "applied-again");
       const rows = readDb(ctx, "SELECT count(*) AS n FROM memory_kept_turns WHERE turn_id = ?", state.cloudTurn)[0].n;
@@ -262,7 +279,7 @@ export const steps = [
   },
   {
     user: "The cloud moves in an item the member kept before linking this Mac, with brain.import under its own itemId cloud:import-1. It resumes from its cursor, then sends the same import again.",
-    see: "Brain imports the item once and keeps the cloud's id and origin. The resume holds nothing: the imported item does not go back. The second import counts it as a duplicate.",
+    see: "Brain imports the item once and keeps the cloud's id and origin. The resume holds nothing: the imported item does not go back. memory.read lists it under syncItemId cloud:import-1 with no sources. The second import counts it as a duplicate.",
     run: async (ctx, state) => {
       const item = { itemId: "cloud:import-1", text: "The member keeps a paper diary for travel plans.", topic: "Travel", priority: "medium", projectFolder: null, happenedAt: new Date(Date.now() - 86_400_000).toISOString() };
       const moved = await cloud(ctx, state, "import", "brain.import", "commit", { items: [item] });
@@ -272,10 +289,13 @@ export const steps = [
       if (row.length !== 1 || row[0].sync_item_id !== "cloud:import-1" || row[0].sync_origin !== "cloud" || row[0].origin !== "cloud") fail("Brain did not keep the imported item with the cloud's id and origin.", evidence);
       const quiet = await changes(ctx, state, "import-no-echo", state.cursor);
       if (quiet.body.changes.length !== 0 || Number(quiet.body.cursor) <= Number(state.cursor)) fail("brain.changes sent the imported item back, or its change was never logged.", quiet.path);
+      const shown = await brain(ctx, "imported-brain");
+      const one = shown.view?.items?.find((each) => each.text === item.text);
+      if (one?.syncItemId !== "cloud:import-1" || !Array.isArray(one.sources) || one.sources.length !== 0) fail("memory.read does not list the imported item under its cloud id with no sources.", shown.path);
       const again = await cloud(ctx, state, "import-again", "brain.import", "commit", { items: [item] });
       if (again.body?.imported !== 0 || again.body.duplicates !== 1) fail("The second import made a copy.", again.path);
       state.cursor = quiet.body.cursor;
-      return [moved.path, evidence, quiet.path, again.path];
+      return [moved.path, evidence, quiet.path, shown.path, again.path];
     },
   },
   {

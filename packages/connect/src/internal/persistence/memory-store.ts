@@ -44,6 +44,10 @@ export interface MemorySessionRow {
 }
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+/** This Connect as brain sync names it: the same short id its item ids carry. */
+export const syncDevice = (database: DatabaseSync): string =>
+  // SAFETY: the one row of connect_installation.
+  sha256((database.prepare("SELECT installation_identity FROM connect_installation WHERE singleton = 1").get() as { installation_identity: string }).installation_identity).slice(0, 16);
 /** Cents Brain's own calls billed as money cost since this ISO time, as priced or reported. A plan's calls are not money spent. */
 export const memorySpentSince = (db: DatabaseSync, since: string): number => {
   // SAFETY: one aggregate row.

@@ -2,6 +2,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { MemoryTurnV1 } from "../../contracts/memory-types.js";
 import { sha256 } from "../persistence/memory-store.js";
+import { registeredMemoryFolder } from "./memory-project.js";
 
 export type TurnRef = { readonly turnId: string; readonly sessionId: string };
 export type KeptTurn = TurnRef & { readonly agentId: string; readonly project: string | null; readonly at: string; readonly user: string; readonly assistant: string; readonly origin?: string | null };
@@ -40,7 +41,7 @@ export const readKeptTurn = (database: DatabaseSync, turnId: string): MemoryTurn
   // SAFETY: the named columns of memory_kept_turns.
   const row = database.prepare("SELECT turn_id, session_hash, agent_id, project, at, user_text, assistant_text FROM memory_kept_turns WHERE turn_id = ?").get(turnId) as Row | undefined;
   return row === undefined ? undefined : {
-    schema: "MemoryTurnV1", turnId: row.turn_id, sessionId: row.session_hash, agentId: row.agent_id, at: row.at, project: row.project,
+    schema: "MemoryTurnV1", turnId: row.turn_id, sessionId: row.session_hash, agentId: row.agent_id, at: row.at, project: row.project, projectFolder: row.project === null ? null : registeredMemoryFolder(row.project) ?? null,
     user: row.user_text, assistant: row.assistant_text, locator: `turn://${row.session_hash}/${row.turn_id}`,
   };
 };

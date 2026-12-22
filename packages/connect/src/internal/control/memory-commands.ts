@@ -12,7 +12,7 @@ import { sharedSession, type SharedStage } from "../agents/shared-session.js";
 import { sessionSettings, setSessionReading } from "../agents/session-settings.js";
 import { memoryServable } from "../agents/memory-models.js";
 import { memorySpentToday, observeTokens, reflectTokens } from "../agents/memory-runner.js";
-import { memoryAgentId } from "../persistence/memory-store.js";
+import { memoryAgentId, syncDevice } from "../persistence/memory-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
 import { setTrust, trustAmount, trustOn } from "../trust/trust-settings.js";
@@ -20,7 +20,7 @@ import { changeSource, readSources } from "./brain-sources.js";
 import { sourceNeedsSeat } from "./memory-backfill-input.js";
 import type { CommandResponse } from "./connection-commands.js";
 
-type Row = { id: number; text: string; topic: string; priority: MemoryItemV1["priority"]; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; origin: MemoryItemV1["origin"] };
+type Row = { id: number; text: string; topic: string; priority: MemoryItemV1["priority"]; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; origin: MemoryItemV1["origin"]; sources_json: string; sync_item_id: string | null };
 
 const two = (value: number): string => String(value).padStart(2, "0");
 const localDay = (iso: string): string => { const at = new Date(iso); return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`; };
@@ -56,11 +56,13 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   const fold = (text: string): string => text.normalize("NFKC").toUpperCase().toLowerCase();
   const words = fold(search?.trim() ?? "");
   // SAFETY: the named columns of memory_items.
-  const rows = (database.prepare("SELECT id, text, topic, priority, project, happened_at, learned_at, agent_ids_json, origin FROM memory_items WHERE state = 'active' ORDER BY happened_at DESC, id DESC").all() as Row[])
+  const rows = (database.prepare("SELECT id, text, topic, priority, project, happened_at, learned_at, agent_ids_json, origin, sources_json, sync_item_id FROM memory_items WHERE state = 'active' ORDER BY happened_at DESC, id DESC").all() as Row[])
     .map(row => ({ ...row, text: redactSecrets(row.text), topic: redactSecrets(row.topic) }))
     .filter((row) => words === "" || fold(row.text).includes(words) || fold(row.topic).includes(words));
+  const device = syncDevice(database);
   const items = rows.map((row): MemoryItemV1 => ({
-    id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, projectLabel: row.project === null ? null : projectNameOf(database, row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
+    id: row.id, syncItemId: row.sync_item_id ?? `mac-${device}:${row.id}`,
+    sources: citedTurns(row.sources_json).map(({ turnId, sessionId }) => ({ turnId, sessionId, locator: `turn://${sessionId}/${turnId}` })), text: row.text, topic: row.topic, priority: row.priority, project: row.project, projectLabel: row.project === null ? null : projectNameOf(database, row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
     agents: (JSON.parse(row.agent_ids_json) as string[]).map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })), origin: row.origin,
   }));
   const added = counted(items.flatMap((item) => item.agents.map((agent) => agent.agentId)));

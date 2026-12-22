@@ -4,6 +4,10 @@ export type MemoryModeV1 = "on" | "learn_only" | "private";
 /** One thing Brain remembers. */
 export interface MemoryItemV1 {
   readonly id: number;
+  /** The itemId brain.changes sends for it: the cloud's own id for an item the cloud sent, else mac-<deviceId>:<id>. */
+  readonly syncItemId: string;
+  /** The turns it was learned from, each with its locator turn://<sessionId>/<turnId>; empty when there are none. */
+  readonly sources: readonly { readonly turnId: string; readonly sessionId: string; readonly locator: string }[];
   readonly text: string;
   readonly topic: string;
   readonly priority: "high" | "medium" | "low";
@@ -134,6 +138,8 @@ export interface MemoryTurnV1 {
   readonly agentId: string;
   readonly at: string;
   readonly project: string | null;
+  /** The registered project's folder, which maps the turn to a project on another computer; null for Personal. */
+  readonly projectFolder: string | null;
   readonly user: string;
   readonly assistant: string;
   readonly locator: string;

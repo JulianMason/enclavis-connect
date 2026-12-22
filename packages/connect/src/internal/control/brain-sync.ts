@@ -8,13 +8,13 @@ import type { DatabaseSync } from "node:sqlite";
 import { currentMemoryProject, projectNameOf, registeredMemoryFolder, registeredMemoryKey } from "../agents/memory-project.js";
 import { forgottenEvidence, noteHash, remainingEvidence, retiredEvidence } from "../agents/memory-quality.js";
 import { redactSecrets } from "../agents/memory-redact.js";
-import { keepMemoryTurn, memoryLearningSince, sha256 } from "../persistence/memory-store.js";
+import { keepMemoryTurn, memoryLearningSince, sha256, syncDevice } from "../persistence/memory-store.js";
 import { projectContaining } from "../persistence/project-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
 import { observeService } from "./brain-sources.js";
 import { modeOf } from "./memory-commands.js";
-import { brainApply, syncDevice, syncPaused } from "./brain-apply.js";
+import { brainApply, syncPaused } from "./brain-apply.js";
 import { citedTurns } from "../agents/memory-turns.js";
 
 type Input = Readonly<Record<string, unknown>>;
@@ -40,12 +40,16 @@ const changes = (database: DatabaseSync, input: Input): CommandResponse => {
   const learning = database.prepare("SELECT observer_model AS observer, reflector_model AS reflector FROM memory_state WHERE singleton = 1").get() as { observer: string | null; reflector: string | null };
   const device = syncDevice(database), origin = `connect:${device}`;
   const about = { modes: known.map(({ agent_id }) => ({ agentId: agent_id, mode: mode(agent_id) })), learning: { observer: learning.observer, reflector: learning.reflector }, origin };
-  // Off sends nothing and moves no cursor, so on again picks up where it stopped.
-  if (syncPaused(database)) return answer(200, { schema: "BrainChangesV1", paused: true, cursor: after ?? "0", reset: false, more: false, changes: [], ...about });
   const top = (database.prepare("SELECT coalesce(max(seq), 0) AS top FROM memory_changes").get() as { top: number }).top;
   const from = after === null ? 0 : /^\d{1,15}$/.test(after) ? Number(after) : Number.NaN;
   const reset = !(from <= top);
   const start = reset ? 0 : from;
+  // Off sends nothing and moves no cursor, so on again picks up where it stopped. held counts what on would send: this Connect's own changes.
+  if (syncPaused(database)) {
+    // SAFETY: one aggregate row.
+    const held = (database.prepare("SELECT count(*) AS held FROM memory_changes WHERE seq > ? AND origin IS NULL").get(start) as { held: number }).held;
+    return answer(200, { schema: "BrainChangesV1", paused: true, held, cursor: after ?? "0", reset: false, more: false, changes: [], ...about });
+  }
   // SAFETY: the change rows with their item's or kept turn's named columns, null where it is gone.
   const rows = database.prepare(`SELECT c.seq, c.item_id, c.turn_id, c.origin AS made_by, c.sync_item_id AS gone_sync_id, i.id, i.text, i.topic, i.priority, i.project, i.happened_at, i.learned_at, i.agent_ids_json, i.sources_json, i.origin, i.state, i.sync_item_id,
     t.turn_id AS kept, t.session_hash, t.agent_id, t.project AS turn_project, t.at, t.user_text, t.assistant_text, s.mode AS session_mode
@@ -55,26 +59,26 @@ const changes = (database: DatabaseSync, input: Input): CommandResponse => {
   const strictest = (each: readonly (string | null)[]): string => ["private", "learn_only"].find((one) => each.includes(one)) ?? "on";
   // An item the cloud sent keeps the cloud's id, even after it is removed here.
   const itemId = (row: Row): string => row.sync_item_id ?? row.gone_sync_id ?? `mac-${device}:${row.item_id}`;
+  const folderOf = (project: string | null) => ({ projectFolder: project === null ? null : registeredMemoryFolder(project) ?? null, projectLabel: project === null ? null : projectNameOf(database, project) });
   const listed = rows.flatMap((row) => {
     // A change the cloud sent with brain.apply goes no further.
     if (row.made_by !== null) return [];
     if (row.turn_id !== null) {
       if (row.kept === null) return [{ seq: row.seq, op: "turn_forget", origin, turnId: row.turn_id }];
       return [{ seq: row.seq, op: "turn", origin, mode: strictest([mode(row.agent_id), row.session_mode]), turnId: row.kept, sessionId: row.session_hash, agentId: row.agent_id, at: row.at,
-        project: row.turn_project, user: redactSecrets(row.user_text), assistant: redactSecrets(row.assistant_text) }];
+        project: row.turn_project, ...folderOf(row.turn_project), user: redactSecrets(row.user_text), assistant: redactSecrets(row.assistant_text) }];
     }
     if (row.item_id === null) return [{ seq: row.seq, op: "forget_all", origin }];
     if (row.id === null || row.state !== "active") return [{ seq: row.seq, op: "forget", origin, itemId: itemId(row) }];
     const agents = JSON.parse(row.agent_ids_json) as string[];
     return [{ seq: row.seq, op: "upsert", origin, mode: strictest(agents.map(mode)), item: {
-      itemId: itemId(row), text: redactSecrets(row.text), topic: redactSecrets(row.topic), priority: row.priority, project: row.project,
-      projectFolder: row.project === null ? null : registeredMemoryFolder(row.project) ?? null, projectLabel: row.project === null ? null : projectNameOf(database, row.project),
+      itemId: itemId(row), text: redactSecrets(row.text), topic: redactSecrets(row.topic), priority: row.priority, project: row.project, ...folderOf(row.project),
       happenedAt: row.happened_at, learnedAt: row.learned_at, agents, origin: row.origin, sources: citedTurns(row.sources_json),
     } }];
   });
   const cursor = rows.at(-1)?.seq ?? start;
   const more = database.prepare("SELECT 1 FROM memory_changes WHERE seq > ? LIMIT 1").get(cursor) !== undefined;
-  return answer(200, { schema: "BrainChangesV1", paused: false, cursor: String(cursor), reset: after !== null && reset, more, changes: listed, ...about });
+  return answer(200, { schema: "BrainChangesV1", paused: false, held: 0, cursor: String(cursor), reset: after !== null && reset, more, changes: listed, ...about });
 };
 
 /** A project the cloud names by its Connect key: one still registered, or null for Personal. */
