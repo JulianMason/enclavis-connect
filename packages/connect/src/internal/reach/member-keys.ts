@@ -42,6 +42,8 @@ export interface MemberKeys {
   /** Who holds this device's member key, for the runner and Activity. */
   who(deviceId: string): LinkMember | undefined;
   status(): TeamStateV1 | undefined;
+  /** The trusted team's id and member list address, which name its cloud's origin. */
+  pinned(): { readonly teamId: string; readonly listUrl: string } | undefined;
   trust(): Promise<void>;
   untrust(): Promise<void>;
   allow(keyId: string): void;
@@ -252,6 +254,7 @@ export const createMemberKeys = (options: {
       if (offered === undefined || offered.until < Date.now() || !live(offered.deviceId)) return undefined;
       return { state: "offer", teamName: offered.pins.teamName, fingerprint: teamFingerprint(offered.pins.cloudPublicKey), memberName: offered.memberName };
     },
+    pinned: () => saved === undefined ? undefined : { teamId: saved.pins.teamId, listUrl: saved.pins.listUrl },
     trust: async () => {
       const held = offered;
       if (held === undefined || held.until < Date.now() || !live(held.deviceId)) throw new Error("No team offer is waiting. Open the team in the browser again.");

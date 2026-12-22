@@ -372,7 +372,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     phoneAction: async (raw, deviceId) => {
       // The Enclavis team cloud reaches only Brain sync, the accounts it offers and its own tools, never the phone's list.
       const kind = pairedDeviceKind(database.database, deviceId);
-      const keyed = await connectionKeys(database.database, credentials, raw, kind) ?? await cloudSource(database.database, credentials, raw, kind);
+      const keyed = await connectionKeys(database.database, credentials, raw, kind) ?? await cloudSource(database.database, credentials, reach?.members, raw, kind);
       if (keyed !== undefined) return keyed;
       // The Enclavis web link is the seat: a change any other phone asks the owner for runs now, and Activity says it came over the link.
       const linked = linkedToEnclavis(database.database, deviceId);

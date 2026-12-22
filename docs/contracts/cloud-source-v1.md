@@ -18,10 +18,10 @@ Commit. Input:
 }
 ```
 
-* `url` is https, with the path exactly `/cloud/v1/source/mcp` and no user, query or fragment. The first pass sets the cloud's origin; a later pass on another origin is refused until the link ends. A scratch Connect (not on its default data folder) also takes the plain http loopback origin named by `ENCLAVIS_CONNECT_SCRATCH_CLOUD_ORIGIN`, the origin its scratch cloud is linked from.
+* `workspaceId` must be the `teamId` of the team this Mac trusts (`devices.team` trust, from the member's offer), and `url` must be on the origin of that team's pinned member list address, with the path exactly `/cloud/v1/source/mcp` and no user, query or fragment. The cloud builds both from the same public URL. With no trusted team, another team, or another origin, the pass is refused. The pinned list address is https, or http on loopback for a scratch cloud, so the same holds for the source.
 * One source per workspace, labelled `<workspaceName>, from Enclavis`. The first pass for a workspace reads the source's tools with that pass and adds the source. A later pass replaces the one held, and the newest pass is the only bearer Connect sends. The cloud keeps an older pass working until its own expiry.
 * The pass is kept in the credential store, as every source key is. It is never in an answer, Activity, a projection, a log or error text.
-* A fault answers 400 `invalid_input` with a message that names it, for example "The pass has expired." or "Url must be https.". A source Connect cannot read answers 502 `source_unreachable`.
+* A fault answers 400 `invalid_input` with a message that names it, for example "The pass has expired." or "This Mac trusts no team with this workspaceId.". A source Connect cannot read answers 502 `source_unreachable`.
 
 The source's tools follow the same governance as any MCP source: which agents see them and what asks first. The cloud's own asks come on top of Connect's.
 
@@ -43,7 +43,7 @@ A call the cloud holds for a person's yes answers `structuredContent: {schema: "
 
 ## asks.settled
 
-Commit. Input `{askId: string up to 200 characters, decision: "approve" | "deny"}`. A wake up only: Connect answers 200 even for an ask it does not know. Calls listed under an ask are held in memory, so a restart forgets them.
+Commit. Input `{askId: string up to 200 characters, decision: "approve" | "deny"}`. A wake up only: Connect answers 200 even for an ask it does not know. Calls listed under an ask are held in memory, so a restart forgets them: such a call is not sent again after a later yes. The program already has the `EnclavisApprovalRequiredV1` answer, and running it again after the yes gives the real result.
 
 ## The link ends
 

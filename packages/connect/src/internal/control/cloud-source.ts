@@ -9,10 +9,10 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { readConnectionSecret } from "../credentials/connection-secret.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
-import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { nextAuthorityRevision } from "../persistence/authority-revision.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { clearToolConnectionCredential, insertStagedToolConnection, listToolConnections, replaceCatalogueTools, settleStagedToolConnection } from "../persistence/tool-connection-store.js";
+import type { MemberKeys } from "../reach/member-keys.js";
 import { forgetAsks, settleAsk, SOURCE_ACCOUNT_PREFIX } from "../upstream/cloud-source-call.js";
 import { createHttpToolSourceProbe } from "../upstream/mcp-client.js";
 import { answer, endSource, invalid, only, plan, text, type Input } from "./cloud-connections.js";
@@ -21,27 +21,23 @@ import type { CommandResponse } from "./connection-commands.js";
 const PATH = "/cloud/v1/source/mcp";
 const KEYS = ["url", "workspaceId", "workspaceName", "pass", "expiresAt"];
 const actions = new Set(["sources.pass", "asks.settled"]);
+type Pinned = ReturnType<MemberKeys["pinned"]>;
 
 const sourceRows = (database: DatabaseSync) => listToolConnections(database).filter((row) => row.accountLabel?.startsWith(SOURCE_ACCOUNT_PREFIX) === true && row.lifecycleState !== "disconnected");
-const originOf = (value: string | undefined): string | undefined => { try { return value === undefined ? undefined : new URL(value).origin; } catch { return undefined; } };
-
-/** Why url may not be the cloud's source: https on the origin the first pass named, or a scratch cloud's own loopback origin. */
-const urlFault = (database: DatabaseSync, value: unknown): string | undefined => {
+/** Why url may not be the cloud's source: its origin must be the trusted team's cloud, the one its member list comes from. */
+const urlFault = (pinned: Pinned, workspaceId: string, value: unknown): string | undefined => {
   let url: URL;
   try { url = new URL(text(value, 2048) ? value : ""); } catch { return "url must be a URL up to 2048 characters"; }
   if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || url.pathname !== PATH) return `url must have the path ${PATH} and no user, query or fragment`;
-  const scratch = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.origin === originOf(connectEnvironment.scratchCloudOrigin());
-  if (url.protocol !== "https:" && !scratch) return "url must be https";
-  // ponytail: Connect records no cloud origin at pairing, so the first pass pins it until the link ends.
-  const pinned = sourceRows(database).map((row) => originOf(row.source)).find((origin) => origin !== undefined);
-  return pinned === undefined || pinned === url.origin ? undefined : "url must be on the origin of the linked cloud";
+  if (pinned === undefined || pinned.teamId !== workspaceId) return "this Mac trusts no team with this workspaceId";
+  return url.origin === new URL(pinned.listUrl).origin ? undefined : "url must be on the origin of the trusted team's cloud";
 };
 
-const pass = async (database: DatabaseSync, credentials: CredentialStore, input: Input): Promise<CommandResponse> => {
+const pass = async (database: DatabaseSync, credentials: CredentialStore, pinned: Pinned, input: Input): Promise<CommandResponse> => {
   const { workspaceId, workspaceName, expiresAt } = input;
   const fault = (only(input, KEYS) && KEYS.every((key) => input[key] !== undefined) ? undefined : `send ${KEYS.join(", ")} only`)
-    ?? urlFault(database, input.url)
     ?? (typeof workspaceId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(workspaceId) ? undefined : "workspaceId must be 1 to 100 letters, digits, _ or -")
+    ?? urlFault(pinned, workspaceId as string, input.url)
     ?? (text(workspaceName, 200) && !/[\x00-\x1f\x7f]/.test(workspaceName) ? undefined : "workspaceName must be text up to 200 characters")
     ?? (typeof input.pass === "string" && /^[A-Za-z0-9_-]{32,256}$/.test(input.pass) ? undefined : "pass must be 32 to 256 base64url characters")
     ?? (typeof expiresAt !== "string" || expiresAt.length > 64 || Number.isNaN(Date.parse(expiresAt)) ? "expiresAt must be an ISO 8601 time" : Date.parse(expiresAt) <= Date.now() ? "the pass has expired" : undefined);
@@ -85,7 +81,7 @@ const settled = (database: DatabaseSync, credentials: CredentialStore, input: In
 let passing: Promise<unknown> = Promise.resolve();
 
 /** A cloud source action from a paired device, or undefined for any other action. Only the team cloud may send one. */
-export const cloudSource = async (database: DatabaseSync, credentials: CredentialStore | undefined, raw: string, kind: string | undefined): Promise<CommandResponse | undefined> => {
+export const cloudSource = async (database: DatabaseSync, credentials: CredentialStore | undefined, members: MemberKeys | undefined, raw: string, kind: string | undefined): Promise<CommandResponse | undefined> => {
   let sent: { actionId?: unknown; operation?: unknown; input?: unknown } = {};
   try { sent = JSON.parse(raw) as typeof sent; } catch { return undefined; }
   if (typeof sent.actionId !== "string" || !actions.has(sent.actionId)) return undefined;
@@ -94,7 +90,7 @@ export const cloudSource = async (database: DatabaseSync, credentials: Credentia
   const input = typeof sent.input === "object" && sent.input !== null && !Array.isArray(sent.input) ? sent.input as Input : undefined;
   if (input === undefined || sent.operation !== "commit") return invalid(`Send ${sent.actionId} as a commit with an input object.`);
   if (sent.actionId === "asks.settled") return settled(database, credentials, input);
-  const run = passing.then(() => pass(database, credentials, input));
+  const run = passing.then(() => pass(database, credentials, members?.pinned(), input));
   passing = run.catch(() => undefined);
   return await run;
 };

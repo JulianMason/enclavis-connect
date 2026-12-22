@@ -24,7 +24,6 @@ const NAMES = {
   scratchKeychain: "ENCLAVIS_CONNECT_SCRATCH_KEYCHAIN",
   scratchPairing: "ENCLAVIS_CONNECT_SCRATCH_PAIRING_MS",
   scratchWebSockets: "ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS",
-  scratchCloudOrigin: "ENCLAVIS_CONNECT_SCRATCH_CLOUD_ORIGIN",
   runner: "ENCLAVIS_CONNECT_RUNNER",
   testRunnerPin: "ENCLAVIS_CONNECT_TEST_RUNNER_PIN",
   testTeamListStale: "ENCLAVIS_CONNECT_TEST_TEAM_LIST_STALE_MS",
@@ -61,8 +60,6 @@ export const connectEnvironment = {
    * never asks the keychain. A Connect on its default data folder ignores it.
    */
   scratchKeychain: (): boolean => read("scratchKeychain") === "mock" && read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory(),
-  /** The plain http loopback origin a scratch team cloud is linked from, so its sources.pass may name it. A Connect on its default data folder takes https only. */
-  scratchCloudOrigin: (): string | undefined => read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory() ? read("scratchCloudOrigin") : undefined,
   /** How long a phone pairing code lasts, shorter only for a scratch Connect, so a test sees one expire. Never longer than five minutes. */
   pairingMs: (): number => {
     const asked = read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory() ? Number(read("scratchPairing")) : 0;

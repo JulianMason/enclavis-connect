@@ -548,7 +548,7 @@ export const requestInvocationApproval = (db: DatabaseSync, invocationId: string
 /** A code parent has no upstream effect of its own, so it may yield its lease while one child waits. */
 export const pauseConductorInvocationForApproval = (db: DatabaseSync, invocationId: string, approval: ApprovalRequest, at: string): ApprovalState => {
   const existing = row(db, invocationId); if (existing === undefined || existing.lifecycle_state !== "dispatching") return { status: "invalid" };
-  const changed = move(db, "ask", ["dispatching"], "approval_pending", "continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ?", "invocation_id = ?", approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).length;
+  const changed = move(db, "ask", ["dispatching"], "approval_pending", "continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, approval_decision = NULL, updated_at = ?", "invocation_id = ?", approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).length;
   const stored = changed === 1 ? row(db, invocationId) : undefined; const made = stored === undefined ? undefined : continuation(stored);
   return made === undefined ? { status: "invalid" } : { status: "pending", continuation: made };
 };

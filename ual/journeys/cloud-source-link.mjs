@@ -3,11 +3,15 @@
 // The cloud here is a loopback stand in that keeps the cloud's contract: 401 with no pass or a bad one, 403 with an Origin
 // header, a journal by clientRequestId and ordinal, one ask per run, EnclavisApprovalRequiredV1 for a change that needs a
 // person's yes, the real answer on the same call after a yes and "A person declined this change. Nothing was done." after
-// a no. UAL is the Other MCP app and runs code mode programs. The passes never reach a log, an answer or evidence.
-import { createDecipheriv, randomBytes } from "node:crypto";
+// a no. It also serves the team's signed member list, so the member's web offers the team and the owner trusts it as in
+// member-keys: that trust pins the cloud's origin. UAL is the Other MCP app and runs code mode programs. The passes never
+// reach a log, an answer or evidence.
+import { createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { build } from "esbuild";
+import { pause } from "../lib/phone.mjs";
 import { fail, freePort, repo } from "../lib/scratch.mjs";
 import { steps as pairing } from "./cloud-pair.mjs";
 import { cloud } from "./cloud-connections.mjs";
@@ -29,16 +33,44 @@ const tools = [
     outputSchema: { type: "object", required: ["members"], properties: { members: { type: "array" } } } },
   { name: "settings_rename", title: "Rename the workspace", description: "Renames the workspace. A person says yes first.", inputSchema: { type: "object", required: ["name"], properties: { name: { type: "string" } } },
     outputSchema: { type: "object", required: ["name"], properties: { name: { type: "string" } } } },
+  { name: "notes_add", title: "Add a team note", description: "Adds a note for the team.", inputSchema: { type: "object", required: ["text"], properties: { text: { type: "string" } } },
+    outputSchema: { type: "object", required: ["id"], properties: { id: { type: "string" }, text: { type: "string" } } } },
 ];
+const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
+const keyIdOf = (publicKey) => b64(createHash("sha256").update(Buffer.from(publicKey, "base64url")).digest().subarray(0, 16));
+const edKey = () => {
+  const seed = randomBytes(32);
+  const privateKey = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" });
+  return { seed: b64(seed), privateKey, publicKey: createPublicKey(privateKey).export({ format: "jwk" }).x };
+};
+const memberPage = (seed) => `
+import { controlAction, createLink, fromBase64url, memberLinkKey, pairDevice, presentTrust, readInvite, relayOf } from "@enclavis/sealed-link-web";
+const invite = readInvite(location.hash);
+const own = memberLinkKey(fromBase64url(${JSON.stringify(seed)}));
+const relay = relayOf(location.host);
+let link;
+window.paired = pairDevice(relay, invite, own, "Enclavis web", (code) => { window.code = code; }).then(() => "paired", (error) => "not paired: " + error.message);
+window.connect = () => { link = createLink({ relay, route: invite.route, macKey: invite.macKey, own }, () => undefined); return link.connect().then(() => "linked"); };
+window.control = (actionId, operation, input) => controlAction(link, { actionId, operation, input }).catch((error) => ({ status: -1, body: error.message }));
+window.offer = (bundle) => presentTrust(link, bundle).catch((error) => ({ status: -1, body: error.message }));
+`;
 
 /** The stand in cloud. It keeps each pass it gave and notes which one each request carried, never the pass itself. */
 const startCloud = async () => {
   const port = await freePort();
-  const stand = { origin: `http://127.0.0.1:${port}`, passes: [], seen: [], journal: new Map(), asks: new Map(), ran: [] };
+  const stand = { origin: `http://127.0.0.1:${port}`, passes: [], seen: [], journal: new Map(), asks: new Map(), ran: [], listPulls: 0 };
+  // The team: its cloud key signs the list, which holds one member, Ada, with the web's key. Nothing here is written to evidence.
+  const cloudKey = edKey(), web = edKey(), listToken = b64(randomBytes(32));
+  const adaKey = { keyId: keyIdOf(web.publicKey), publicKey: web.publicKey, addedAt: "2026-12-22T08:00:00Z", label: "Enclavis web", vouchedBy: null };
+  const payload = Buffer.from(JSON.stringify({ schema: "EnclavisMemberListV1", teamId: workspace.workspaceId, teamName: workspace.workspaceName, origin: `http://127.0.0.1:${port}`, revision: 1, issuedAt: new Date().toISOString(), members: [{ memberId: "u_ada", name: "Ada", role: "owner", keys: [adaKey] }] }));
+  const signed = { schema: "EnclavisSignedMemberListV1", cloudKeyId: keyIdOf(cloudKey.publicKey), payload: b64(payload), signature: b64(sign(null, payload, cloudKey.privateKey)) };
+  const { x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  const coseKey = b64(Buffer.concat([Buffer.from([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]), Buffer.from(x, "base64url"), Buffer.from([0x22, 0x58, 0x20]), Buffer.from(y, "base64url")]));
+  stand.team = { seed: web.seed, listToken, signed, bundle: { trust: { teamId: workspace.workspaceId, teamName: workspace.workspaceName, origin: `http://127.0.0.1:${port}`, cloudPublicKey: cloudKey.publicKey, listUrl: `http://127.0.0.1:${port}/cloud/v1/teams/${workspace.workspaceId}/member-list`, listToken }, signedList: signed, memberId: "u_ada", keyId: adaKey.keyId, passkey: { credentialId: b64(randomBytes(16)), coseKey, rpId: "scratch.enclavis.test" } } };
   const ok = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value, isError: false });
   const said = (text) => ({ content: [{ type: "text", text }], isError: true });
   const approval = (ask) => ({ content: [{ type: "text", text: `This waits for a person's yes in Enclavis: ${ask.summary}` }], structuredContent: { schema: "EnclavisApprovalRequiredV1", askId: ask.askId, summary: ask.summary }, isError: false });
-  const run = ({ name, arguments: input }) => { stand.ran.push({ tool: name, input }); return ok(name === "members_list" ? members : { name: input.name }); };
+  const run = ({ name, arguments: input }) => { stand.ran.push({ tool: name, input }); return ok(name === "members_list" ? members : name === "notes_add" ? { id: `n_${stand.ran.length}`, text: input.text } : { name: input.name }); };
   const call = (params) => {
     const meta = params._meta ?? {};
     const runId = typeof meta.clientRequestId === "string" && meta.clientRequestId !== "" ? meta.clientRequestId : `direct-${randomBytes(6).toString("hex")}`;
@@ -50,7 +82,7 @@ const startCloud = async () => {
     if (ask?.decision === "deny") return said(DECLINED);
     if (ask?.decision === "approve") return (held.result = run(params));
     if (ask !== undefined) return approval(ask);
-    if (params.name === "members_list") { const result = run(params); stand.journal.set(key, { name: params.name, input, result }); return result; }
+    if (params.name !== "settings_rename") { const result = run(params); stand.journal.set(key, { name: params.name, input, result }); return result; }
     // Every waiting call of one run shares one ask.
     const open = [...stand.asks.values()].find((each) => each.runId === runId && each.decision === undefined)
       ?? { askId: `ask_${randomBytes(8).toString("hex")}`, runId, summary: `Rename the workspace to ${params.arguments?.name}` };
@@ -64,6 +96,14 @@ const startCloud = async () => {
     request.on("end", () => {
       const reply = (status, value) => { response.writeHead(status, { "content-type": "application/json" }); response.end(value === undefined ? "" : JSON.stringify(value)); };
       const bearer = request.headers.authorization ?? "";
+      // The team's signed member list, the address the owner's trust pins, with its list token.
+      if (request.method === "GET" && request.url === `/cloud/v1/teams/${workspace.workspaceId}/member-list`) {
+        stand.listPulls += 1;
+        if (bearer !== `Bearer ${stand.team.listToken}`) return reply(401, { error: { code: "list_token_refused" } });
+        if (request.headers["if-none-match"] === '"1"') { response.writeHead(304, { etag: '"1"' }); return response.end(); }
+        response.writeHead(200, { "content-type": "application/json", etag: '"1"' });
+        return response.end(JSON.stringify(stand.team.signed));
+      }
       const pass = stand.passes.findIndex((each) => bearer === `Bearer ${each.pass}` && Date.parse(each.expiresAt) > Date.now());
       let message = {};
       try { message = JSON.parse(body || "{}"); } catch { /* answered below */ }
@@ -135,26 +175,67 @@ const holding = (dir, text) => {
 export const beforeStart = async (ctx, state) => {
   state.stand = await startCloud();
   ctx.onStop(() => state.stand.stop());
-  ctx.env.ENCLAVIS_CONNECT_SCRATCH_CLOUD_ORIGIN = state.stand.origin;
 };
+const firstPass = (state) => ({ url: `${state.stand.origin}${PATH}`, ...workspace, pass: state.pass1, expiresAt: hour() });
+/** One of Connect's own asks, as status lists it, for a call to this cloud tool. */
+const connectAsk = async (ctx, name, wanted) => {
+  for (let tries = 0; tries < 60; tries += 1) {
+    const status = await ctx.type("enclavis-connect status");
+    const waiting = (JSON.parse(status.out || "{}").pendingApprovals ?? []).filter((each) => JSON.stringify(each.card ?? {}).includes(wanted));
+    if (waiting.length === 1) return { waiting: waiting[0], path: ctx.save(`${name}.txt`, `$ enclavis-connect status\n${status.out}`) };
+    await pause(1_000);
+  }
+  return fail(`Connect did not hold one call to ${wanted} for its owner.`, ctx.save(`${name}-none.txt`, (await ctx.type("enclavis-connect status")).out));
+};
+const answerAsk = (ctx, name, { waiting }, decision) => ctx.check(name, `enclavis-connect control invocations.resume resume '${JSON.stringify({ invocationId: waiting.invocationId, continuationId: waiting.continuationId, decision })}' --confirm`, [], { code: "any" });
 
 export const steps = [
-  pairing[0],
+  {
+    ...pairing[0],
+    setup: `${pairing[0].setup} Its key is the member key Ada's team list holds.`,
+    run: async (ctx, state) => {
+      const paths = await pairing[0].run(ctx, state);
+      state.script = (await build({ stdin: { contents: memberPage(state.stand.team.seed), resolveDir: join(repo, "apps/phone"), loader: "js" }, bundle: true, format: "esm", write: false, target: "es2022" })).outputFiles[0].text;
+      return paths;
+    },
+  },
   pairing[1],
+  {
+    user: "Before this Mac trusts any team, the cloud sends sources.pass for its workspace.",
+    see: "Connect refuses it with 400: \"This Mac trusts no team with this workspaceId.\" The cloud is never asked for its tools.",
+    run: async (ctx, state) => {
+      state.pass1 = newPass(state);
+      const sent = await sendPass(ctx, state, "sources-pass-no-team", firstPass(state), 1);
+      if (sent.status !== 400 || sent.body?.message !== "This Mac trusts no team with this workspaceId." || state.stand.seen.length !== 0) fail("A pass with no trusted team was not refused.", sent.path);
+      return sent.path;
+    },
+  },
+  {
+    user: "Ada's web offers her team over its link: the team id, its cloud key, the member list address and token, the signed list and her passkey. The owner trusts it: enclavis-connect control devices.team commit '{\"op\":\"trust\"}' --confirm.",
+    see: "The offer waits for the owner, the owner's Trust pins the team, and devices.read says trusted.",
+    run: async (ctx, state) => {
+      const offered = await state.browser.evaluate(`offer(${JSON.stringify(state.stand.team.bundle)})`);
+      const offerPath = ctx.save("team-offer.json", JSON.stringify({ sent: "the trust bundle, list token kept out", answer: offered }, null, 2));
+      if (offered.status !== 200 || offered.body?.state !== "waiting") fail("Connect did not hold the team offer.", offerPath);
+      const trusted = await ctx.check("team-trust", `enclavis-connect control devices.team commit '{"op":"trust"}' --confirm`);
+      const read = await ctx.check("team-trusted", "enclavis-connect control devices.read query '{}'", "trusted");
+      if (JSON.parse(read.out).team?.state !== "trusted") fail("The team is not trusted.", read.path);
+      return [offerPath, trusted.path, read.path];
+    },
+  },
   {
     setup: "UAL is attached as the Other MCP app, and its changes do not wait for the owner's yes in Connect, so only the cloud's own asks wait.",
     run: async (ctx, state) => [...await attach(ctx, async (mcp) => { state.mcp = mcp; return []; }), (await trust(ctx, "ask_changes", false, "harness:external-mcp-client")).path],
   },
   {
     user: "The cloud sends sources.pass over its sealed link: its source url, the workspace and a pass for an hour.",
-    see: "Connect answers 200 with nothing in it. Connections lists \"Scratch team, from Enclavis\" with members_list and settings_rename. The cloud saw Connect read its tools with pass 1 and no Origin header.",
+    see: "Connect answers 200 with nothing in it. Connections lists \"Scratch team, from Enclavis\" with members_list, settings_rename and notes_add. The cloud saw Connect read its tools with pass 1 and no Origin header.",
     run: async (ctx, state) => {
-      state.pass1 = newPass(state);
-      const sent = await sendPass(ctx, state, "sources-pass-first", { url: `${state.stand.origin}${PATH}`, ...workspace, pass: state.pass1, expiresAt: hour() }, 1);
+      const sent = await sendPass(ctx, state, "sources-pass-first", firstPass(state), 1);
       if (sent.status !== 200 || JSON.stringify(sent.body) !== "{}") fail("Connect did not answer sources.pass with 200 and nothing else.", sent.path);
       const shown = await listed(ctx, "source-listed");
       const seen = evidence(ctx, state, "cloud-saw-discovery");
-      if (!["members_list", "settings_rename"].every((name) => shown.tools.includes(name))) fail("Connections does not list the cloud's tools.", sent.path, shown.path);
+      if (!["members_list", "settings_rename", "notes_add"].every((name) => shown.tools.includes(name))) fail("Connections does not list the cloud's tools.", sent.path, shown.path);
       if (!state.stand.seen.some((each) => each.method === "tools/list" && each.pass === "pass 1") || state.stand.seen.some((each) => each.origin || each.pass !== "pass 1")) fail("Connect did not read the tools with pass 1 alone.", seen);
       return [sent.path, shown.path, seen];
     },
@@ -235,7 +316,7 @@ export const steps = [
     },
   },
   {
-    user: "Others try to hand Connect a pass: the member's Enclavis web (a paired phone) and a local program on the Mac. The cloud sends an other origin url, a wrong path, an expired pass and a pass with no workspace.",
+    user: "Others try to hand Connect a pass: the member's Enclavis web (a paired phone) and a local program on the Mac. The cloud sends an other origin url, a wrong path, an expired pass, a pass with no workspace and a pass for a team this Mac does not trust.",
     see: "The web gets 403 connect_local_only for sources.pass and asks.settled, the local program gets unknown_action, and each of the cloud's faults gets a 400 that names it. The source and its pass do not change.",
     run: async (ctx, state) => {
       const fake = (url = `${state.stand.origin}${PATH}`, more = {}) => ({ url, ...workspace, pass: randomBytes(32).toString("base64url"), expiresAt: hour(), ...more });
@@ -244,10 +325,11 @@ export const steps = [
       const webPath = ctx.save("web-refused.json", JSON.stringify(web, null, 2));
       const local = await ctx.check("local-refused", `enclavis-connect control sources.pass commit '${JSON.stringify({ ...fake(), pass: "local-program-pass-not-a-real-one-xxxxxxxxxxxxx" })}'`, [], { code: "any" });
       const faults = [
-        ["other-origin", fake(`https://elsewhere.example${PATH}`), "origin of the linked cloud"],
+        ["other-origin", fake(`https://elsewhere.example${PATH}`), "origin of the trusted team's cloud"],
         ["wrong-path", fake(`${state.stand.origin}/cloud/v1/other`), "path /cloud/v1/source/mcp"],
         ["expired", fake(undefined, { expiresAt: new Date(Date.now() - 60_000).toISOString() }), "The pass has expired."],
         ["no-workspace", (({ workspaceId: _gone, ...rest }) => rest)(fake()), "Send url, workspaceId"],
+        ["other-team", fake(undefined, { workspaceId: "ws_other_team" }), "This Mac trusts no team with this workspaceId."],
       ];
       const paths = [webPath, local.path];
       for (const [name, input, words] of faults) {
@@ -260,6 +342,45 @@ export const steps = [
       const [row] = sourceRows(ctx);
       if (sourceRows(ctx).length !== 1 || stored(ctx, row.credential_locator) !== state.pass2) fail("A refused pass changed the source.", ...paths);
       return paths;
+    },
+  },
+  {
+    user: "The owner turns \"Ask before changes\" back on for the Other MCP app. A program lists the members, then adds the team note East.",
+    see: "Connect holds members_list for the owner and the cloud gets nothing. After Allow, the cloud gets members_list as ordinal 1; Connect then holds notes_add and the cloud gets nothing more. After Allow, the cloud gets notes_add as ordinal 2 of the same run, once, and the program gets the note.",
+    run: async (ctx, state) => {
+      const on = await trust(ctx, "ask_changes", true, "harness:external-mcp-client");
+      const from = state.stand.seen.length;
+      const answering = execute(state, program(`const team = await catalogue.invoke({ path: "${tool("members_list")}", input: {} }); const note = await catalogue.invoke({ path: "${tool("notes_add")}", input: { text: "East" } }); return { team, note };`));
+      const first = await connectAsk(ctx, "connect-asks-members", "List members");
+      const before = calls(state, from).length;
+      const allowing = answerAsk(ctx, "connect-allows-members", first, "approve");
+      const second = await connectAsk(ctx, "connect-asks-note", "Add a team note");
+      const between = calls(state, from).map((each) => ({ tool: each.tool, ordinal: each.meta?.ordinal }));
+      const allowed = await answerAsk(ctx, "connect-allows-note", second, "approve");
+      await until("the cloud to get notes_add", () => calls(state, from).some((each) => each.tool === "notes_add"), 60_000, 200);
+      const said = ctx.save("program-east.json", await answering);
+      const made = calls(state, from), seen = evidence(ctx, state, "cloud-saw-connect-asks", { beforeConnectAllowed: before, whileNoteHeld: between });
+      const notes = made.filter((each) => each.tool === "notes_add");
+      if (before !== 0) fail("The cloud got a call Connect still held for its owner.", seen, first.path);
+      if (between.some((each) => each.tool === "notes_add") || !between.some((each) => each.tool === "members_list" && each.ordinal === 1)) fail("The cloud did not get members_list alone after the first Allow.", seen, second.path);
+      if (!/n_[0-9]+/.test(readFileSync(said, "utf8")) || readFileSync(said, "utf8").includes("refused")) fail("The program did not get the note it added.", said, seen);
+      if (notes.length !== 1 || notes[0].meta?.ordinal !== 2 || made.some((each) => each.meta?.clientRequestId !== notes[0].meta?.clientRequestId)) fail("The cloud did not get notes_add once, as ordinal 2 of the same run.", seen, allowed.path);
+      return [on.path, first.path, second.path, (await allowing).path, allowed.path, said, seen];
+    },
+  },
+  {
+    user: "A program adds the team note Gone, and the owner declines Connect's ask.",
+    see: "The cloud gets nothing for it, before or after the decline.",
+    run: async (ctx, state) => {
+      const from = state.stand.seen.length;
+      const answering = execute(state, program(`return await catalogue.invoke({ path: "${tool("notes_add")}", input: { text: "Gone" } });`));
+      const held = await connectAsk(ctx, "connect-asks-gone", "Add a team note");
+      const declined = await answerAsk(ctx, "connect-declines-gone", held, "deny");
+      const said = ctx.save("program-gone.json", await answering);
+      await pause(2_000);
+      const seen = evidence(ctx, state, "cloud-saw-connect-decline");
+      if (calls(state, from).length !== 0 || state.stand.ran.some((each) => each.input?.text === "Gone")) fail("The cloud got a call Connect's owner declined.", seen, declined.path);
+      return [held.path, declined.path, said, seen];
     },
   },
   {
