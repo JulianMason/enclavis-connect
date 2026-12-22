@@ -18,7 +18,7 @@ Nothing is deleted while it is off. Turned on again, the cloud resumes from its 
 ## Identity
 
 * `origin`: who made a change. This Connect is `connect:<deviceId>`, where `deviceId` is 16 hex characters, the same id that this Mac's item ids carry. A change the cloud sends keeps the origin it was sent with, `cloud` when it sent none.
-* `itemId`: `mac-<deviceId>:<n>` for an item made on this Mac. An item the cloud sent keeps the cloud's own `itemId` here, so a later change on the Mac goes back under that id.
+* `itemId`: `mac-<deviceId>:<n>` for an item made on this Mac. An item the cloud sent keeps the cloud's own `itemId` here, so a later change on the Mac goes back under that id, a `forget` too, even when the reflector merged the item away.
 * `turnId`: an opaque stable id for one exchange (a person's turn and the answer to it). It is not a row id. The same exchange in the same session always gets the same id.
 * `sessionId`: the session the turn came from, 64 hex characters.
 * Locator of a turn: `turn://<sessionId>/<turnId>`.
@@ -78,6 +78,10 @@ BrainAppliedV1 {
 ```
 
 `code` is `invalid`, `unknown_project` or `unknown_op`. An input that is not 1 to 500 changes answers 400 `invalid_input`.
+
+## brain.import
+
+Input `{items: Item[]}`, 1 to 500, each `{itemId?, origin?, text, topic?, priority, projectFolder, happenedAt, learnedAt?}`. It moves a member's items in once when the member links this Mac, as the Enclavis PA's items. An item whose text is already here in that project, or whose `itemId` is already here, counts as a duplicate. Each item keeps its `itemId` and its `origin` (`cloud` when none is sent), so `brain.changes` never sends it back, and a later change on the Mac goes back under that `itemId`. When the Enclavis PA is private, every item is refused with `private`.
 
 ## memory.read by turn
 

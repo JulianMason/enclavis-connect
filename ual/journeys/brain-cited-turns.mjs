@@ -5,7 +5,9 @@
 // items and turns, Personal and private ones too, each with who made it and its mode. With Sync Brain with
 // Enclavis off, the cloud gets nothing and may send nothing; on again, it resumes from its cursor. The cloud
 // sends its own item and turn with brain.apply: Brain takes them as its own, once, and never sends them back.
-// With no delegation set, a loopback stand in writes the notes instead, one per turn, citing its label.
+// An item moved in with brain.import does not go back either. When Brain's reflector merges away an item
+// the cloud sent, the forget names the cloud's own id. With no delegation set, a loopback stand in writes the
+// notes instead, one per turn, citing its label, and merges only the notes that are word for word the same.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +27,7 @@ const SECRET = "tulip-ladder-42";
 const CLOUD_SECRET = "maple-anchor-77";
 const hex = /^connect:[0-9a-f]{16}$/;
 const modes = ["on", "learn_only", "private"];
+const DUPLICATE = "Visitors park in bay 9 behind the north office.";
 
 const readDb = (ctx, sql, ...args) => {
   ctx.checkIsolation();
@@ -50,10 +53,15 @@ const changes = async (ctx, state, name, after) => {
   return read;
 };
 const words = (content) => Array.isArray(content) ? content.map((part) => part.text ?? "").join(" ") : content ?? "";
-/** The stand in's observer: one note per person's turn, its first sentence, citing the turn's label. Its reflector finds no groups. */
+/** The stand in's observer: one note per person's turn, its first sentence, citing the turn's label. Its reflector merges only the duplicate note. */
 const standIn = (sent) => {
   const system = words(sent.messages?.[0]?.content), prompt = words(sent.messages?.at(-1)?.content);
-  if (system.startsWith("Identify semantic repeats")) return "I could not find any groups.";
+  if (system.startsWith("Identify semantic repeats")) {
+    const same = [...prompt.matchAll(/^#(\d+) (\w+) \(([^)]+)\) \{([^}]*)\} (.*)$/gm)].filter((line) => line[5] === DUPLICATE).sort((a, b) => a[1] - b[1]);
+    if (same.length < 2) return "<observations></observations>";
+    const [[, , priority, stamp, topic, said]] = same;
+    return `<observations>\n* ${priority} (${stamp}) [${system.endsWith("[project].") ? "project" : "general"}] {${topic}} ${said} <- ${same.map(([, id]) => `#${id}`).join(" ")}\n</observations>`;
+  }
   if (!prompt.endsWith("Write the new notes.")) return undefined;
   const scope = system.includes("Project session.") ? "project" : "general";
   const bullets = [...prompt.matchAll(/\(T(\d+)\)\n\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] person to [^:\n]+: ([^\n]*)/g)]
@@ -250,6 +258,45 @@ export const steps = [
       if (!ownOrigin(after.body) || ops.join() !== `forget:cloud:item-1,turn_forget:${state.cloudTurn}`) fail("The cloud did not get the forget under its own id and the turn_forget.", after.path);
       state.cursor = after.body.cursor;
       return [quiet.path, forgot.path, after.path];
+    },
+  },
+  {
+    user: "The cloud moves in an item the member kept before linking this Mac, with brain.import under its own itemId cloud:import-1. It resumes from its cursor, then sends the same import again.",
+    see: "Brain imports the item once and keeps the cloud's id and origin. The resume holds nothing: the imported item does not go back. The second import counts it as a duplicate.",
+    run: async (ctx, state) => {
+      const item = { itemId: "cloud:import-1", text: "The member keeps a paper diary for travel plans.", topic: "Travel", priority: "medium", projectFolder: null, happenedAt: new Date(Date.now() - 86_400_000).toISOString() };
+      const moved = await cloud(ctx, state, "import", "brain.import", "commit", { items: [item] });
+      if (moved.status !== 200 || moved.body?.imported !== 1) fail("brain.import did not move the item in.", moved.path);
+      const row = readDb(ctx, "SELECT i.sync_item_id, i.sync_origin, c.origin FROM memory_items i JOIN memory_changes c ON c.item_id = i.id WHERE i.text = ?", item.text);
+      const evidence = ctx.save("imported.json", JSON.stringify(row, null, 2));
+      if (row.length !== 1 || row[0].sync_item_id !== "cloud:import-1" || row[0].sync_origin !== "cloud" || row[0].origin !== "cloud") fail("Brain did not keep the imported item with the cloud's id and origin.", evidence);
+      const quiet = await changes(ctx, state, "import-no-echo", state.cursor);
+      if (quiet.body.changes.length !== 0 || Number(quiet.body.cursor) <= Number(state.cursor)) fail("brain.changes sent the imported item back, or its change was never logged.", quiet.path);
+      const again = await cloud(ctx, state, "import-again", "brain.import", "commit", { items: [item] });
+      if (again.body?.imported !== 0 || again.body.duplicates !== 1) fail("The second import made a copy.", again.path);
+      state.cursor = quiet.body.cursor;
+      return [moved.path, evidence, quiet.path, again.path];
+    },
+  },
+  {
+    user: `The cloud sends 24 Personal notes with brain.apply. Two are the same note, "${DUPLICATE}", under the cloud's ids cloud:dup-a and cloud:dup-b. The owner waits for Brain to shorten its notes. Then the cloud resumes from its cursor.`,
+    see: "Brain's reflector merges the two notes into cloud:dup-a. The cloud gets a forget under its own id cloud:dup-b, made by this Connect, and no forget under a Mac id.",
+    run: async (ctx, state) => {
+      const at = new Date(Date.now() - 7_200_000).toISOString();
+      const notes = Array.from({ length: 22 }, (_, n) => ({ itemId: `cloud:note-${n + 1}`, text: `Locker ${n + 1} in the north office holds spare cables.`, topic: "Lockers" }));
+      const sent = [...notes, { itemId: "cloud:dup-a", text: DUPLICATE, topic: "Parking" }, { itemId: "cloud:dup-b", text: DUPLICATE, topic: "Parking" }]
+        .map((item) => ({ op: "upsert", origin: "cloud", mode: "on", item: { ...item, priority: "medium", project: null, happenedAt: at, agents: ["opencode"] } }));
+      const applied = await cloud(ctx, state, "apply-notes", "brain.apply", "commit", { changes: sent });
+      if (applied.status !== 200 || applied.body?.applied !== 24 || applied.body.refused.length) fail("brain.apply did not apply the 24 notes.", applied.path);
+      const left = () => readDb(ctx, "SELECT sync_item_id, origin FROM memory_items WHERE sync_item_id IN ('cloud:dup-a', 'cloud:dup-b')");
+      for (const end = Date.now() + 5 * 60_000; Date.now() < end && left().length !== 1; await pause(10_000));
+      const evidence = ctx.save("merged.json", JSON.stringify(left(), null, 2));
+      if (left().length !== 1 || left()[0].sync_item_id !== "cloud:dup-a" || left()[0].origin !== "reflector") fail("Brain's reflector did not merge cloud:dup-b into cloud:dup-a.", evidence);
+      const after = await changes(ctx, state, "after-merge", state.cursor);
+      const forgets = after.body.changes.filter((each) => each.op === "forget").map((each) => each.itemId);
+      if (!ownOrigin(after.body) || forgets.join() !== "cloud:dup-b") fail("The cloud did not get the forget under its own id cloud:dup-b.", after.path);
+      state.cursor = after.body.cursor;
+      return [applied.path, evidence, after.path];
     },
   },
   {

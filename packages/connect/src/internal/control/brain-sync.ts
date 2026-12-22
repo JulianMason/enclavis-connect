@@ -18,7 +18,7 @@ import { brainApply, syncDevice, syncPaused } from "./brain-apply.js";
 import { citedTurns } from "../agents/memory-turns.js";
 
 type Input = Readonly<Record<string, unknown>>;
-type Row = { seq: number; item_id: number | null; turn_id: string | null; made_by: string | null; id: number | null; text: string; topic: string; priority: string; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; sources_json: string; origin: string; state: string; sync_item_id: string | null;
+type Row = { seq: number; item_id: number | null; turn_id: string | null; made_by: string | null; id: number | null; text: string; topic: string; priority: string; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; sources_json: string; origin: string; state: string; sync_item_id: string | null; gone_sync_id: string | null;
   kept: string | null; session_hash: string; agent_id: string; turn_project: string | null; at: string; user_text: string; assistant_text: string; session_mode: string | null };
 
 const paAgentId = "enclavis-pa";
@@ -47,13 +47,14 @@ const changes = (database: DatabaseSync, input: Input): CommandResponse => {
   const reset = !(from <= top);
   const start = reset ? 0 : from;
   // SAFETY: the change rows with their item's or kept turn's named columns, null where it is gone.
-  const rows = database.prepare(`SELECT c.seq, c.item_id, c.turn_id, c.origin AS made_by, i.id, i.text, i.topic, i.priority, i.project, i.happened_at, i.learned_at, i.agent_ids_json, i.sources_json, i.origin, i.state, i.sync_item_id,
+  const rows = database.prepare(`SELECT c.seq, c.item_id, c.turn_id, c.origin AS made_by, c.sync_item_id AS gone_sync_id, i.id, i.text, i.topic, i.priority, i.project, i.happened_at, i.learned_at, i.agent_ids_json, i.sources_json, i.origin, i.state, i.sync_item_id,
     t.turn_id AS kept, t.session_hash, t.agent_id, t.project AS turn_project, t.at, t.user_text, t.assistant_text, s.mode AS session_mode
     FROM memory_changes c LEFT JOIN memory_items i ON i.id = c.item_id LEFT JOIN memory_kept_turns t ON t.turn_id = c.turn_id LEFT JOIN memory_sessions s ON s.session_hash = t.session_hash
     WHERE c.seq > ? ORDER BY c.seq LIMIT ?`).all(start, limit as number) as Row[];
   // The strictest mode of the agents behind a change: private, then learn only, then on.
   const strictest = (each: readonly (string | null)[]): string => ["private", "learn_only"].find((one) => each.includes(one)) ?? "on";
-  const itemId = (row: Row): string => row.sync_item_id ?? `mac-${device}:${row.item_id}`;
+  // An item the cloud sent keeps the cloud's id, even after it is removed here.
+  const itemId = (row: Row): string => row.sync_item_id ?? row.gone_sync_id ?? `mac-${device}:${row.item_id}`;
   const listed = rows.flatMap((row) => {
     // A change the cloud sent with brain.apply goes no further.
     if (row.made_by !== null) return [];
@@ -112,12 +113,13 @@ const observe = (database: DatabaseSync, input: Input): CommandResponse => {
   return answer(200, { schema: "BrainObservedV1", accepted, refused });
 };
 
-/** A member's items the cloud kept before this Mac was linked, moved in once as the PA's. One already here, or forgotten here, is skipped. */
+/** A member's items the cloud kept before this Mac was linked, moved in once as the PA's. One already here, or forgotten here, is skipped.
+ * Each keeps the cloud's itemId and origin, so brain.changes never sends it back. */
 const importItems = (database: DatabaseSync, input: Input): CommandResponse => {
   const { items } = input;
-  const itemShape = (item: Input): boolean => only(item, ["text", "topic", "priority", "projectFolder", "happenedAt", "learnedAt"]) && text(item.text, 4000) && (item.topic === undefined || typeof item.topic === "string" && item.topic.length <= 80)
+  const itemShape = (item: Input): boolean => only(item, ["itemId", "origin", "text", "topic", "priority", "projectFolder", "happenedAt", "learnedAt"]) && (item.itemId === undefined || text(item.itemId, 200)) && (item.origin === undefined || text(item.origin, 200)) && text(item.text, 4000) && (item.topic === undefined || typeof item.topic === "string" && item.topic.length <= 80)
     && ["high", "medium", "low"].includes(String(item.priority)) && (item.projectFolder === null || text(item.projectFolder, 1024)) && instant(item.happenedAt) !== undefined && (item.learnedAt === undefined || instant(item.learnedAt) !== undefined);
-  if (!only(input, ["items"]) || !objects(items, 500) || !items.every(itemShape)) return invalid("Send 1 to 500 items, each with text, priority, projectFolder (null for Personal), happenedAt and an optional topic and learnedAt.");
+  if (!only(input, ["items"]) || !objects(items, 500) || !items.every(itemShape)) return invalid("Send 1 to 500 items, each with text, priority, projectFolder (null for Personal), happenedAt and an optional itemId, origin, topic and learnedAt.");
   if (modeOf(database, paAgentId) === "private") return answer(200, { schema: "BrainImportedV1", imported: 0, duplicates: 0, refused: items.map((_, index) => ({ index, code: "private" })) });
   let imported = 0, duplicates = 0;
   const refused: { index: number; code: string }[] = [];
@@ -127,9 +129,12 @@ const importItems = (database: DatabaseSync, input: Input): CommandResponse => {
       const registered = item.projectFolder === null ? undefined : projectContaining(database, item.projectFolder as string);
       if (item.projectFolder !== null && registered === undefined) { refused.push({ index, code: "unknown_project" }); return; }
       const project = registered === undefined ? null : registeredMemoryKey(registered), hash = noteHash(item.text as string), at = instant(item.happenedAt)!;
-      if (database.prepare("SELECT 1 FROM memory_items WHERE text_hash = ? AND project IS ?").get(hash, project) !== undefined) { duplicates += 1; return; }
-      database.prepare("INSERT INTO memory_items (text, priority, project, happened_at, learned_at, agent_ids_json, sources_json, origin, state, text_hash, topic) VALUES (?, ?, ?, ?, ?, ?, ?, 'observer', 'active', ?, ?)")
-        .run(item.text as string, item.priority as string, project, at, instant(item.learnedAt) ?? at, JSON.stringify([paAgentId]), JSON.stringify([{ agent: paAgentId, at, hash }]), hash, String(item.topic ?? ""));
+      const syncId = (item.itemId as string | undefined) ?? null, origin = (item.origin as string | undefined) ?? "cloud";
+      if (database.prepare("SELECT 1 FROM memory_items WHERE (text_hash = ? AND project IS ?) OR sync_item_id = ?").get(hash, project, syncId) !== undefined) { duplicates += 1; return; }
+      const before = (database.prepare("SELECT coalesce(max(seq), 0) AS top FROM memory_changes").get() as { top: number }).top;
+      database.prepare("INSERT INTO memory_items (text, priority, project, happened_at, learned_at, agent_ids_json, sources_json, origin, state, text_hash, topic, sync_item_id, sync_origin) VALUES (?, ?, ?, ?, ?, ?, ?, 'observer', 'active', ?, ?, ?, ?)")
+        .run(item.text as string, item.priority as string, project, at, instant(item.learnedAt) ?? at, JSON.stringify([paAgentId]), JSON.stringify([{ agent: paAgentId, at, hash }]), hash, String(item.topic ?? ""), syncId, origin);
+      database.prepare("UPDATE memory_changes SET origin = ? WHERE seq > ?").run(origin, before);
       imported += 1;
     });
     database.exec("COMMIT");

@@ -23,7 +23,7 @@ import { brainObservedColumns, memoryChangeTriggers, memoryChangesColumns } from
 import { keyUsesColumns, keyUsesTriggers } from "./migration-v141-key-uses.js";
 import { brainSourceItemsColumns, brainSourceItemsKept, brainSourcesColumns } from "./migration-v142-brain-sources.js";
 import { memoryReflectedColumns } from "./migration-v143-memory-reflected.js";
-import { keptTurnTriggers, memoryChangesV145Columns, memoryItemsSyncColumns, memoryItemsSyncedIndex, memoryKeptTurnsColumns } from "./migration-v145-brain-turns.js";
+import { keptTurnTriggers, memoryChangesV145Columns, memoryItemsRemovedV145, memoryItemsSyncColumns, memoryItemsSyncedIndex, memoryKeptTurnsColumns } from "./migration-v145-brain-turns.js";
 import { projectChoicesColumns, projectScopesColumns, projectsColumns } from "./migration-v116-projects.js";
 import { builtToolVersionsColumnsV117, npmPackagesColumns } from "./migration-v117-tool-packages.js";
 import { agentFeedbackColumns, approvalAnswersV119Columns, pairedDevicesV119Columns, projectScopesV119Columns, setOwnerKeysColumns, skillLibraryEventsColumns, toolInputRulesColumns, toolkitAgentApprovalsColumns } from "./migration-v119-governance.js";
@@ -664,7 +664,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   // v134 rebuilds approval_answers with the same columns, so only the version moves.
   { ...v133Expectation, version: 134 },
   ...[135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145].map((version) => ({ ...v133Expectation, version,
-    triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : []), ...(version >= 140 ? memoryChangeTriggers : []), ...(version >= 141 ? keyUsesTriggers : []), ...(version >= 142 ? [brainSourceItemsKept] : []), ...(version >= 145 ? keptTurnTriggers : [])], tables: [
+    triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : []), ...(version >= 140 ? memoryChangeTriggers.map((trigger) => version >= 145 && trigger.name === memoryItemsRemovedV145.name ? memoryItemsRemovedV145 : trigger) : []), ...(version >= 141 ? keyUsesTriggers : []), ...(version >= 142 ? [brainSourceItemsKept] : []), ...(version >= 145 ? keptTurnTriggers : [])], tables: [
     ...v133Expectation.tables.map((table) => version >= 139 && table.name === "memory_state" ? { name: table.name, columns: [...table.columns, "chosen_observer", "chosen_reflector"] } : version >= 144 && table.name === "paired_devices" ? { name: table.name, columns: [...table.columns, "linked_at"] } : version >= 145 && table.name === "memory_items" ? { name: table.name, columns: [...table.columns, ...memoryItemsSyncColumns] } : table),
     { name: "project_claims", columns: ["project_id", "grant_key", "attachment", "run_id", "task", "files", "expires_at"] },
     { name: "project_handoffs", columns: ["seq", "project_id", "grant_key", "recipient", "sender", "message", "at", ...(version >= 136 ? ["recipient_run"] : [])] },
