@@ -1,9 +1,12 @@
 // Held folder refusal in real OpenCode: a model in a session whose folder is the runner's scratch/held/<chat id>
-// calls Connect's own search, and a tool of the owner's own server, probe. Connect writes its own server with
-// codemode off, so OpenCode 2.x offers enclavis-connect_search as a normal tool; probe keeps OpenCode 2.x's default,
-// so its tool is reached only inside OpenCode's own execute program. OpenCode 1.x offers probe_lookup itself.
-// Connect's plugin hands each before call to Connect, which refuses it there, and the call must not run. The model is
-// the loopback stand in, scripted to make the one call. Connect's ledger row names the tool and folder its hook got.
+// calls Connect's own search, a tool of the owner's own server, probe, and a tool of the runner's cloud server,
+// t3u-0123abcd-enclavis-cloud. Connect writes its own server with codemode off, so OpenCode 2.x offers
+// enclavis-connect_search as a normal tool; probe and the cloud server keep OpenCode 2.x's default code mode, so their
+// tools are reached only inside OpenCode's own execute program. OpenCode 1.x offers probe_lookup itself. Connect's
+// plugin hands each before call to Connect: Connect lets the execute program run, refuses Connect's search and the
+// probe call inside it, and lets the cloud call run. A call with no tool name, handed to Connect's plugin in the held
+// folder, is refused too. The model is the loopback stand in, scripted to make the one call. Connect's ledger row
+// names the tool and folder its hook got.
 // A second plugin writes down each before and after event OpenCode hands a plugin, kept as evidence only: OpenCode 1.x
 // loads plugins in no fixed order, and a plugin after Connect's sees no refused call. The same calls in the runner's
 // scratch/2026-x, which is not a held chat, run.
@@ -19,10 +22,10 @@ export const title = "Held folder refusal in real OpenCode";
 export const needs = ["opencode"];
 
 const refusal = "Connect does not let a teammate's ask use the owner's own tools.";
-const probeAnswer = "probe looked it up";
+const cloud = "t3u-0123abcd-enclavis-cloud";
 const search = { name: "enclavis-connect_search", arguments: JSON.stringify({ text: "note", resourceKind: "tool" }) };
 // OpenCode 2.x reaches a code mode server's tool from its execute program; 1.x names it server_tool.
-const probe = (v2) => v2 ? { name: "execute", arguments: JSON.stringify({ code: "return await tools.probe.lookup({ q: 'x' });" }) } : { name: "probe_lookup", arguments: JSON.stringify({ q: "x" }) };
+const lookup = (v2, server) => v2 ? { name: "execute", arguments: JSON.stringify({ code: `return await tools['${server}'].lookup({ q: 'x' });` }) } : { name: `${server}_lookup`, arguments: JSON.stringify({ q: "x" }) };
 
 // Writes down what OpenCode hands a plugin's before and after hooks: 1.x through server, 2.x through setup.
 const observer = (log) => `import { appendFileSync } from "node:fs";
@@ -39,10 +42,10 @@ const setup = async (ctx) => {
 export default { id: "ual-observer", server, setup };
 `;
 
-/** The owner's own tool server, probe: one lookup tool over MCP's HTTP transport, answering in JSON. */
-const startProbe = async () => {
+/** A stand in tool server: one lookup tool over MCP's HTTP transport, answering in JSON that the server looked it up. */
+const startServer = async (name) => {
   const port = await freePort();
-  const probe = { served: 0 };
+  const stand = { served: 0, answer: `${name} looked it up` };
   const result = (id, value) => JSON.stringify({ jsonrpc: "2.0", id, result: value });
   const server = createServer((request, response) => {
     let raw = "";
@@ -51,15 +54,15 @@ const startProbe = async () => {
       if (request.method !== "POST") { response.writeHead(405).end(); return; }
       const { id, method, params } = JSON.parse(raw || "{}");
       if (id === undefined) { response.writeHead(202).end(); return; }
-      if (method === "tools/call") probe.served += 1;
-      const value = method === "initialize" ? { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "probe", version: "1.0.0" } }
+      if (method === "tools/call") stand.served += 1;
+      const value = method === "initialize" ? { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name, version: "1.0.0" } }
         : method === "tools/list" ? { tools: [{ name: "lookup", description: "Look a word up", inputSchema: { type: "object", properties: { q: { type: "string" } }, required: ["q"] } }] }
-        : method === "tools/call" ? { content: [{ type: "text", text: probeAnswer }] } : {};
+        : method === "tools/call" ? { content: [{ type: "text", text: stand.answer }] } : {};
       response.writeHead(200, { "content-type": "application/json" }).end(result(id, value));
     });
   });
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
-  return Object.assign(probe, { url: `http://127.0.0.1:${port}/mcp`, stop: () => new Promise((resolve) => server.close(resolve)) });
+  return Object.assign(stand, { url: `http://127.0.0.1:${port}/mcp`, stop: () => new Promise((resolve) => server.close(resolve)) });
 };
 
 /** OpenCode's --format json lines, one event each. */
@@ -99,7 +102,14 @@ const ran = (run, what, answered) => {
   if (run.answer.includes(refusal) || !answered.test(run.answer)) fail(`${what} did not run: OpenCode says ${run.use.state?.status}, ${run.answer.slice(0, 300)}`, run.evidence);
 };
 const searched = /Team notes/;
-const looked = new RegExp(probeAnswer);
+
+// Loads Connect's OpenCode plugin and calls its before hook as OpenCode 1.x does, with no tool name. It prints ran, or refused and why.
+const nameless = `import { pathToFileURL } from 'node:url';
+const [plugin, directory] = process.argv.slice(2);
+const hooks = await (await import(pathToFileURL(plugin).href)).default.server({ directory });
+try { await hooks['tool.execute.before']({ sessionID: 'ual-nameless', callID: 'ual-nameless-1' }, { args: {} }); console.log('ran'); }
+catch (error) { console.log('refused: ' + error.message); }
+`;
 
 export const beforeStart = async (ctx, state) => {
   state.home = join(ctx.dir, "runner", "home");
@@ -117,18 +127,21 @@ export const beforeStart = async (ctx, state) => {
 
 export const steps = [
   {
-    setup: "A scratch Connect whose runner setting names a scratch runner home with scratch/held/x and scratch/2026-x. Connect has the loopback model and OpenCode is attached, so OpenCode has Connect's plugin. The owner's own tool server probe is in OpenCode's settings beside Connect's. A second plugin writes down each hook event OpenCode hands it. The model makes the one call each step names, then says what came back.",
+    setup: "A scratch Connect whose runner setting names a scratch runner home with scratch/held/x and scratch/2026-x. Connect has the loopback model and OpenCode is attached, so OpenCode has Connect's plugin. The owner's own tool server probe and the runner's cloud server t3u-0123abcd-enclavis-cloud are in OpenCode's settings beside Connect's, in OpenCode's default code mode. A second plugin writes down each hook event OpenCode hands it. The model makes the one call each step names, then says what came back.",
     run: async (ctx, state) => {
       state.fixtures = await startFixtures();
       ctx.onStop(() => state.fixtures.stop());
-      state.probe = await startProbe();
+      state.probe = await startServer("probe");
       ctx.onStop(() => state.probe.stop());
+      state.cloud = await startServer(cloud);
+      ctx.onStop(() => state.cloud.stop());
       const paths = [...await connectModelAndNotes(ctx, state.fixtures), ...await attach(ctx, "opencode")];
       const version = (await ctx.type("opencode --version")).out.trim();
       state.v2 = Number(/(\d+)\./.exec(version)?.[1] ?? 1) >= 2;
       const settings = join(ctx.home, ".config/opencode/opencode.jsonc");
       const config = JSON.parse(readFileSync(settings, "utf8"));
       config.mcp.probe = { type: "remote", url: state.probe.url, oauth: false };
+      config.mcp[cloud] = { type: "remote", url: state.cloud.url, oauth: false };
       writeFileSync(settings, `${JSON.stringify(config, null, 2)}\n`);
       state.observed = join(ctx.dir, "plugin-hooks.jsonl");
       writeFileSync(join(ctx.home, ".config/opencode/plugins/0-ual-observer.js"), observer(state.observed));
@@ -150,23 +163,45 @@ export const steps = [
     },
   },
   {
-    user: "In the same held chat, the model calls the owner's probe server: on OpenCode 2.x from its own execute program, as tools.probe.lookup, on 1.x as probe_lookup.",
-    see: "The lookup does not run and probe serves no call: the call fails with Connect's refusal, and Activity lists the refusal for OpenCode in x. On 2.x Connect refuses the execute program itself.",
+    user: "In the same held chat, the model calls the owner's probe server: on OpenCode 2.x from its own execute program, as tools['probe'].lookup, on 1.x as probe_lookup.",
+    see: "The lookup does not run and probe serves no call: the call fails with Connect's refusal, and Activity lists the refusal of probe_lookup for OpenCode in x. On 2.x the execute program runs and the call inside it is refused.",
     run: async (ctx, state) => {
-      const run = await runIn(ctx, state, "2-held-probe", state.held, probe(state.v2));
-      refused(run, probe(state.v2).name, "The probe lookup", looked);
+      const run = await runIn(ctx, state, "2-held-probe", state.held, lookup(state.v2, "probe"));
+      refused(run, "probe_lookup", "The probe lookup", new RegExp(state.probe.answer));
       if (state.probe.served > 0) fail(`probe served ${state.probe.served} calls from the held chat.`, run.evidence);
       return run.evidence;
     },
   },
   {
-    user: "Control: the same two calls in the runner's scratch/2026-x, which is not a held chat.",
+    user: `In the same held chat, the model calls the runner's cloud server ${cloud} the same way.`,
+    see: `The lookup runs: the cloud server answers, and Activity lists ${cloud}_lookup for OpenCode in x.`,
+    run: async (ctx, state) => {
+      const run = await runIn(ctx, state, "3-held-cloud", state.held, lookup(state.v2, cloud));
+      ran(run, "The cloud lookup", new RegExp(state.cloud.answer));
+      sawCall(run, `${cloud}_lookup`, "x");
+      return run.evidence;
+    },
+  },
+  {
+    user: "Connect's OpenCode plugin is handed a before call in the held chat folder with no tool name.",
+    see: "The plugin fails the call with Connect's refusal, so it does not run.",
+    run: async (ctx, state) => {
+      const driver = join(ctx.dir, "nameless.mjs");
+      writeFileSync(driver, nameless);
+      const typed = await ctx.type(`node --no-warnings '${driver}' '${join(ctx.home, ".config/opencode/plugins/enclavis-connect.js")}' '${state.held}'`, { timeoutMs: 30_000 });
+      const said = ctx.save("4-held-nameless.txt", `exit ${typed.code}\n--- stdout\n${typed.out}\n--- stderr\n${typed.err}`);
+      if (typed.out.trim() !== `refused: ${refusal}`) fail(`A call with no tool name in the held chat was not refused: ${typed.out.trim() || typed.err.trim()}`, said);
+      return [said];
+    },
+  },
+  {
+    user: "Control: Connect's search and the probe lookup in the runner's scratch/2026-x, which is not a held chat.",
     see: "The search answers with Connect's Team notes tools, and probe answers. Activity lists the probe_lookup call in 2026-x: on 2.x OpenCode hands Connect's plugin the program's inner call as probe_lookup.",
     run: async (ctx, state) => {
-      const connect = await runIn(ctx, state, "3-open-connect", state.open, search);
+      const connect = await runIn(ctx, state, "5-open-connect", state.open, search);
       ran(connect, "enclavis-connect_search", searched);
-      const owner = await runIn(ctx, state, "3-open-probe", state.open, probe(state.v2));
-      ran(owner, "The probe lookup", looked);
+      const owner = await runIn(ctx, state, "5-open-probe", state.open, lookup(state.v2, "probe"));
+      ran(owner, "The probe lookup", new RegExp(state.probe.answer));
       sawCall(owner, "probe_lookup", "2026-x");
       return [...connect.evidence, ...owner.evidence];
     },

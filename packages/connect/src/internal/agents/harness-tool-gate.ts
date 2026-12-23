@@ -92,8 +92,9 @@ interface HookEvent { readonly event: string; readonly session: string; readonly
 const eventOf = (raw: string): HookEvent | undefined => {
   let body: Record<string, unknown>;
   try { body = record(JSON.parse(raw) as unknown); } catch { return undefined; }
-  const event = said(body.hook_event_name); const tool = said(body.tool_name);
-  if (event === undefined || tool === undefined) return undefined;
+  // A call with no tool name Connect can read is kept, so a held chat can refuse it; elsewhere it is left alone.
+  const event = said(body.hook_event_name); const tool = said(body.tool_name) ?? "";
+  if (event === undefined) return undefined;
   return { event, session: said(body.session_id) ?? "none", cwd: said(body.cwd) ?? "", tool, input: record(body.tool_input), ...(said(body.tool_use_id) === undefined ? {} : { callId: said(body.tool_use_id)! }), response: body.tool_response, error: body.error, reviewOnly: body.review_only === true, ...(said(body.ask_type) === undefined ? {} : { askType: said(body.ask_type)! }), ...(Array.isArray(body.ask_paths) ? { askPaths: body.ask_paths.filter((path): path is string => typeof path === "string") } : {}) };
 };
 
@@ -109,8 +110,12 @@ const heldChat = async (cwd: string): Promise<boolean> => {
   const baseDir = cwd.length === 0 ? undefined : (await findRunner())?.baseDir;
   return baseDir !== undefined && (await real(cwd)).startsWith(`${await real(join(baseDir, "scratch", "held"))}${sep}`);
 };
-/** In a teammate's ask, only the runner's own tool servers answer. Shell, file and web calls are not this rule's. */
-const heldRefuses = async (harness: string, call: HookEvent): Promise<boolean> => kindOf(harness, call.tool, call.input) === "mcp" && !runnersOwn(call.tool) && await heldChat(call.cwd);
+/**
+ * In a teammate's ask, only the runner's own tool servers answer, and a call with no tool name is refused. Shell, file
+ * and web calls are not this rule's, nor OpenCode 2.x's execute program: OpenCode hands the hook each call inside it.
+ */
+const heldRefuses = async (harness: string, call: HookEvent): Promise<boolean> =>
+  (call.tool === "" || kindOf(harness, call.tool, call.input) === "mcp" && !runnersOwn(call.tool) && !(harness === "opencode" && call.tool === "execute")) && await heldChat(call.cwd);
 /** The refusal, with its ledger row on the call's before hook. */
 const refuseHeld = (db: DatabaseSync, harness: string, call: HookEvent): string => {
   if (call.event === "PermissionRequest") return deny(call.event, HELD_REFUSAL);
@@ -304,7 +309,7 @@ export const harnessHook = async (db: DatabaseSync, harness: string, raw: string
   const call = eventOf(raw);
   if (call === undefined) return "";
   if (await heldRefuses(harness, call)) return refuseHeld(db, harness, call);
-  if (connectsOwn(call.tool)) return "";
+  if (call.tool === "" || connectsOwn(call.tool)) return "";
   if (call.event === "PreToolUse") before(db, harness, call);
   else if (call.event === "PostToolUse") after(db, harness, call, false);
   else if (call.event === "PostToolUseFailure") after(db, harness, call, true);
