@@ -123,7 +123,7 @@ const installedRunner = async (): Promise<RunnerPlace | undefined> => {
 };
 
 /** A Connect on a named data folder reaches only the runner its runner setting names, never the one installed here. */
-const findRunner = async (): Promise<RunnerPlace | undefined> => {
+export const findRunner = async (): Promise<RunnerPlace | undefined> => {
   const named = connectEnvironment.runner();
   return named === undefined ? await installedRunner() : named ?? undefined;
 };

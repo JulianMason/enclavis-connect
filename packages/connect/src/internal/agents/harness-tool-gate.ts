@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { realpath } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ApprovalCardV1, HarnessQuestionItemV1, InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { BackgroundClock } from "../background-clock.js";
@@ -10,6 +11,7 @@ import { noteAllowedBySetting, noteDeniedInHarness } from "../persistence/approv
 import { isHeld } from "../persistence/connect-hold-store.js";
 import { phoneRemoteOn } from "../persistence/phone-action-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
+import { findRunner } from "../reach/runner-bridge.js";
 import { HARNESS_ASKS, harnessAskAllowed, setTrust } from "../trust/trust-settings.js";
 import { HARNESS_HOLD_MS } from "./approval-wait.js";
 import { trustConnectHooks } from "./adapters/codex-hook-trust.js";
@@ -97,6 +99,31 @@ const eventOf = (raw: string): HookEvent | undefined => {
 
 /** A call to Connect's own tool server is already in the ledger through Connect itself. */
 const connectsOwn = (tool: string): boolean => /^(mcp__)?enclavis[-_]connect(__|_)/.test(tool);
+/** The runner's own tool servers: its gateway and its cloud tools. OpenCode names each with a hex mark. */
+const runnersOwn = (tool: string): boolean => /^(mcp__)?(t3-code(-direct|-[0-9a-f]{16})?|(t3u-[0-9a-f]{8}-)?enclavis-cloud)(__|_)/.test(tool);
+
+const HELD_REFUSAL = "Connect does not let a teammate's ask use the owner's own tools.";
+const real = (path: string): Promise<string> => realpath(path).catch(() => resolve(path));
+/** A teammate's ask runs in the runner's scratch/held/<chat id>, and no other chat runs there. */
+const heldChat = async (cwd: string): Promise<boolean> => {
+  const baseDir = cwd.length === 0 ? undefined : (await findRunner())?.baseDir;
+  return baseDir !== undefined && (await real(cwd)).startsWith(`${await real(join(baseDir, "scratch", "held"))}${sep}`);
+};
+/** In a teammate's ask, only the runner's own tool servers answer. Shell, file and web calls are not this rule's. */
+const heldRefuses = async (harness: string, call: HookEvent): Promise<boolean> => kindOf(harness, call.tool, call.input) === "mcp" && !runnersOwn(call.tool) && await heldChat(call.cwd);
+/** The refusal, with its ledger row on the call's before hook. */
+const refuseHeld = (db: DatabaseSync, harness: string, call: HookEvent): string => {
+  if (call.event === "PermissionRequest") return deny(call.event, HELD_REFUSAL);
+  if (call.event !== "PreToolUse") return "";
+  const { identity, name, preview, folder } = identityOf(db, harness, call, call.callId ?? randomBytes(8).toString("hex"));
+  const at = new Date().toISOString();
+  if (beginInvocation(db, identity, at).status === "accepted") {
+    settleInvocation(db, { schema: "InvocationResultV1", status: "failed", invocationId: identity.invocationId, reason: "permission_denied", message: HELD_REFUSAL }, at);
+    projectionChanged(db);
+    console.log(`${name} may not use ${preview} in ${folder}: ${HELD_REFUSAL}`);
+  }
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: call.event, permissionDecision: "deny", permissionDecisionReason: HELD_REFUSAL } });
+};
 
 // A hook left behind by a harness that is not attached still names its harness, the way a pass row does.
 const attachmentOf = (db: DatabaseSync, harness: string): string =>
@@ -151,7 +178,7 @@ const after = (db: DatabaseSync, harness: string, call: HookEvent, failed: boole
 };
 
 const allow = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "allow" } } });
-const deny = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "deny", message: "Denied in Connect." } } });
+const deny = (event: string, message = "Denied in Connect."): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "deny", message } } });
 
 /* The ask names no call id. It is the newest call of this session with this input that has not yet run. */
 const waitingCall = (db: DatabaseSync, harness: string, call: HookEvent, digest: string): string | undefined =>
@@ -275,7 +302,9 @@ const questioned = async (db: DatabaseSync, harness: string, call: HookEvent, go
 export const harnessHook = async (db: DatabaseSync, harness: string, raw: string, gone: () => boolean): Promise<string> => {
   if (!Object.hasOwn(names, harness)) return "";
   const call = eventOf(raw);
-  if (call === undefined || connectsOwn(call.tool)) return "";
+  if (call === undefined) return "";
+  if (await heldRefuses(harness, call)) return refuseHeld(db, harness, call);
+  if (connectsOwn(call.tool)) return "";
   if (call.event === "PreToolUse") before(db, harness, call);
   else if (call.event === "PostToolUse") after(db, harness, call, false);
   else if (call.event === "PostToolUseFailure") after(db, harness, call, true);

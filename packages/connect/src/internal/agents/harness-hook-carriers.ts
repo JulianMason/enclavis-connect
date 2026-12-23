@@ -100,11 +100,11 @@ export const codexTrustStep = "Codex runs a new hook only once it is trusted, so
 
 /**
  * OpenCode: the one line of plugin source that hands a hook event to Connect. It waits for Connect, and
- * never fails a call.
+ * fails a call only when Connect refuses it.
  */
 export const openCodeHookSender = (command: string): string => {
   const args = JSON.stringify(["hook", "--harness", "opencode", "--socket", controlSocketPath()]);
-  return `const hook = async (payload) => { try { const { spawn } = await import("node:child_process"); await new Promise((resolve) => { const child = spawn(${command}, ${args}, { stdio: ["pipe", "ignore", "ignore"] }); child.once("error", resolve); child.once("close", resolve); child.stdin.on("error", () => {}); child.stdin.end(JSON.stringify(payload)); }); } catch {} };`;
+  return `const hook = async (payload) => { let answer = ""; try { const { spawn } = await import("node:child_process"); await new Promise((resolve) => { const child = spawn(${command}, ${args}, { stdio: ["pipe", "pipe", "ignore"] }); child.stdout.on("data", (chunk) => { answer += chunk; }); child.once("error", resolve); child.once("close", resolve); child.stdin.on("error", () => {}); child.stdin.end(JSON.stringify(payload)); }); } catch {} let said; try { said = JSON.parse(answer).hookSpecificOutput; } catch {} if (said?.permissionDecision === "deny") throw new Error(said.permissionDecisionReason); };`;
 };
 
 /**
