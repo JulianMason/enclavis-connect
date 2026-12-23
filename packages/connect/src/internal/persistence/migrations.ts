@@ -65,6 +65,7 @@ import { migrationV142 } from "./migration-v142-brain-sources.js";
 import { migrationV143 } from "./migration-v143-memory-reflected.js";
 import { migrationV144 } from "./migration-v144-device-linked.js";
 import { migrationV145 } from "./migration-v145-brain-turns.js";
+import { migrationV146 } from "./migration-v146-brain-source-ops.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -183,6 +184,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV143,
   migrationV144,
   migrationV145,
+  migrationV146,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

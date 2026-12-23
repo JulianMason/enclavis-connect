@@ -1,11 +1,13 @@
 /*
  * Brain learns from connected services. A source is one account the Enclavis team cloud offered, such as
  * a Gmail or a Calendar. Its items, sent by the cloud or read by Connect's own fetcher, join Brain's
- * queue once each by connectionId:itemId, as Personal (no project), so they never leave this Mac.
+ * queue once each by connectionId:itemId, as Personal (no project). Like all of Brain, they sync to the
+ * cloud while Sync Brain with Enclavis is on (brain-sync.ts).
  */
 import type { DatabaseSync } from "node:sqlite";
 import type { MemoryChangeV1, MemorySourceV1 } from "../../contracts/memory-types.js";
 import { forgottenEvidence, remainingEvidence, retiredEvidence } from "../agents/memory-quality.js";
+import { turnIdOf } from "../agents/memory-turns.js";
 import { redactSecrets } from "../agents/memory-redact.js";
 import { memorySpentToday } from "../agents/memory-runner.js";
 import { cloudConnectionOf } from "../credentials/cloud-lease.js";
@@ -43,7 +45,7 @@ export const keepServiceItems = (database: DatabaseSync, items: readonly Service
   const linked = new Set(offeredRows(database).map((row) => cloudConnectionOf(row.accountLabel)!));
   const since = memoryLearningSince(database, servicesAgentId) ?? "";
   const excluded = forgottenEvidence(database, null, true), retired = retiredEvidence(database, null, true);
-  const mark = database.prepare("INSERT INTO brain_source_items (item_key, connection_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING");
+  const mark = database.prepare("INSERT INTO brain_source_items (item_key, connection_id, at, service, turn_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
   const kept = database.prepare("SELECT count(*) AS count FROM brain_source_items WHERE connection_id = ?");
   const accepted: string[] = [], refused: { itemKey: string; code: string }[] = [];
   for (const item of items) {
@@ -51,12 +53,14 @@ export const keepServiceItems = (database: DatabaseSync, items: readonly Service
     if (code !== undefined) { refused.push({ itemKey, code }); continue; }
     accepted.push(itemKey);
     const before = (kept.get(item.connectionId) as { count: number }).count;
-    if (Number(mark.run(itemKey, item.connectionId, new Date().toISOString()).changes) === 0) continue;
     const at = new Date(item.at).toISOString();
     const said = redactSecrets(`[${item.kind} from ${item.service}] ${item.title}\n\n${item.text}\n\n${item.link}`);
     const left = at > since ? remainingEvidence(said, "", (line) => excluded(line, true) || retired(line, at)) : undefined;
     // ponytail: ten items to a queue session, so one observer call reads at most ten; group by thread if notes need it.
-    if (left !== undefined) keepMemoryTurn(database, { sessionHash: sha256(`${servicesAgentId}:${item.connectionId}:${Math.floor(before / 10)}`), agentId: servicesAgentId, project: null, at, humanDigest: sha256(`${itemKey}:${left.user}`), userText: left.user, assistantText: "" });
+    const sessionHash = sha256(`${servicesAgentId}:${item.connectionId}:${Math.floor(before / 10)}`);
+    // The turn Brain will keep for this item, so brain.changes can name the item it came from.
+    if (Number(mark.run(itemKey, item.connectionId, new Date().toISOString(), item.service, left === undefined ? null : turnIdOf(sessionHash, at, left.user, "")).changes) === 0) continue;
+    if (left !== undefined) keepMemoryTurn(database, { sessionHash, agentId: servicesAgentId, project: null, at, humanDigest: sha256(`${itemKey}:${left.user}`), userText: left.user, assistantText: "" });
   }
   return { accepted, refused };
 };

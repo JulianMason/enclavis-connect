@@ -24,6 +24,7 @@ import { keyUsesColumns, keyUsesTriggers } from "./migration-v141-key-uses.js";
 import { brainSourceItemsColumns, brainSourceItemsKept, brainSourcesColumns } from "./migration-v142-brain-sources.js";
 import { memoryReflectedColumns } from "./migration-v143-memory-reflected.js";
 import { keptTurnTriggers, memoryChangesV145Columns, memoryItemsRemovedV145, memoryItemsSyncColumns, memoryItemsSyncedIndex, memoryKeptTurnsColumns } from "./migration-v145-brain-turns.js";
+import { brainSourceItemsTurnIndex, brainSourceItemsV146Columns, memoryChangesV146Columns } from "./migration-v146-brain-source-ops.js";
 import { projectChoicesColumns, projectScopesColumns, projectsColumns } from "./migration-v116-projects.js";
 import { builtToolVersionsColumnsV117, npmPackagesColumns } from "./migration-v117-tool-packages.js";
 import { agentFeedbackColumns, approvalAnswersV119Columns, pairedDevicesV119Columns, projectScopesV119Columns, setOwnerKeysColumns, skillLibraryEventsColumns, toolInputRulesColumns, toolkitAgentApprovalsColumns } from "./migration-v119-governance.js";
@@ -663,7 +664,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v133Expectation,
   // v134 rebuilds approval_answers with the same columns, so only the version moves.
   { ...v133Expectation, version: 134 },
-  ...[135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145].map((version) => ({ ...v133Expectation, version,
+  ...[135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146].map((version) => ({ ...v133Expectation, version,
     triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : []), ...(version >= 140 ? memoryChangeTriggers.map((trigger) => version >= 145 && trigger.name === memoryItemsRemovedV145.name ? memoryItemsRemovedV145 : trigger) : []), ...(version >= 141 ? keyUsesTriggers : []), ...(version >= 142 ? [brainSourceItemsKept] : []), ...(version >= 145 ? keptTurnTriggers : [])], tables: [
     ...v133Expectation.tables.map((table) => version >= 139 && table.name === "memory_state" ? { name: table.name, columns: [...table.columns, "chosen_observer", "chosen_reflector"] } : version >= 144 && table.name === "paired_devices" ? { name: table.name, columns: [...table.columns, "linked_at"] } : version >= 145 && table.name === "memory_items" ? { name: table.name, columns: [...table.columns, ...memoryItemsSyncColumns] } : table),
     { name: "project_claims", columns: ["project_id", "grant_key", "attachment", "run_id", "task", "files", "expires_at"] },
@@ -672,16 +673,16 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "private_boxes", columns: ["address", "proof", "installation", "project_id", "folder", "grant_key", "agent", "attachment", "generation", "toolkit", "expires"] },
       { name: "private_messages", columns: ["sender", "request_id", "recipient", "digest", "message", "sent"] },
     ]),
-    ...(version < 140 ? [] : [{ name: "memory_changes", columns: version >= 145 ? [...memoryChangesV145Columns] : [...memoryChangesColumns] }, { name: "brain_observed", columns: [...brainObservedColumns] }]),
+    ...(version < 140 ? [] : [{ name: "memory_changes", columns: version >= 146 ? [...memoryChangesV146Columns] : version >= 145 ? [...memoryChangesV145Columns] : [...memoryChangesColumns] }, { name: "brain_observed", columns: [...brainObservedColumns] }]),
     ...(version < 141 ? [] : [{ name: "key_uses", columns: [...keyUsesColumns] }]),
-    ...(version < 142 ? [] : [{ name: "brain_sources", columns: [...brainSourcesColumns] }, { name: "brain_source_items", columns: [...brainSourceItemsColumns] }]),
+    ...(version < 142 ? [] : [{ name: "brain_sources", columns: [...brainSourcesColumns] }, { name: "brain_source_items", columns: version >= 146 ? [...brainSourceItemsV146Columns] : [...brainSourceItemsColumns] }]),
     ...(version < 143 ? [] : [{ name: "memory_reflected", columns: [...memoryReflectedColumns] }]),
     ...(version < 145 ? [] : [{ name: "memory_kept_turns", columns: [...memoryKeptTurnsColumns] }]),
     ...(version < 137 ? [] : [
       { name: "shared_sources", columns: ["conversation", "project", "folder", "agent", "session"] },
       { name: "shared_events", columns: ["conversation", "sequence", "agent", "digest"] },
     ]),
-  ], indexes: [...v133Expectation.indexes, { name: "project_inbox", table: "project_handoffs", columns: ["project_id", "recipient", "seq"], unique: false, where: undefined }, ...(version >= 145 ? [memoryItemsSyncedIndex] : [])] })),
+  ], indexes: [...v133Expectation.indexes, { name: "project_inbox", table: "project_handoffs", columns: ["project_id", "recipient", "seq"], unique: false, where: undefined }, ...(version >= 145 ? [memoryItemsSyncedIndex] : []), ...(version >= 146 ? [brainSourceItemsTurnIndex] : [])] })),
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

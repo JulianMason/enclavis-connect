@@ -5,7 +5,7 @@
  * The cloud's own copy of these tools is the fallback for when no computer is on. No model call happens here.
  */
 import type { CloudOffer } from "../credentials/cloud-lease.js";
-import { cloudAddressRefusal, cloudHeaders } from "../credentials/cloud-lease.js";
+import { cloudAddressRefusal, cloudHeaders, cloudService } from "../credentials/cloud-lease.js";
 import type { ProtocolAdapterInvocationResultV1 } from "../../connections/hosted-provider-effect.js";
 import type { McpToolDescriptor } from "../upstream/mcp-client.js";
 import { mayCarryCredential, OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
@@ -57,6 +57,13 @@ const recipeOf = (value: string | undefined, operationKey: string): Recipe | und
   } catch { return undefined; }
 };
 export const isGoogleToolRecipe = (value: string | undefined): boolean => { try { return (JSON.parse(value ?? "null") as { schema?: unknown } | null)?.schema === "EnclavisGoogleToolRecipeV1"; } catch { return false; } };
+/** The item a read-one-item tool opened, by id only. Searches, lists and writes open none. */
+const opens: Readonly<Record<string, string>> = { mail_read: "threadId", drive_read: "fileId" };
+export const openedSource = (operationKey: string, deliveryRecipe: string | undefined, input: Input): { connectionId: string; service: string; itemId: string } | undefined => {
+  const recipe = opens[operationKey] === undefined ? undefined : recipeOf(deliveryRecipe, operationKey);
+  const service = recipe === undefined ? undefined : cloudService(recipe.cloud), itemId = input[opens[operationKey] ?? ""];
+  return recipe === undefined || service === undefined || typeof itemId !== "string" ? undefined : { connectionId: recipe.cloud, service, itemId };
+};
 
 class Stop extends Error { constructor(readonly outcome: "refused" | "unreachable" | "uncertain", message: string) { super(message); } }
 

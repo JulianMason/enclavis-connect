@@ -48,6 +48,10 @@ export const sha256 = (text: string): string => createHash("sha256").update(text
 export const syncDevice = (database: DatabaseSync): string =>
   // SAFETY: the one row of connect_installation.
   sha256((database.prepare("SELECT installation_identity FROM connect_installation WHERE singleton = 1").get() as { installation_identity: string }).installation_identity).slice(0, 16);
+/** A connected service item an agent opened, kept in the change log as brain.changes' source op: ids only, never text. */
+export const noteSourceOpened = (db: DatabaseSync, source: { readonly connectionId: string; readonly service: string; readonly itemId: string } | undefined): void => {
+  if (source !== undefined) db.prepare("INSERT INTO memory_changes (source_json) VALUES (?)").run(JSON.stringify({ ...source, at: new Date().toISOString(), how: "opened" }));
+};
 /** Cents Brain's own calls billed as money cost since this ISO time, as priced or reported. A plan's calls are not money spent. */
 export const memorySpentSince = (db: DatabaseSync, since: string): number => {
   // SAFETY: one aggregate row.

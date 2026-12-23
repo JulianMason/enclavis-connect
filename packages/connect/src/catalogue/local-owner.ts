@@ -31,6 +31,8 @@ import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, approvalLifetimeMs, beginInvocation,
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readCallCredential, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { noteKeyUse } from "../internal/credentials/key-uses.js";
+import { noteSourceOpened } from "../internal/persistence/memory-store.js";
+import { openedSource } from "../internal/protocols/google-tools.js";
 import { recipeTarget } from "../internal/credentials/cloud-lease.js";
 import { isClientCredentialsAccountLabel, isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
@@ -493,6 +495,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
         const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
         if (secret !== undefined) noteKeyUse(database, invocationId, connection, offered.operationKey, answer.outcome);
+        if (answer.outcome === "answered") noteSourceOpened(database, openedSource(offered.operationKey, offered.deliveryRecipe, contractInput));
         // The source said its tools changed, so they are read again now rather than at the next periodic check.
         if (answer.outcome === "answered" && answer.toolsChanged === true) void checkOnce(connection);
         if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);

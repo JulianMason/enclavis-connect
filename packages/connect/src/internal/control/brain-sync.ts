@@ -8,7 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { currentMemoryProject, projectNameOf, registeredMemoryFolder, registeredMemoryKey } from "../agents/memory-project.js";
 import { forgottenEvidence, noteHash, remainingEvidence, retiredEvidence } from "../agents/memory-quality.js";
 import { redactSecrets } from "../agents/memory-redact.js";
-import { keepMemoryTurn, memoryLearningSince, sha256, syncDevice } from "../persistence/memory-store.js";
+import { keepMemoryTurn, memoryLearningSince, servicesAgentId, sha256, syncDevice } from "../persistence/memory-store.js";
 import { projectContaining } from "../persistence/project-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
@@ -19,7 +19,7 @@ import { citedTurns } from "../agents/memory-turns.js";
 
 type Input = Readonly<Record<string, unknown>>;
 type Row = { seq: number; item_id: number | null; turn_id: string | null; made_by: string | null; id: number | null; text: string; topic: string; priority: string; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; sources_json: string; origin: string; state: string; sync_item_id: string | null; gone_sync_id: string | null;
-  kept: string | null; session_hash: string; agent_id: string; turn_project: string | null; at: string; user_text: string; assistant_text: string; session_mode: string | null };
+  kept: string | null; session_hash: string; agent_id: string; turn_project: string | null; at: string; user_text: string; assistant_text: string; session_mode: string | null; source_json: string | null; turn_source: string | null };
 
 const paAgentId = "enclavis-pa";
 const answer = (status: number, value: unknown): CommandResponse => ({ status, body: JSON.stringify(value) });
@@ -52,7 +52,8 @@ const changes = (database: DatabaseSync, input: Input): CommandResponse => {
   }
   // SAFETY: the change rows with their item's or kept turn's named columns, null where it is gone.
   const rows = database.prepare(`SELECT c.seq, c.item_id, c.turn_id, c.origin AS made_by, c.sync_item_id AS gone_sync_id, i.id, i.text, i.topic, i.priority, i.project, i.happened_at, i.learned_at, i.agent_ids_json, i.sources_json, i.origin, i.state, i.sync_item_id,
-    t.turn_id AS kept, t.session_hash, t.agent_id, t.project AS turn_project, t.at, t.user_text, t.assistant_text, s.mode AS session_mode
+    t.turn_id AS kept, t.session_hash, t.agent_id, t.project AS turn_project, t.at, t.user_text, t.assistant_text, s.mode AS session_mode, c.source_json,
+    (SELECT json_object('connectionId', b.connection_id, 'service', b.service, 'itemId', substr(b.item_key, length(b.connection_id) + 2)) FROM brain_source_items b WHERE b.turn_id = c.turn_id AND b.service IS NOT NULL LIMIT 1) AS turn_source
     FROM memory_changes c LEFT JOIN memory_items i ON i.id = c.item_id LEFT JOIN memory_kept_turns t ON t.turn_id = c.turn_id LEFT JOIN memory_sessions s ON s.session_hash = t.session_hash
     WHERE c.seq > ? ORDER BY c.seq LIMIT ?`).all(start, limit as number) as Row[];
   // The strictest mode of the agents behind a change: private, then learn only, then on.
@@ -63,10 +64,12 @@ const changes = (database: DatabaseSync, input: Input): CommandResponse => {
   const listed = rows.flatMap((row) => {
     // A change the cloud sent with brain.apply goes no further.
     if (row.made_by !== null) return [];
+    if (row.source_json !== null) return [{ seq: row.seq, op: "source", origin, ...JSON.parse(row.source_json) as object }];
     if (row.turn_id !== null) {
       if (row.kept === null) return [{ seq: row.seq, op: "turn_forget", origin, turnId: row.turn_id }];
       return [{ seq: row.seq, op: "turn", origin, mode: strictest([mode(row.agent_id), row.session_mode]), turnId: row.kept, sessionId: row.session_hash, agentId: row.agent_id, at: row.at,
-        project: row.turn_project, ...folderOf(row.turn_project), user: redactSecrets(row.user_text), assistant: redactSecrets(row.assistant_text) }];
+        project: row.turn_project, ...folderOf(row.turn_project), user: redactSecrets(row.user_text), assistant: redactSecrets(row.assistant_text),
+        ...(row.agent_id === servicesAgentId && row.turn_source !== null ? { source: JSON.parse(row.turn_source) as object } : {}) }];
     }
     if (row.item_id === null) return [{ seq: row.seq, op: "forget_all", origin }];
     if (row.id === null || row.state !== "active") return [{ seq: row.seq, op: "forget", origin, itemId: itemId(row) }];

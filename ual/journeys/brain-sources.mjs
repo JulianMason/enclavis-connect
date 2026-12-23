@@ -97,7 +97,7 @@ const google = (state) => (url, request, leased) => {
 };
 
 /** Brain's learning step as a scripted model: each "Note:" sentence becomes one Personal note at its item's minute. */
-const notes = (sent) => {
+export const notes = (sent) => {
   const system = words(sent.messages?.[0]?.content), prompt = words(sent.messages?.at(-1)?.content);
   if (system.startsWith("Identify semantic repeats")) return "<observations></observations>";
   if (!prompt.endsWith("Write the new notes.")) return undefined;
