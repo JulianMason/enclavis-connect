@@ -48,8 +48,8 @@ export interface LoginsSourceV1 {
 
 /** The pinned Deadbolt program for each platform, so a page can tell the Logins connection from its source. */
 export const DEADBOLT_BINARY_SHA256S = {
-  "darwin-arm64": "b2ca2a87752423622d6aa5b120fe0f3da5b4d0893589d3a5c9ea45c2b1d66a47",
-  "darwin-x64": "52f0b702e41e2937eced38366f177ecdc34173ba2c66d8adfcedb2b25a41e9ba",
-  "linux-x64": "0d87e9ed523e97c1d3b6a9153376ca63878ca2b31c75e8be5e5ee31a5d775b75",
-  "linux-arm64": "b1a7afae447872be4ead52391f5fb1d515d9e1051f11acb536c57e03dc9f359a",
+  "darwin-arm64": "2cf3ba7273d526177f789ea016d63462f9ccdbaa0b4c21b7a913873a47c46b1e",
+  "darwin-x64": "8aa21e634e43a44e8a4fe3a044d44793f9d932031cddb7197367e1fbee8f88bb",
+  "linux-x64": "5ee62a011beb75708c9a04ef999d0bb41b6b5d13e41661494dfd709e8bae7f1e",
+  "linux-arm64": "c50caf9bec80a73033770636bbc577d4438cfd6f6865bece5c3742cc92a2f5a3",
 } as const;
