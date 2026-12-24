@@ -269,7 +269,7 @@ export const steps = [
   },
   {
     user: "The member linked this Mac after the cloud kept their Brain, so the cloud moves their items in once with brain.import: one for Beta, one for Alpha, one Personal and one for a folder that is no project here. Then it sends the same set again.",
-    see: "The first import takes 3 and refuses the unknown folder. From its cursor the cloud gets the Beta, Alpha and Personal items back as upserts from enclavis-pa. The second import takes none, counts 3 duplicates, and leaves no new changes.",
+    see: "The first import takes 3 and refuses the unknown folder. Brain keeps the Beta, Alpha and Personal items as enclavis-pa's in their own projects, with origin cloud. From its cursor the cloud gets 3 logged changes and none of them back. The second import takes none, counts 3 duplicates, and leaves no new changes.",
     run: async (ctx, state) => {
       const at = new Date(Date.now() - 86_400_000).toISOString();
       const items = [
@@ -280,11 +280,14 @@ export const steps = [
       ];
       const first = await cloud(ctx, state, "import-1", "brain.import", "commit", { items });
       if (first.status !== 200 || first.body.schema !== "BrainImportedV1" || first.body.imported !== 3 || first.body.duplicates !== 0 || JSON.stringify(first.body.refused) !== JSON.stringify([{ index: 3, code: "unknown_project" }])) fail("The first import did not take 3 and refuse the unknown folder.", first.path);
+      const kept = readDb(ctx, "SELECT text, project, agent_ids_json, sync_origin FROM memory_items WHERE state = 'active' AND text IN (?, ?, ?, ?) ORDER BY text", ...items.map((each) => each.text));
+      const keptPath = ctx.save("import-kept.json", JSON.stringify(kept, null, 2));
+      const projectOf = (index) => kept.find((each) => each.text === items[index].text)?.project;
+      if (kept.length !== 3 || !kept.every((each) => each.agent_ids_json === JSON.stringify(["enclavis-pa"]) && each.sync_origin === "cloud")) fail("Brain did not keep the Beta, Alpha and Personal items as the PA's with origin cloud.", keptPath);
+      if (projectOf(0) !== state.beta.key || projectOf(1) !== state.alpha.key || projectOf(2) !== null) fail("An import landed in another project.", keptPath);
+      // brain.import keeps the cloud's origin (2a70e62f4), so the changes are logged but never sent back.
       const after = await changes(ctx, state, "import-changes", state.cursor);
-      const upserts = after.body.changes.filter((each) => each.op === "upsert").map((each) => each.item);
-      const texts = upserts.map((each) => each.text).sort();
-      if (after.body.changes.length !== 3 || texts.join("|") !== [items[0].text, items[1].text, items[2].text].sort().join("|") || !upserts.every((each) => each.agents.join() === "enclavis-pa")) fail("brain.changes did not return the imported Beta, Alpha and Personal items as upserts.", after.path);
-      if (upserts.find((each) => each.text === items[0].text)?.projectFolder !== state.beta.folder) fail("The Beta import landed in another project.", after.path);
+      if (after.status !== 200 || after.body.changes.length !== 0 || Number(after.body.cursor) !== Number(state.cursor) + 3) fail("brain.changes sent the imported items back, or did not log their 3 changes.", after.path);
       const shown = (await brain(ctx, "import-brain")).view.items.filter((each) => items.some((item) => item.text === each.text));
       const shownPath = ctx.save("import-on-brain-page.json", JSON.stringify(shown, null, 2));
       if (shown.length !== 3) fail("Brain's page does not show the 3 imported items.", shownPath);
@@ -295,7 +298,7 @@ export const steps = [
       const count = (await brain(ctx, "import-brain-again")).view.items.filter((each) => items.some((item) => item.text === each.text)).length;
       if (count !== 3) fail(`Brain holds ${count} copies of the 3 imported items.`, shownPath);
       state.cursor = none.body.cursor;
-      return [first.path, after.path, shownPath, second.path, none.path];
+      return [first.path, keptPath, after.path, shownPath, second.path, none.path];
     },
   },
   {
