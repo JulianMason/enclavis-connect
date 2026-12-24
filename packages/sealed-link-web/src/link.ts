@@ -45,7 +45,8 @@ export interface Pipe {
   close(): void;
 }
 
-export const dial = (url: string, route: string, waitMs = 15_000): Promise<Pipe> => new Promise((resolve, reject) => {
+/** Waits past the relay's 20 s wait for the Mac to accept, so the relay, not the page, decides a slow Mac is gone. */
+export const dial = (url: string, route: string, waitMs = 25_000): Promise<Pipe> => new Promise((resolve, reject) => {
   if (!relayAllowed(url)) { reject(new Error("The relay address must start with wss://.")); return; }
   const socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";

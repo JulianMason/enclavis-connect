@@ -22,7 +22,7 @@ const web = await import(join(repo, "packages/sealed-link-web/dist/index.js"));
 const noticeWithinMs = 75_000;
 
 /** A scratch CA and a certificate for 127.0.0.1 it signs, so Connect's own TLS check passes against the forwarder. */
-const certificates = (folder) => {
+export const certificates = (folder) => {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const openssl = (...args) => execFileSync("/usr/bin/openssl", args, { cwd: folder, stdio: "ignore" });
   writeFileSync(join(folder, "ca.cnf"), "[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n");
@@ -65,10 +65,10 @@ const forwarder = async (port, relayPort, { key, cert }) => {
 };
 
 /** The relay's own log: who listens on which route, from its JSON lines. */
-const relayEvents = (log) => { try { return readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return {}; } }); } catch { return []; } };
-const until = async (test, withinMs) => { const end = Date.now() + withinMs; while (Date.now() < end) { const found = test(); if (found) return found; await pause(250); } return undefined; };
+export const relayEvents = (log) => { try { return readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return {}; } }); } catch { return []; } };
+export const until = async (test, withinMs) => { const end = Date.now() + withinMs; while (Date.now() < end) { const found = test(); if (found) return found; await pause(250); } return undefined; };
 /** One dial on the Mac's route, the way a paired device opens a link: connected, or the relay's close code. */
-const dialOnce = async (state) => {
+export const dialOnce = async (state) => {
   const started = Date.now();
   try { const pipe = await web.dial(state.relayUrl, state.invite.route); pipe.close(); return { connected: true, ms: Date.now() - started }; }
   catch (error) { return { connected: false, code: error.code, message: error.message, ms: Date.now() - started }; }

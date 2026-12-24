@@ -572,9 +572,9 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
 
   const answerLink = async (url: string, channel: string): Promise<void> => {
     let opened: Awaited<ReturnType<typeof openRelay>>;
-    try { opened = await openRelay(url, { type: "accept", channel }, "connected"); } catch { return; }
-    const { socket } = opened;
-    const messages = inbox(socket);
+    const failed = (stage: string, error: unknown): void => log({ event: "reach_answer_failed", stage, reason: String(error instanceof Error ? error.message : error).slice(0, 200) });
+    try { opened = await openRelay(url, { type: "accept", channel }, "connected"); } catch (error) { failed("open", error); return; }
+    const { socket } = opened, messages = inbox(socket);
     try {
       const { route, link } = await keys();
       const handshake = new Handshake("IK", false, link, Buffer.from(`${LINK_PROLOGUE} ${route}`));
@@ -599,7 +599,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         return;
       }
       serve(socket, device, finished, early);
-    } catch { messages.stop(); socket.terminate(); }
+    } catch (error) { failed("handshake", error); messages.stop(); socket.terminate(); }
   };
 
   const startListening = async (): Promise<void> => {

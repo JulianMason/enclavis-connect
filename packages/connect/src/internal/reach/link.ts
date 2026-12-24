@@ -6,7 +6,7 @@ import { createPrivateKey, createPublicKey, hkdfSync, type KeyObject, randomInt,
 import WebSocket, { type RawData } from "ws";
 import type { CipherState } from "./noise.js";
 import { NoiseFailure } from "./noise.js";
-import { RELAY_MAXIMUM_FRAME, routeClaimSigned, routeOf } from "./relay.js";
+import { RELAY_DIAL_WAIT_MS, RELAY_MAXIMUM_FRAME, routeClaimSigned, routeOf } from "./relay.js";
 export { routeOf } from "./relay.js";
 
 export const LINK_PROLOGUE = "enclavis-connect-link-v1";
@@ -52,8 +52,8 @@ export const phoneMatchingCode = (handshakeHash: Buffer): string => String(deriv
 
 export class RelayRefused extends Error { constructor(readonly code: number) { super(`The relay closed the link (${code}).`); } }
 
-/** Opens a relay socket, says what it is for, signs the relay's challenge when it claims a route, and waits for the answer. */
-export const openRelay = async (url: string, first: Record<string, string>, expect: "listening" | "connected", waitMs = 15_000, claim?: KeyObject): Promise<{ readonly socket: WebSocket; readonly answer: Record<string, unknown> }> => {
+/** Opens a relay socket, says what it is for, signs the relay's challenge when it claims a route, and waits for the answer. A dial outwaits the relay's own wait for the Mac. */
+export const openRelay = async (url: string, first: Record<string, string>, expect: "listening" | "connected", waitMs = first.type === "dial" ? RELAY_DIAL_WAIT_MS + 5_000 : 15_000, claim?: KeyObject): Promise<{ readonly socket: WebSocket; readonly answer: Record<string, unknown> }> => {
   if (!url.startsWith("wss://")) throw new Error("The relay address must start with wss://.");
   const socket = new WebSocket(url, { maxPayload: RELAY_MAXIMUM_FRAME, perMessageDeflate: false, handshakeTimeout: waitMs });
   return await new Promise((resolve, reject) => {

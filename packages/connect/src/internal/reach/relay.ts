@@ -9,6 +9,7 @@ import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { createServer as createPlainServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
+import { createExpiringMap } from "../expiring-map.js";
 
 export interface RelayOptions {
   /** The address the relay listens on. Loopback unless the person running it names another. */
@@ -32,6 +33,8 @@ const maximumSockets = 2048;
 const linksPerRoute = 64;
 const waitingPerRoute = 16;
 const answerWithinMs = 10_000;
+/** How long a dial waits for the listener to accept. A busy Mac took up to 9 s, so a dialer waits longer than this. */
+export const RELAY_DIAL_WAIT_MS = 20_000;
 const pingEveryMs = 15_000;
 
 export const routeOf = (publicKey: string): string => createHash("sha256").update(publicKey).digest("base64url");
@@ -60,6 +63,8 @@ export const startRelay = async ({ host = "127.0.0.1", port, cert, key, log = (l
   const sockets = new WebSocketServer({ server, maxPayload: RELAY_MAXIMUM_FRAME, perMessageDeflate: false });
   const listeners = new Map<string, WebSocket>();
   const dials = new Map<string, { readonly dialer: WebSocket; readonly route: string; readonly timer: NodeJS.Timeout }>();
+  // Dials that ended unanswered, kept a short while so an accept that comes too late can say whose it was.
+  const ended = createExpiringMap<{ readonly route: string; readonly at: number }>(60_000, 1024);
   const short = (route: string): string => route.slice(0, 6);
   // Each route's links share one byte bucket, so many links on one route cannot outrun one link's rate.
   const routes = new Map<string, { links: number; waiting: number; readonly bucket: { level: number; at: number } }>();
@@ -136,15 +141,16 @@ export const startRelay = async ({ host = "127.0.0.1", port, cert, key, log = (l
         if (state.waiting >= waitingPerRoute || state.links + state.waiting >= linksPerRoute) { log({ event: "dial_bounded", route: short(route) }); socket.close(RELAY_BOUND, "busy"); return; }
         state.waiting += 1;
         const channel = randomBytes(16).toString("base64url");
-        dials.set(channel, { dialer: socket, route, timer: setTimeout(() => { if (dials.delete(channel)) { state.waiting -= 1; settle(route); } socket.close(RELAY_TIMEOUT, "timeout"); }, answerWithinMs) });
-        socket.once("close", () => { const dial = dials.get(channel); if (dial !== undefined) { clearTimeout(dial.timer); dials.delete(channel); state.waiting -= 1; settle(route); } });
+        const at = Date.now();
+        dials.set(channel, { dialer: socket, route, timer: setTimeout(() => { if (dials.delete(channel)) { state.waiting -= 1; settle(route); ended.set(channel, { route, at }); } log({ event: "dial_timeout", route: short(route), waitMs: RELAY_DIAL_WAIT_MS }); socket.close(RELAY_TIMEOUT, "timeout"); }, RELAY_DIAL_WAIT_MS) });
+        socket.once("close", () => { const dial = dials.get(channel); if (dial !== undefined) { clearTimeout(dial.timer); dials.delete(channel); state.waiting -= 1; settle(route); ended.set(channel, { route, at }); } });
         listener.send(JSON.stringify({ type: "call", channel }));
         log({ event: "dial", route: short(route) });
         return;
       }
       if (asked.type === "accept" && typeof asked.channel === "string") {
         const dial = dials.get(asked.channel);
-        if (dial === undefined) { socket.close(RELAY_TIMEOUT, "gone"); return; }
+        if (dial === undefined) { const late = ended.get(asked.channel); log({ event: "accept_late", ...(late && { route: short(late.route), waitMs: Date.now() - late.at }) }); socket.close(RELAY_TIMEOUT, "gone"); return; }
         clearTimeout(dial.timer);
         dials.delete(asked.channel);
         routeState(dial.route).waiting -= 1;
