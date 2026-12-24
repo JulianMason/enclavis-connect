@@ -74,9 +74,9 @@ const FoundShelf = ({ onAdd }: { onAdd: (option: Option) => void }) => {
 };
 
 const delegationLine = (item: ModelDelegationV1): string =>
-  `${item.models === null ? "Any model" : item.models.join(", ")}, ends ${endsIn(item.expiresAt)}, ${item.calls === 0 ? "not used yet" : `${plural(item.calls, "call")}, last used ${ago(item.lastUsedAt ?? item.createdAt)}`}`;
+  `${item.models === null ? "Any model" : item.models.join(", ")}, ${item.expiresAt === null ? "until you revoke it" : `ends ${endsIn(item.expiresAt)}`}, ${item.calls === 0 ? "not used yet" : `${plural(item.calls, "call")}, last used ${ago(item.lastUsedAt ?? item.createdAt)}`}`;
 
-/** Programs you let use your models for a while, and nothing else. Hidden while there are none. */
+/** Programs you let use your models for a while or until you revoke it, and nothing else. Hidden while there are none. */
 const DelegationsShelf = () => {
   const holds = useHolds();
   const [read, setRead] = useState<ModelDelegationsV1>();

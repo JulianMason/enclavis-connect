@@ -5,7 +5,7 @@ import { requestControl } from "../control/control-client.js";
 import { said } from "./headless-command.js";
 import { askWindow, type WindowSaysV1 } from "./window-ask.js";
 
-const USAGE = "Usage: enclavis-connect delegate <label> --to-file <path> [--hours <n>] [--models <a,b>] [--confirm] | delegate list [--json] | delegate revoke <label>";
+const USAGE = "Usage: enclavis-connect delegate <label> --to-file <path> [--hours <n> | --no-end] [--models <a,b>] [--confirm] | delegate list [--json] | delegate revoke <label>";
 const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
 const POSIX = process.platform !== "win32";
 type Issued = { readonly token: string; readonly delegation: ModelDelegationV1 };
@@ -44,14 +44,14 @@ const keepIn = (path: string, token: string): void => {
 };
 
 const flag = (args: readonly string[], name: string): string | undefined => { const at = args.indexOf(name); return at < 0 ? undefined : args[at + 1]; };
-const ends = (iso: string): string => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const ends = (iso: string | null): string => iso === null ? "you revoke it" : new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const modelsOf = (delegation: ModelDelegationV1): string => delegation.models === null ? "any model" : delegation.models.join(", ");
 
 const list = async (json: boolean): Promise<number> => {
   const read = await requestControl("tokens.read", "query", { agentId: "delegation" }) as ModelDelegationsV1;
   if (json) { process.stdout.write(`${JSON.stringify(read.delegations, null, 2)}\n`); return 0; }
   if (read.delegations.length === 0) { process.stdout.write("No live delegations.\n"); return 0; }
-  process.stdout.write(read.delegations.map((one) => `${one.label}: ${modelsOf(one)}, ends ${ends(one.expiresAt)}, ${one.calls} ${one.calls === 1 ? "call" : "calls"}\n`).join(""));
+  process.stdout.write(read.delegations.map((one) => `${one.label}: ${modelsOf(one)}, ${one.expiresAt === null ? "until you revoke it" : `ends ${ends(one.expiresAt)}`}, ${one.calls} ${one.calls === 1 ? "call" : "calls"}\n`).join(""));
   return 0;
 };
 
@@ -63,7 +63,7 @@ const revoke = async (label: string): Promise<number> => {
 };
 
 /*
- * enclavis-connect delegate: lets another program use this Connect's models for a while, and nothing else.
+ * enclavis-connect delegate: lets another program use this Connect's models for a while, or until revoked with --no-end, and nothing else.
  * Where Connect has a window, one Approve there gives it; on a headless Connect, --confirm does.
  * The credential is written only to the file, never shown.
  */
@@ -76,9 +76,10 @@ export const runDelegateCommand = async (args: readonly string[]): Promise<numbe
     const file = flag(rest, "--to-file");
     const hours = flag(rest, "--hours");
     const models = flag(rest, "--models")?.split(",").map((model) => model.trim()).filter(Boolean);
-    const known = rest.every((arg, index) => ["--to-file", "--hours", "--models"].includes(rest[index - 1] ?? "") || ["--to-file", "--hours", "--models", "--confirm"].includes(arg));
-    const lifetimeMs = hours === undefined ? undefined : Math.round(Number(hours) * 3_600_000);
-    if (label === "" || label.startsWith("--") || file === undefined || !known || lifetimeMs !== undefined && !(lifetimeMs > 0) || models !== undefined && models.length === 0) { console.error(USAGE); return 2; }
+    const known = rest.every((arg, index) => ["--to-file", "--hours", "--models"].includes(rest[index - 1] ?? "") || ["--to-file", "--hours", "--models", "--confirm", "--no-end"].includes(arg));
+    const noEnd = rest.includes("--no-end");
+    const lifetimeMs = noEnd ? null : hours === undefined ? undefined : Math.round(Number(hours) * 3_600_000);
+    if (label === "" || label.startsWith("--") || file === undefined || !known || noEnd && hours !== undefined || typeof lifetimeMs === "number" && !(lifetimeMs > 0) || models !== undefined && models.length === 0) { console.error(USAGE); return 2; }
     const path = resolve(file);
     const refused = fileRefused(path);
     if (refused !== undefined) { console.error(refused); return 1; }

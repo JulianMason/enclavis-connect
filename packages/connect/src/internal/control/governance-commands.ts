@@ -14,7 +14,7 @@ const keys = (value: WireObject, allowed: readonly string[], required: readonly 
 const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
 /* A program's model delegation ask: a label, how long, and the models when fewer than all. Connect checks the rest before the window shows it. */
 const delegationAsked = (value: WireValue | undefined): boolean => isWireObject(value) && keys(value, ["label", "lifetimeMs", "models"], ["label"]) && text(value.label, 80)
-  && (value.lifetimeMs === undefined || typeof value.lifetimeMs === "number" && Number.isSafeInteger(value.lifetimeMs))
+  && (value.lifetimeMs === undefined || value.lifetimeMs === null || typeof value.lifetimeMs === "number" && Number.isSafeInteger(value.lifetimeMs))
   && (value.models === undefined || Array.isArray(value.models) && value.models.length >= 1 && value.models.length <= 64 && value.models.every((model) => text(model, 256)));
 const ruleKinds: readonly InputRuleKindV1[] = ["allow_match", "ask_above", "block_value"];
 

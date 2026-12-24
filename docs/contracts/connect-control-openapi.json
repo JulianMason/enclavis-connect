@@ -11581,9 +11581,16 @@
                         "maxLength": 80
                       },
                       "lifetimeMs": {
-                        "type": "integer",
-                        "minimum": 60000,
-                        "description": "How long it lasts. An hour when left out."
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 60000
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "How long it lasts. An hour when left out; null lasts until you revoke it."
                       },
                       "models": {
                         "type": "array",

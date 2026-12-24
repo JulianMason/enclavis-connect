@@ -11,7 +11,8 @@ import { delegationRefused, makeModelDelegation } from "../persistence/harness-t
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { noteProgramChange, type ProgramPlan, type ProgramSetup } from "./browser-access.js";
 
-export type DelegationAskV1 = { readonly label: string; readonly lifetimeMs?: number; readonly models?: readonly string[] };
+/** A null lifetime lasts until the owner revokes it; none means an hour. */
+export type DelegationAskV1 = { readonly label: string; readonly lifetimeMs?: number | null; readonly models?: readonly string[] };
 type Named = ProgramPlan & { readonly asked: DelegationAskV1 };
 
 const HOUR = 3_600_000;
@@ -27,14 +28,14 @@ export const lasting = (ms: number): string => {
 
 /** Connect's words for a delegation, as the window shows it and Activity keeps it. */
 export const delegationWords = (asked: DelegationAskV1): string =>
-  `Let “${asked.label.trim()}” use ${asked.models === undefined ? "your models" : `only ${listed([...new Set(asked.models)])} of your models`} for ${lasting(asked.lifetimeMs ?? HOUR)}`;
+  `Let “${asked.label.trim()}” use ${asked.models === undefined ? "your models" : `only ${listed([...new Set(asked.models)])} of your models`} ${asked.lifetimeMs === null ? "until you revoke it" : `for ${lasting(asked.lifetimeMs ?? HOUR)}`}`;
 
 export const createDelegationAsk = (database: DatabaseSync): ProgramSetup<Named, DelegationAskV1> => ({
   name: async (asked) => {
     const refused = delegationRefused(database, asked.label, asked.lifetimeMs, asked.models);
     if (refused !== undefined) return { refused };
     const lines = [delegationWords(asked)];
-    return { digest: createHash("sha256").update(JSON.stringify([asked.label, asked.lifetimeMs ?? null, asked.models ?? null])).digest("hex"), lines, asked };
+    return { digest: createHash("sha256").update(JSON.stringify([asked.label, asked.lifetimeMs === null ? "until revoked" : asked.lifetimeMs ?? null, asked.models ?? null])).digest("hex"), lines, asked };
   },
   async run(approved, by) {
     const issued = makeModelDelegation(database, approved.asked.label, approved.asked.lifetimeMs, approved.asked.models);

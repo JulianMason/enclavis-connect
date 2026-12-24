@@ -197,4 +197,20 @@ export const steps = [
       return [sent.path, listed.path, found.path];
     },
   },
+  {
+    user: `Over the link: tokens.change commit {delegate, "${LABEL}", lifetime null}, which a program on the Mac would use for a delegation with no end. Then revokes it over the link.`,
+    see: "Connect answers approved with a credential that still lasts one hour, never until revoked. After the revoke the credential gets 401.",
+    run: async (ctx, state) => {
+      const sent = await send(ctx, state.web.link, "link-delegate-no-end", "tokens.change", "commit", delegate(null));
+      const result = sent.body?.result;
+      const lasts = Date.parse(result?.delegation?.expiresAt) - Date.parse(result?.delegation?.createdAt);
+      if (sent.status !== 200 || sent.body?.state !== "approved" || typeof result?.token !== "string" || lasts !== HOUR) fail(`The delegation with no end over the link lasts ${lasts} ms, not one hour.`, sent.path);
+      const found = kept(ctx, "delegations-no-end-link");
+      if (found.delegations.length !== 1 || found.delegations[0].expiresAt === null) fail("The link made a delegation with no end.", found.path);
+      const revoked = await send(ctx, state.web.link, "link-revoke-no-end", "tokens.change", "commit", { op: "revoke", agentId: "delegation", tokenId: result.delegation.tokenId });
+      const listed = await models(ctx, state, "revoked-no-end-models", result.token);
+      if (revoked.body?.result?.revoked !== true || listed.status !== 401) fail("Revoke over the link did not end the credential.", revoked.path, listed.path);
+      return [sent.path, found.path, revoked.path, listed.path];
+    },
+  },
 ];

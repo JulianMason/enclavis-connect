@@ -82,40 +82,41 @@ export const touchHarnessToken = (database: DatabaseSync, tokenId: string): void
 };
 
 /*
- * Model delegations: a short lived credential the owner issues so another Connect can call this
+ * Model delegations: a credential the owner issues, for a while or until revoked, so another Connect can call this
  * Connect's model endpoint, and nothing else. They are harness_tokens rows under one agent id no
  * harness has, so a detach never touches them and a harness token lookup never finds them. The
  * owner's sign in stays here; the holder only ever sees this credential.
  */
 export const DELEGATION_PREFIX = "ecd_";
 export const DELEGATION_AGENT = "delegation";
-type DelegationRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null; models_json: string | null };
+type DelegationRow = { token_id: string; name: string; created_at: string; expires_at: string | null; last_used_at: string | null; models_json: string | null };
 const callsOf = (database: DatabaseSync, tokenId: string): number => (database.prepare("SELECT COUNT(*) AS count FROM invocations WHERE attachment_id = ?").get(`grant:${DELEGATION_AGENT}:${tokenId}`) as { count: number }).count;
 
 export const modelDelegations = (database: DatabaseSync): ModelDelegationV1[] =>
   (database.prepare(`SELECT token_id, name, created_at, expires_at, last_used_at, models_json FROM harness_tokens WHERE agent_id = ? AND ${live} ORDER BY created_at DESC`).all(DELEGATION_AGENT, new Date().toISOString()) as DelegationRow[])
     .map((row) => ({ tokenId: row.token_id, label: row.name, models: row.models_json === null ? null : JSON.parse(row.models_json) as string[], createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at, calls: callsOf(database, row.token_id) }));
 
-/** Why Connect would not issue this delegation now, or undefined when it would. A program's ask is checked with it before the window shows it. */
-export const delegationRefused = (database: DatabaseSync, label: string, lifetimeMs = 3_600_000, models?: readonly string[]): string | undefined => {
+/** Why Connect would not issue this delegation now, or undefined when it would. A program's ask is checked with it before the window shows it. A null lifetime lasts until the owner revokes it. */
+export const delegationRefused = (database: DatabaseSync, label: string, lifetimeMs: number | null = 3_600_000, models?: readonly string[]): string | undefined => {
   const named = label.trim();
   if (named.length < 1 || named.length > 80) return "Give the delegation a label of 1 to 80 characters.";
-  if (!Number.isSafeInteger(lifetimeMs) || lifetimeMs < 60_000) return "A delegation lasts at least one minute.";
+  if (lifetimeMs !== null && (!Number.isSafeInteger(lifetimeMs) || lifetimeMs < 60_000)) return "A delegation lasts at least one minute.";
   const cap = trustAmount(database, "token_lifetime");
-  if (cap !== undefined && lifetimeMs > cap) return "Permissions cap how long tokens last. Pick a shorter lifetime.";
+  if (lifetimeMs === null && cap !== undefined) return "Permissions cap how long tokens last. Pick a lifetime.";
+  if (lifetimeMs !== null && cap !== undefined && lifetimeMs > cap) return "Permissions cap how long tokens last. Pick a shorter lifetime.";
   if (models !== undefined && (models.length < 1 || models.some((model) => model.trim().length < 1 || model.length > 256))) return "Name each model the delegation may use, or leave models out for any.";
   if (modelDelegations(database).some((given) => given.label === named)) return "A live delegation already has this label. Pick another or revoke that one.";
   return undefined;
 };
 
-/** Issues a delegation, an hour unless the owner picks a length. A Trust token lifetime cap applies here too. */
-export const makeModelDelegation = (database: DatabaseSync, label: string, lifetimeMs = 3_600_000, models?: readonly string[]): { readonly token: string; readonly made: ModelDelegationV1 } | { readonly refused: string } => {
+/** Issues a delegation, an hour unless the owner picks a length or null for until revoked. A Trust token lifetime cap applies here too. */
+export const makeModelDelegation = (database: DatabaseSync, label: string, lifetimeMs: number | null = 3_600_000, models?: readonly string[]): { readonly token: string; readonly made: ModelDelegationV1 } | { readonly refused: string } => {
   const refused = delegationRefused(database, label, lifetimeMs, models);
   if (refused !== undefined) return { refused };
   const named = label.trim();
   const token = `${DELEGATION_PREFIX}${randomBytes(32).toString("base64url")}`;
   const now = Date.now();
-  const made: ModelDelegationV1 = { tokenId: randomUUID(), label: named, models: models === undefined ? null : [...new Set(models)], createdAt: new Date(now).toISOString(), expiresAt: new Date(now + lifetimeMs).toISOString(), lastUsedAt: null, calls: 0 };
+  const made: ModelDelegationV1 = { tokenId: randomUUID(), label: named, models: models === undefined ? null : [...new Set(models)], createdAt: new Date(now).toISOString(), expiresAt: lifetimeMs === null ? null : new Date(now + lifetimeMs).toISOString(), lastUsedAt: null, calls: 0 };
   database.prepare("INSERT INTO harness_tokens (token_id, agent_id, name, token_sha256, created_at, expires_at, last_used_at, revoked_at, models_json) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)").run(made.tokenId, DELEGATION_AGENT, made.label, digest(token), made.createdAt, made.expiresAt, made.models === null ? null : JSON.stringify(made.models));
   return { token, made };
 };
@@ -125,9 +126,9 @@ export const revokeModelDelegation = (database: DatabaseSync, idOrLabel: string)
   database.prepare(`UPDATE harness_tokens SET revoked_at = ? WHERE agent_id = ? AND (token_id = ? OR name = ?) AND ${live}`).run(new Date().toISOString(), DELEGATION_AGENT, idOrLabel, idOrLabel, new Date().toISOString()).changes > 0;
 
 /** The delegation a presented credential stands for while it is live. Read on every request, so a revoke or the end time holds at once. */
-export const resolveModelDelegation = (database: DatabaseSync, token: string | undefined): { readonly tokenId: string; readonly expiresAt: string; readonly models: readonly string[] | null } | undefined => {
+export const resolveModelDelegation = (database: DatabaseSync, token: string | undefined): { readonly tokenId: string; readonly expiresAt: string | null; readonly models: readonly string[] | null } | undefined => {
   if (token === undefined || !token.startsWith(DELEGATION_PREFIX)) return undefined;
-  const row = database.prepare(`SELECT token_id, expires_at, models_json FROM harness_tokens WHERE token_sha256 = ? AND agent_id = ? AND ${live}`).get(digest(token), DELEGATION_AGENT, new Date().toISOString()) as { token_id: string; expires_at: string; models_json: string | null } | undefined;
+  const row = database.prepare(`SELECT token_id, expires_at, models_json FROM harness_tokens WHERE token_sha256 = ? AND agent_id = ? AND ${live}`).get(digest(token), DELEGATION_AGENT, new Date().toISOString()) as { token_id: string; expires_at: string | null; models_json: string | null } | undefined;
   return row === undefined ? undefined : { tokenId: row.token_id, expiresAt: row.expires_at, models: row.models_json === null ? null : JSON.parse(row.models_json) as string[] };
 };
 

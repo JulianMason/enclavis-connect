@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 118 covered, 65 missing, 6 pending live evidence.
+Totals: 135 covered, 56 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -69,6 +69,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Delegate this Connect's models: issue, list, revoke, let it end; it reaches models only | `control tokens.change`, `control tokens.read` | model-delegation | covered |
 | Delegate with one command: the window's Approve or a headless --confirm; the credential goes only into a 0600 file; Decline gives nothing | `delegate`, `delegate list`, `delegate revoke` | delegation-ask | covered |
 | Delegate from the linked Enclavis web with no press: tokens.change delegate over the link answers approved with the credential once, capped to one hour; the credential lists the models; Activity names the link and who asked; an ordinary phone is refused and a program on the Mac still waits for the window; revoke over the link ends it | Enclavis web link, Connect window, `delegate` | linked-web-delegation | covered |
+| Delegate with no end: `delegate --no-end` lasts until the owner revokes it; it is refused with `--hours` and under a Trust token lifetime cap; the saved message, `delegate list`, the window's ask and Models say until you revoke it; revoke ends it; a null lifetime over the Enclavis link still lasts one hour | `delegate --no-end`, Connect window, Models, Enclavis web link | delegation-ask, linked-web-delegation | covered |
 | Each model answer carries what Connect charged for it in usage.enclavis, the same number spend and the ledger record; a model with no price says null and why | model door, `control invocations.usage` | usage-cost | covered |
 | A harness reads its plan limits from Connect with its own model key: GET /v1/limits answers ProviderLimitsV1 for the plans its models run on; no key is 401 | model door `/v1/limits` | codex-limits | covered |
 | Harness port and proxy | `service get`, `service set` | none | missing |

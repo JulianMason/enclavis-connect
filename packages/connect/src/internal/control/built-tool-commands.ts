@@ -59,7 +59,7 @@ const handleTokens = (path: string, raw: string, database: DatabaseSync): Comman
   if (asked.agentId === DELEGATION_AGENT && path === "/built-tools/tokens") return { status: 200, body: JSON.stringify({ schema: "ModelDelegationsV1", delegations: modelDelegations(database) }) };
   if (asked.agentId === DELEGATION_AGENT && asked.op === "revoke") { const revoked = revokeModelDelegation(database, asked.tokenId ?? asked.name ?? ""); if (revoked) projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "revoke", revoked }) }; }
   if (asked.op === "delegate") {
-    const issued = makeModelDelegation(database, asked.name ?? "", asked.lifetimeMs ?? undefined, asked.models);
+    const issued = makeModelDelegation(database, asked.name ?? "", asked.lifetimeMs, asked.models);
     if ("refused" in issued) return { status: 409, body: JSON.stringify({ error: "token_refused", message: issued.refused }) };
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "delegate", token: issued.token, delegation: issued.made }) };

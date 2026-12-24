@@ -107,6 +107,31 @@ export const steps = [
     },
   },
   {
+    user: "On the headless Connect: tries delegate \"Always on\" --no-end --hours 2, then --no-end while Permissions cap token lifetimes at two hours, then lifts the cap and runs delegate \"Always on\" --to-file always.key --no-end --confirm. A program asks the model with that file.",
+    see: "--no-end with --hours shows the usage and exits 2. Under the cap Connect refuses it and exits 1, with no file. With no cap the command says the delegation lasts until you revoke it, the file is 0600 with one credential, the list shows no end, and the model answers ok.",
+    run: async (ctx, state) => {
+      const file = join(ctx.work, "always.key");
+      const both = await typed(ctx, "no-end-with-hours", `enclavis-connect delegate "Always on" --to-file ${file} --no-end --hours 2 --confirm`, 2);
+      if (!both.err.includes("[--hours <n> | --no-end]")) fail("--no-end with --hours did not show the usage.", both.path);
+      const capped = await ctx.check("cap-two-hours", `enclavis-connect control trust.change commit '${JSON.stringify({ scope: "home", key: "token_lifetime", value: 2 * 3_600_000 })}' --confirm`, []);
+      const refused = await typed(ctx, "no-end-under-cap", `enclavis-connect delegate "Always on" --to-file ${file} --no-end --confirm`, 1);
+      if (!refused.err.includes("Permissions cap how long tokens last. Pick a lifetime.") || existsSync(file)) fail("Connect did not refuse a delegation with no end under the cap.", refused.path);
+      const lifted = await ctx.check("cap-lifted", `enclavis-connect control trust.change commit '${JSON.stringify({ scope: "home", key: "token_lifetime", value: null })}' --confirm`, []);
+      const made = await typed(ctx, "no-end-delegate", `enclavis-connect delegate "Always on" --to-file ${file} --no-end --confirm`);
+      if (!made.out.includes(`Saved the delegation "Always on" to ${file}. It may use any model on this Connect, and nothing else, until you revoke it.`)) fail("The command did not say the delegation lasts until you revoke it.", made.path);
+      const kept = credentialIn(ctx, "always", file);
+      state.always = kept.token;
+      const json = await typed(ctx, "no-end-list-json", "enclavis-connect delegate list --json");
+      if (JSON.parse(json.out).find((item) => item.label === "Always on")?.expiresAt !== null) fail("The list does not show Always on with no end.", json.path);
+      const answer = await modelCall(ctx, state, "no-end-model-call", kept.token);
+      expect(answer, 200, "The model call with the Always on delegation");
+      if (JSON.parse(answer.text).choices?.[0]?.message?.content !== "ok") fail("The model did not answer ok.", answer.path);
+      const listed = await typed(ctx, "no-end-list", "enclavis-connect delegate list");
+      if (!listed.out.includes("Always on: any model, until you revoke it, 1 call")) fail("The list does not say Always on lasts until you revoke it.", listed.path);
+      return [both.path, capped.path, refused.path, lifted.path, made.path, kept.path, json.path, answer.path, listed.path];
+    },
+  },
+  {
     user: "Opens the Connect window: Connect restarts with its window beside it, and the window takes its seat.",
     see: "Before, Connect refuses the seat to a program that is not its window. After, the window gets the seat, and a second seat is refused.",
     run: async (ctx, state) => {
@@ -153,17 +178,17 @@ export const steps = [
   },
   {
     user: "Opens the Models page in the Connect window, in light and dark.",
-    see: "A Delegations shelf lists Headless box and Laptop with their models, when they end and their calls, each with a Revoke button of one width. No credential and no id shows.",
+    see: "A Delegations shelf lists Headless box, Always on and Laptop with their models, when they end (Always on: until you revoke it) and their calls, each with a Revoke button of one width. No credential and no id shows.",
     run: async (ctx, state) => {
       await openWindow(ctx, state);
       await state.browser.click("Models");
       const text = await state.browser.see(/Delegations[\s\S]*Laptop/i, { name: "no-delegations-shelf" });
-      for (const want of ["Headless box", "Any model", `${state.model}, ends in`, /\d+ calls?, last /]) if (!(want instanceof RegExp ? want.test(text) : text.includes(want))) fail(`The Models page did not show: ${want}`, await state.browser.shot("delegations-missing"), ctx.save("models-page.txt", text));
+      for (const want of ["Headless box", "Any model", `${state.model}, ends in`, "Any model, until you revoke it", /\d+ calls?, last /]) if (!(want instanceof RegExp ? want.test(text) : text.includes(want))) fail(`The Models page did not show: ${want}`, await state.browser.shot("delegations-missing"), ctx.save("models-page.txt", text));
       const page = ctx.save("models-page.txt", hide(text));
       if (/ecd_|dlg_|tok_/.test(text)) fail("The Models page shows a credential or an id.", page);
       const widths = await state.browser.evaluate(`JSON.stringify([...document.querySelectorAll('section[aria-label="Delegations"] .row-end button')].map((node) => Math.round(node.getBoundingClientRect().width)))`);
       const measured = ctx.save("revoke-widths.txt", `Revoke button widths: ${widths}\n`);
-      if (JSON.parse(widths).length !== 2 || new Set(JSON.parse(widths)).size !== 1) fail("The Revoke buttons are not one width.", measured);
+      if (JSON.parse(widths).length !== 3 || new Set(JSON.parse(widths)).size !== 1) fail("The Revoke buttons are not one width.", measured);
       await state.browser.evaluate(`document.querySelector('section[aria-label="Delegations"]').scrollIntoView({ block: "center" }); document.documentElement.dataset.theme = "light"`);
       await pause(400);
       const light = await state.browser.shot("delegations-light");
@@ -174,7 +199,7 @@ export const steps = [
     },
   },
   {
-    user: "Runs enclavis-connect delegate revoke \"Headless box\", then presses Revoke on Laptop in the window and confirms.",
+    user: "Runs enclavis-connect delegate revoke \"Headless box\" and delegate revoke \"Always on\", then presses Revoke on Laptop in the window and confirms.",
     see: "Each credential answered 200 before and answers 401 after. A revoke of a label nobody has ends with exit 1. The shelf goes away when both are gone.",
     run: async (ctx, state) => {
       const before = expect(await modelCall(ctx, state, "headless-before-revoke", state.headless), 200, "The headless delegation before its revoke");
@@ -183,6 +208,10 @@ export const steps = [
       const after = expect(await modelCall(ctx, state, "headless-after-revoke", state.headless), 401, "The headless delegation after its revoke");
       const nobody = await typed(ctx, "cli-revoke-nobody", "enclavis-connect delegate revoke \"Nobody\"", 1);
       if (!nobody.err.includes("No live delegation is labelled \"Nobody\"")) fail("The revoke of an unknown label did not say so.", nobody.path);
+      const alwaysBefore = expect(await modelCall(ctx, state, "always-before-revoke", state.always), 200, "The Always on delegation before its revoke");
+      const alwaysRevoked = await typed(ctx, "cli-revoke-always", "enclavis-connect delegate revoke \"Always on\"");
+      const alwaysAfter = expect(await modelCall(ctx, state, "always-after-revoke", state.always), 401, "The Always on delegation after its revoke");
+      for (const deadline = Date.now() + 20_000; (await state.browser.text()).includes("Always on") && Date.now() < deadline;) await pause(500);
       for (const deadline = Date.now() + 20_000; (await state.browser.text()).includes("Headless box") && Date.now() < deadline;) await pause(500);
       const laptopBefore = expect(await modelCall(ctx, state, "laptop-before-revoke", state.laptop), 200, "The Laptop delegation before its revoke");
       await state.browser.click("Revoke");
@@ -196,16 +225,17 @@ export const steps = [
       if (/delegations/i.test(await state.browser.text())) fail("The Delegations shelf stayed with no delegations.", gone);
       const listed = await typed(ctx, "list-after-revokes", "enclavis-connect delegate list");
       if (!listed.out.includes("No live delegations.")) fail("The list still shows a delegation.", listed.path);
-      return [before, revoked.path, after, nobody.path, laptopBefore, confirm, laptopAfter, gone, listed.path];
+      return [before, revoked.path, after, nobody.path, alwaysBefore, alwaysRevoked.path, alwaysAfter, laptopBefore, confirm, laptopAfter, gone, listed.path];
     },
   },
   {
-    user: "Runs enclavis-connect delegate \"Denied\" --to-file denied.key. The program tries to approve its own ask, then the owner presses Decline in the window.",
-    see: "The program's own approve is refused as window only, and the ask still waits. After Decline the command says nothing was given and exits 1. No file shows and no delegation is made.",
+    user: "Runs enclavis-connect delegate \"Denied\" --to-file denied.key --no-end. The program tries to approve its own ask, then the owner presses Decline in the window.",
+    see: "The window shows Connect's words: Let “Denied” use your models until you revoke it. The program's own approve is refused as window only, and the ask still waits. After Decline the command says nothing was given and exits 1. No file shows and no delegation is made.",
     run: async (ctx, state) => {
       const file = join(ctx.work, "denied.key");
-      const running = typed(ctx, "denied-delegate", `enclavis-connect delegate "Denied" --to-file ${file}`, 1);
+      const running = typed(ctx, "denied-delegate", `enclavis-connect delegate "Denied" --to-file ${file} --no-end`, 1);
       const shown = await programAskShown(ctx, state, "denied");
+      if (shown.ask.lines?.[0] !== "Let “Denied” use your models until you revoke it") fail("The window did not show: Let “Denied” use your models until you revoke it", shown.path);
       const self = await ctx.check("self-approve", `enclavis-connect control browser_access.change commit '${JSON.stringify({ op: "approve", askId: shown.ask.askId })}'`, ["This needs the Connect window"], { code: 1 });
       const still = await programAskShown(ctx, state, "denied-still");
       if (still.ask.askId !== shown.ask.askId) fail("The ask changed after the program tried to approve it.", still.path);
@@ -230,7 +260,7 @@ export const steps = [
       const leaks = texts.filter(([, text]) => secrets.some(([secret]) => text.includes(secret))).map(([path]) => path);
       const found = texts.filter(([, text]) => text.includes("Laptop")).length;
       const report = ctx.save("credential-search.txt", `searched ${texts.length} files for ${secrets.length} credentials\nfiles holding a credential: ${leaks.length}\n${leaks.join("\n")}\nfiles holding the label "Laptop": ${found}\n`);
-      if (secrets.length !== 2) fail("The journey did not keep both credentials to search for.", report);
+      if (secrets.length !== 3) fail("The journey did not keep all three credentials to search for.", report);
       if (leaks.length > 0) fail("A credential shows in the run folder.", report, leaks);
       if (found === 0) fail("The search did not find the label, so it did not read the files.", report);
       return report;
