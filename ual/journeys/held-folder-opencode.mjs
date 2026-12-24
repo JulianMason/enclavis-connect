@@ -1,10 +1,10 @@
 // Held folder refusal in real OpenCode: a model in a session whose folder is the runner's scratch/held/<chat id>
-// calls Connect's own search, a tool of the owner's own server, probe, and a tool of the runner's cloud server,
-// t3u-0123abcd-enclavis-cloud. Connect writes its own server with codemode off, so OpenCode 2.x offers
-// enclavis-connect_search as a normal tool; probe and the cloud server keep OpenCode 2.x's default code mode, so their
+// calls Connect's own search, a tool of the owner's own server, probe, and a tool of each of the runner's cloud and
+// swarm servers, t3u-0123abcd-enclavis-cloud and t3u-0123abcd-enclavis-swarm. Connect writes its own server with
+// codemode off, so OpenCode 2.x offers enclavis-connect_search as a normal tool; probe and the runner's servers keep OpenCode 2.x's default code mode, so their
 // tools are reached only inside OpenCode's own execute program. OpenCode 1.x offers probe_lookup itself. Connect's
 // plugin hands each before call to Connect: Connect lets the execute program run, refuses Connect's search and the
-// probe call inside it, and lets the cloud call run. A call with no tool name, handed to Connect's plugin in the held
+// probe call inside it, and lets the cloud and swarm calls run. A call with no tool name, handed to Connect's plugin in the held
 // folder, is refused too. The model is the loopback stand in, scripted to make the one call. Connect's ledger row
 // names the tool and folder its hook got.
 // A second plugin writes down each before and after event OpenCode hands a plugin, kept as evidence only: OpenCode 1.x
@@ -23,6 +23,7 @@ export const needs = ["opencode"];
 
 const refusal = "Connect does not let a teammate's ask use the owner's own tools.";
 const cloud = "t3u-0123abcd-enclavis-cloud";
+const swarm = "t3u-0123abcd-enclavis-swarm";
 const search = { name: "enclavis-connect_search", arguments: JSON.stringify({ text: "note", resourceKind: "tool" }) };
 // OpenCode 2.x reaches a code mode server's tool from its execute program; 1.x names it server_tool.
 const lookup = (v2, server) => v2 ? { name: "execute", arguments: JSON.stringify({ code: `return await tools['${server}'].lookup({ q: 'x' });` }) } : { name: `${server}_lookup`, arguments: JSON.stringify({ q: "x" }) };
@@ -127,7 +128,7 @@ export const beforeStart = async (ctx, state) => {
 
 export const steps = [
   {
-    setup: "A scratch Connect whose runner setting names a scratch runner home with scratch/held/x and scratch/2026-x. Connect has the loopback model and OpenCode is attached, so OpenCode has Connect's plugin. The owner's own tool server probe and the runner's cloud server t3u-0123abcd-enclavis-cloud are in OpenCode's settings beside Connect's, in OpenCode's default code mode. A second plugin writes down each hook event OpenCode hands it. The model makes the one call each step names, then says what came back.",
+    setup: "A scratch Connect whose runner setting names a scratch runner home with scratch/held/x and scratch/2026-x. Connect has the loopback model and OpenCode is attached, so OpenCode has Connect's plugin. The owner's own tool server probe and the runner's servers t3u-0123abcd-enclavis-cloud and t3u-0123abcd-enclavis-swarm are in OpenCode's settings beside Connect's, in OpenCode's default code mode. A second plugin writes down each hook event OpenCode hands it. The model makes the one call each step names, then says what came back.",
     run: async (ctx, state) => {
       state.fixtures = await startFixtures();
       ctx.onStop(() => state.fixtures.stop());
@@ -135,6 +136,8 @@ export const steps = [
       ctx.onStop(() => state.probe.stop());
       state.cloud = await startServer(cloud);
       ctx.onStop(() => state.cloud.stop());
+      state.swarm = await startServer(swarm);
+      ctx.onStop(() => state.swarm.stop());
       const paths = [...await connectModelAndNotes(ctx, state.fixtures), ...await attach(ctx, "opencode")];
       const version = (await ctx.type("opencode --version")).out.trim();
       state.v2 = Number(/(\d+)\./.exec(version)?.[1] ?? 1) >= 2;
@@ -142,6 +145,7 @@ export const steps = [
       const config = JSON.parse(readFileSync(settings, "utf8"));
       config.mcp.probe = { type: "remote", url: state.probe.url, oauth: false };
       config.mcp[cloud] = { type: "remote", url: state.cloud.url, oauth: false };
+      config.mcp[swarm] = { type: "remote", url: state.swarm.url, oauth: false };
       writeFileSync(settings, `${JSON.stringify(config, null, 2)}\n`);
       state.observed = join(ctx.dir, "plugin-hooks.jsonl");
       writeFileSync(join(ctx.home, ".config/opencode/plugins/0-ual-observer.js"), observer(state.observed));
@@ -179,6 +183,16 @@ export const steps = [
       const run = await runIn(ctx, state, "3-held-cloud", state.held, lookup(state.v2, cloud));
       ran(run, "The cloud lookup", new RegExp(state.cloud.answer));
       sawCall(run, `${cloud}_lookup`, "x");
+      return run.evidence;
+    },
+  },
+  {
+    user: `In the same held chat, the model calls the runner's swarm server ${swarm} the same way.`,
+    see: `The lookup runs: the swarm server answers, and Activity lists ${swarm}_lookup for OpenCode in x.`,
+    run: async (ctx, state) => {
+      const run = await runIn(ctx, state, "3-held-swarm", state.held, lookup(state.v2, swarm));
+      ran(run, "The swarm lookup", new RegExp(state.swarm.answer));
+      sawCall(run, `${swarm}_lookup`, "x");
       return run.evidence;
     },
   },

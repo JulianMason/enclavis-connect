@@ -78,13 +78,16 @@ export const steps = [
     },
   },
   {
-    user: "In a teammate's held chat, each harness calls Connect's own enclavis-connect tools.",
+    user: "In a teammate's held chat, each harness calls Connect's own enclavis-connect tools, and a server named like the runner's swarm server but not it: enclavis-swarmx, enclavis-swarms.",
     see: "Connect refuses each call with: Connect does not let a teammate's ask use the owner's own tools. Activity lists each refusal.",
     run: async (ctx, state) => {
       const path = await calls(ctx, state, "1-connect-tools-refused", "refused", [
         ["claude-code", state.held, "mcp__enclavis-connect__search", { query: "files" }],
         ["codex", state.heldByLink, "mcp__enclavis-connect__invoke", { name: "notes" }],
         ["opencode", state.held, "enclavis-connect_search"],
+        ["claude-code", state.held, "mcp__enclavis-swarmx__swarm_note", { text: "hi" }],
+        ["codex", state.held, "mcp__enclavis-swarms__swarm_note", { text: "hi" }],
+        ["opencode", state.held, "t3u-0123abcd-enclavis-swarmx_swarm_note"],
       ]);
       const typed = await ctx.check("1-activity", "enclavis-connect log --limit 40", []);
       const missing = harnesses.filter((harness) => !typed.out.split("\n").some((line) => line.includes(`${shown[harness]}'s own tools`) && line.includes(refusal)));
@@ -102,18 +105,22 @@ export const steps = [
     ]),
   },
   {
-    user: "In the same held chat, each harness calls the runner's own servers: t3-code, t3-code-direct, enclavis-cloud, and OpenCode's hex marked forms.",
+    user: "In the same held chat, each harness calls the runner's own servers: t3-code, t3-code-direct, enclavis-cloud, enclavis-swarm, and OpenCode's hex marked forms.",
     see: "Connect lets each call run.",
     run: async (ctx, state) => calls(ctx, state, "3-runner-servers-allowed", "ran", [
       ["claude-code", state.held, "mcp__t3-code__send_message", { text: "hi" }],
       ["claude-code", state.held, "mcp__t3-code-direct__send_message", { text: "hi" }],
       ["claude-code", state.held, "mcp__enclavis-cloud__mail_search", { query: "x" }],
+      ["claude-code", state.held, "mcp__enclavis-swarm__swarm_note", { text: "hi" }],
       ["codex", state.held, "mcp__t3-code__send_message", { text: "hi" }],
       ["codex", state.held, "mcp__enclavis-cloud__mail_search", { query: "x" }],
+      ["codex", state.held, "mcp__enclavis-swarm__swarm_note", { text: "hi" }],
       ["opencode", state.held, "t3-code_send_message"],
       ["opencode", state.held, "t3-code-0123456789abcdef_send_message"],
       ["opencode", state.held, "enclavis-cloud_mail_search"],
       ["opencode", state.held, "t3u-0a1b2c3d-enclavis-cloud_mail_search"],
+      ["opencode", state.held, "enclavis-swarm_swarm_note"],
+      ["opencode", state.held, "t3u-0123abcd-enclavis-swarm_swarm_note"],
     ]),
   },
   {

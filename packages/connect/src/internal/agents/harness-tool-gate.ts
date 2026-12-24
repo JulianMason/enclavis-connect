@@ -100,8 +100,8 @@ const eventOf = (raw: string): HookEvent | undefined => {
 
 /** A call to Connect's own tool server is already in the ledger through Connect itself. */
 const connectsOwn = (tool: string): boolean => /^(mcp__)?enclavis[-_]connect(__|_)/.test(tool);
-/** The runner's own tool servers: its gateway and its cloud tools. OpenCode names each with a hex mark. */
-const runnersOwn = (tool: string): boolean => /^(mcp__)?(t3-code(-direct|-[0-9a-f]{16})?|(t3u-[0-9a-f]{8}-)?enclavis-cloud)(__|_)/.test(tool);
+/** The runner's own tool servers: its gateway, its cloud tools and its swarm tools. OpenCode names each with a hex mark. */
+const runnersOwn = (tool: string): boolean => /^(mcp__)?(t3-code(-direct|-[0-9a-f]{16})?|(t3u-[0-9a-f]{8}-)?enclavis-(cloud|swarm))(__|_)/.test(tool);
 
 const HELD_REFUSAL = "Connect does not let a teammate's ask use the owner's own tools.";
 const real = (path: string): Promise<string> => realpath(path).catch(() => resolve(path));
