@@ -9,10 +9,10 @@
   },
   "dependencies": {
     "@enclavis/sealed-link-web": "workspace:*",
-    "@noble/hashes": "2.5.0"
+    "@noble/hashes": "2.5.1"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
-    "vite": "8.2.2"
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
   }
 }
