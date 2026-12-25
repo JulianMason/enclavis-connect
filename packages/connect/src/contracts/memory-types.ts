@@ -59,7 +59,7 @@ export interface MemoryReadV1 {
 /** Which Gmail labels and which calendars a source reads. Absent reads all mail, and the main calendar. */
 export interface MemorySourceFiltersV1 { readonly labels?: readonly string[]; readonly calendars?: readonly string[] }
 
-/** One account the Enclavis team cloud offered, as a source Brain learns from. Its items stay on this Mac. */
+/** One account the Enclavis team cloud offered, as a source Brain learns from. Its items sync with Brain while Sync Brain with Enclavis is on. */
 export interface MemorySourceV1 {
   readonly connectionId: string;
   readonly service: string;
@@ -72,6 +72,43 @@ export interface MemorySourceV1 {
   readonly items: number;
   /** Cents spent learning from it; null until Connect counts spend per source. */
   readonly spend: number | null;
+}
+
+/** memory.sources: how far Brain got with each source, from counts it keeps, without reading Brain's notes. */
+export interface MemorySourcesV1 {
+  readonly schema: "MemorySourcesV1";
+  /** The same values memory.read gives. */
+  readonly learning: { readonly problem: string | null; readonly pausedUntil: string | null };
+  readonly sources: readonly MemorySourceProgressV1[];
+}
+
+export interface MemorySourceProgressV1 {
+  readonly connectionId: string;
+  readonly service: string;
+  readonly label: string;
+  readonly enabled: boolean;
+  readonly back: MemorySourceV1["back"];
+  readonly state: "reading" | "learning" | "following" | "paused" | "failed";
+  /** Ids the provider listed since this read began that are or will be items. A read from the start sets it to 0. */
+  readonly found: number;
+  /** Items kept. */
+  readonly read: number;
+  /** Items Brain's observer has read. */
+  readonly observed: number;
+  /** Items whose turn still waits in Brain's queue. */
+  readonly waiting: number;
+  /** Active notes that cite a turn of this source. */
+  readonly notes: number;
+  /** The end of the last run that read with no error. */
+  readonly lastReadAt: string | null;
+  readonly lastError: "needs_sign_in" | "no_model" | "spend_paused" | "brain_off" | "provider_error" | null;
+  /** When a provider error is tried again. */
+  readonly retryAt: string | null;
+  /** The first read listed its last page: found no longer grows from it. */
+  readonly foundDone: boolean;
+  /** The first read ended, and the source follows what changes. */
+  readonly firstReadDone: boolean;
+  readonly newestNote: { readonly text: string; readonly learnedAt: string } | null;
 }
 
 /** What the owner picked to learn from past history. Nothing outside these lists is read. */

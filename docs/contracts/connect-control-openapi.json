@@ -136,6 +136,9 @@
                     "$ref": "#/components/schemas/memory.read.query"
                   },
                   {
+                    "$ref": "#/components/schemas/memory.sources.query"
+                  },
+                  {
                     "$ref": "#/components/schemas/memory.change.commit"
                   },
                   {
@@ -5826,6 +5829,38 @@
           "input": {
             "$ref": "#/components/schemas/MemoryReadQueryV1",
             "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "memory.sources.query": {
+        "type": "object",
+        "title": "memory.sources query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "memory.sources"
+          },
+          "input": {
+            "type": "object",
+            "title": "MemorySourcesQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
           }
         },
         "x-connect-effect": "owner.query",
@@ -12183,6 +12218,7 @@
               "trust.preview",
               "trust.change",
               "memory.read",
+              "memory.sources",
               "memory.change",
               "projects.read",
               "projects.change",

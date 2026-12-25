@@ -25,6 +25,7 @@ import { brainSourceItemsColumns, brainSourceItemsKept, brainSourcesColumns } fr
 import { memoryReflectedColumns } from "./migration-v143-memory-reflected.js";
 import { keptTurnTriggers, memoryChangesV145Columns, memoryItemsRemovedV145, memoryItemsSyncColumns, memoryItemsSyncedIndex, memoryKeptTurnsColumns } from "./migration-v145-brain-turns.js";
 import { brainSourceItemsTurnIndex, brainSourceItemsV146Columns, memoryChangesV146Columns } from "./migration-v146-brain-source-ops.js";
+import { brainSourceItemsV147Columns, brainSourcesV147Columns } from "./migration-v147-brain-source-progress.js";
 import { projectChoicesColumns, projectScopesColumns, projectsColumns } from "./migration-v116-projects.js";
 import { builtToolVersionsColumnsV117, npmPackagesColumns } from "./migration-v117-tool-packages.js";
 import { agentFeedbackColumns, approvalAnswersV119Columns, pairedDevicesV119Columns, projectScopesV119Columns, setOwnerKeysColumns, skillLibraryEventsColumns, toolInputRulesColumns, toolkitAgentApprovalsColumns } from "./migration-v119-governance.js";
@@ -664,7 +665,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v133Expectation,
   // v134 rebuilds approval_answers with the same columns, so only the version moves.
   { ...v133Expectation, version: 134 },
-  ...[135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146].map((version) => ({ ...v133Expectation, version,
+  ...[135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147].map((version) => ({ ...v133Expectation, version,
     triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : []), ...(version >= 140 ? memoryChangeTriggers.map((trigger) => version >= 145 && trigger.name === memoryItemsRemovedV145.name ? memoryItemsRemovedV145 : trigger) : []), ...(version >= 141 ? keyUsesTriggers : []), ...(version >= 142 ? [brainSourceItemsKept] : []), ...(version >= 145 ? keptTurnTriggers : [])], tables: [
     ...v133Expectation.tables.map((table) => version >= 139 && table.name === "memory_state" ? { name: table.name, columns: [...table.columns, "chosen_observer", "chosen_reflector"] } : version >= 144 && table.name === "paired_devices" ? { name: table.name, columns: [...table.columns, "linked_at"] } : version >= 145 && table.name === "memory_items" ? { name: table.name, columns: [...table.columns, ...memoryItemsSyncColumns] } : table),
     { name: "project_claims", columns: ["project_id", "grant_key", "attachment", "run_id", "task", "files", "expires_at"] },
@@ -675,7 +676,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
     ]),
     ...(version < 140 ? [] : [{ name: "memory_changes", columns: version >= 146 ? [...memoryChangesV146Columns] : version >= 145 ? [...memoryChangesV145Columns] : [...memoryChangesColumns] }, { name: "brain_observed", columns: [...brainObservedColumns] }]),
     ...(version < 141 ? [] : [{ name: "key_uses", columns: [...keyUsesColumns] }]),
-    ...(version < 142 ? [] : [{ name: "brain_sources", columns: [...brainSourcesColumns] }, { name: "brain_source_items", columns: version >= 146 ? [...brainSourceItemsV146Columns] : [...brainSourceItemsColumns] }]),
+    ...(version < 142 ? [] : [{ name: "brain_sources", columns: version >= 147 ? [...brainSourcesV147Columns] : [...brainSourcesColumns] }, { name: "brain_source_items", columns: version >= 147 ? [...brainSourceItemsV147Columns] : version >= 146 ? [...brainSourceItemsV146Columns] : [...brainSourceItemsColumns] }]),
     ...(version < 143 ? [] : [{ name: "memory_reflected", columns: [...memoryReflectedColumns] }]),
     ...(version < 145 ? [] : [{ name: "memory_kept_turns", columns: [...memoryKeptTurnsColumns] }]),
     ...(version < 137 ? [] : [

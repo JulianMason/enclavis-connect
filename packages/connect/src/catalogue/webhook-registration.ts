@@ -27,7 +27,7 @@ const CHECK_MS = 3_600_000;
 const TRIES = 14;
 const later = (tries: number): number => Math.min(5_000 * 2 ** tries, CHECK_MS);
 
-type Answer = { readonly status: number; readonly json: any };
+type Answer = { readonly status: number; readonly json: any; readonly retryAfter?: string };
 // ponytail: an address given in the environment is used only on this Mac's loopback, for a stand in (http, or https with its own certificate). A real provider's fixed host is checked as public on a direct call, and goes through the owner's proxy as the proxy resolves it, like a host the owner named.
 export const apiOf = (provider: WebhookProvider): { readonly base: string; readonly checked: boolean } => {
   const given = process.env[`ENCLAVIS_CONNECT_PROVIDER_API_${provider.toUpperCase()}`];
@@ -42,7 +42,7 @@ export const call = async (provider: WebhookProvider, token: string, method: "GE
   const response = await sendOutbound({ url: `${base}${path}`, method, headers, ...(body === undefined ? {} : { body: form ? String(body) : JSON.stringify(body) }), timeoutMs: 10_000, overallTimeoutMs: 15_000, maximumBytes: 1_048_576, ...(checked ? { requireCheckedAddress: "when_direct" as const } : {}) });
   let json: unknown;
   try { json = JSON.parse(response.body); } catch { json = undefined; }
-  return { status: response.status, json };
+  return { status: response.status, json, retryAfter: response.headers["retry-after"] };
 };
 const refused = (provider: WebhookProvider, answer: Answer): string => answer.status === 401 || answer.status === 403
   ? `${NAMES[provider]} did not accept the connection's key, or the key cannot manage hooks there.` : `${NAMES[provider]} refused it (answer ${answer.status}).`;

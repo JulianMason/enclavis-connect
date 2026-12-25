@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
-import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryItemV1, MemoryModeV1, MemoryReadQueryV1, MemoryReadV1 } from "../../contracts/memory-types.js";
+import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryItemV1, MemoryModeV1, MemoryReadQueryV1, MemoryReadV1, MemorySourcesV1 } from "../../contracts/memory-types.js";
 import { cancelBackfill, pauseBackfill, resumeBackfill, startBackfill, startBackfillScan } from "../agents/memory-backfill-run.js";
 import { readBackfill } from "../agents/memory-backfill-view.js";
 import { projectNameOf } from "../agents/memory-project.js";
@@ -16,7 +16,7 @@ import { memoryAgentId, syncDevice } from "../persistence/memory-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
 import { setTrust, trustAmount, trustOn } from "../trust/trust-settings.js";
-import { changeSource, readSources } from "./brain-sources.js";
+import { changeSource, readSourceProgress, readSources } from "./brain-sources.js";
 import { sourceNeedsSeat } from "./memory-backfill-input.js";
 import type { CommandResponse } from "./connection-commands.js";
 
@@ -50,6 +50,14 @@ const problemOf = (kind: string, paused: boolean): string => {
   return paused || again === "" ? cause : `${cause} ${again}`;
 };
 
+/** Whether Brain's background work has a problem now, and until when it waits. */
+const learningProblem = (database: DatabaseSync, now: Date): MemorySourcesV1["learning"] => {
+  // SAFETY: the one row of memory_state.
+  const state = database.prepare("SELECT backoff_until, last_error_kind FROM memory_state WHERE singleton = 1").get() as { backoff_until: string | null; last_error_kind: string | null };
+  const pausedUntil = state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null;
+  return { pausedUntil, problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind, pausedUntil !== null) };
+};
+
 const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: string | undefined, backfill: MemoryBackfillChoicesV1 | undefined): Promise<MemoryReadV1> => {
   const snapshot = await agents.snapshot({});
   // SQLite's lower() folds ASCII letters only, so the search folds case here, the same way for every script.
@@ -68,9 +76,8 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   const added = counted(items.flatMap((item) => item.agents.map((agent) => agent.agentId)));
   const attached = (database.prepare("SELECT DISTINCT agent_id FROM attachments WHERE lifecycle_state = 'attached'").all() as { agent_id: string }[]).map((row) => row.agent_id);
   // SAFETY: the one row of memory_state.
-  const state = database.prepare("SELECT observer_model, reflector_model, chosen_observer, chosen_reflector, backoff_until, last_error_kind FROM memory_state WHERE singleton = 1").get() as { observer_model: string | null; reflector_model: string | null; chosen_observer: string | null; chosen_reflector: string | null; backoff_until: string | null; last_error_kind: string | null };
+  const state = database.prepare("SELECT observer_model, reflector_model, chosen_observer, chosen_reflector FROM memory_state WHERE singleton = 1").get() as { observer_model: string | null; reflector_model: string | null; chosen_observer: string | null; chosen_reflector: string | null };
   const now = new Date();
-  const pausedUntil = state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null;
   return {
     schema: "MemoryReadV1",
     sessionReading: sessionSettings(database),
@@ -85,8 +92,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
       observer: state.observer_model, reflector: state.reflector_model,
       chosen: { observer: state.chosen_observer, reflector: state.chosen_reflector },
       models: servableModels(database),
-      pausedUntil,
-      problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind, pausedUntil !== null),
+      ...learningProblem(database, now),
     },
     backfill: readBackfill(database, (agentId) => agentLabelFor(snapshot, agentId), reflectTokens, backfill),
     cloudSync: trustOn(database, "brain_cloud_sync"),
@@ -140,8 +146,9 @@ export const forget = (database: DatabaseSync, itemId: number | undefined): numb
 
 /** Brain's page: what it knows, and the owner's forget, mode and model choices. The spend limit is a Trust change. */
 export const handleMemory = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess): Promise<CommandResponse | undefined> => {
-  if (path !== "/memory/read" && path !== "/memory/change") return undefined;
+  if (path !== "/memory/read" && path !== "/memory/change" && path !== "/memory/sources") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "memory_unavailable" }) };
+  if (path === "/memory/sources") return { status: 200, body: JSON.stringify({ schema: "MemorySourcesV1", learning: learningProblem(database, new Date()), sources: readSourceProgress(database) } satisfies MemorySourcesV1) };
   if (path === "/memory/read") {
     const query = JSON.parse(raw) as MemoryReadQueryV1;
     if (query.turnId !== undefined) {

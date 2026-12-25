@@ -4,8 +4,8 @@
 // Each mail and event joins Brain's queue once, as Personal, and Brain's own learning step makes it a Brain item.
 // Personal items go to the cloud in brain.changes, as everything does. The cloud may also send items itself with brain.observe
 // {source: "service"}. A loopback stand in serves Gmail and Calendar and answers only the leased token. No token
-// is written anywhere. The stand in serves one item a page, so a read spans more pages than Connect reads in one
-// run: Connect keeps its page token and goes on next run, and moves its history id and sync token only at the end.
+// is written anywhere. The stand in serves one item a page and takes a second for each list page: Connect saves its
+// page token after each page, goes on next run once a run's time is spent, and moves its history id and sync token only at the end.
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -45,9 +45,8 @@ const watchCursors = (ctx) => {
   look();
   return { seen, stop: () => { clearInterval(timer); look(); return seen; } };
 };
-/** Reads of one kind are each asked once, and a run of Connect's fetcher ends at 20 pages: the 21st comes a run later. */
-const paced = (reads) => new Set(reads.map((read) => read.query)).size === reads.length && reads.length > 20 && reads[20].at - reads[19].at > 30_000
-  && reads.slice(1, 20).every((read, index) => read.at - reads[index].at < 30_000);
+/** Reads of one kind are each asked once. */
+const paced = (reads) => new Set(reads.map((read) => read.query)).size === reads.length;
 const until = async (test, ms) => { for (const end = Date.now() + ms; Date.now() < end; await pause(2000)) if (test()) return true; return test(); };
 const brainRead = async (ctx, name) => { const read = await ctx.check(name, "enclavis-connect control memory.read query", "MemoryReadV1"); return { view: JSON.parse(read.out), path: read.path }; };
 
@@ -69,8 +68,9 @@ const paging = (url, list) => {
   return { items: list.slice(from, from + 1), ...(from + 1 < list.length ? { nextPageToken: `p-${from + 1}` } : {}) };
 };
 
-/** Stand in Gmail and Calendar. Gmail keeps its after: filter and history; Calendar lists every event without a sync token. */
-const google = (state) => (url, request, leased) => {
+/** Stand in Gmail and Calendar. Gmail keeps its after: filter and history; Calendar lists every event without a sync token. A list page takes a second. */
+const google = (state) => (url, request, leased) => /\/(messages|history|events)$/.test(url.pathname) ? pause(1100).then(() => answerOf(state, url, leased)) : answerOf(state, url, leased);
+const answerOf = (state, url, leased) => {
   if (!leased) return [401, { error: { code: 401 } }];
   state.reads.push({ path: url.pathname, query: url.search, at: Date.now() });
   const { mails, events } = state;
@@ -171,19 +171,19 @@ export const steps = [
   },
   {
     user: "The cloud holds connections.wants and leases a token for each source Connect asks for. Then the owner waits for Brain.",
-    see: "Connect reads the last 7 days only: 23 mails and 2 events, never the 8, 9 and 10 day old ones. The reads span two runs: the first stops at 20 pages and keeps its page token, the next goes on from it, and each page is read once. Gmail's history id and Calendar's sync token are kept only after the last page. Each item joins the queue once, with no quoted reply or signature, and each fact becomes a Personal Brain item. Each read is kept as a use of the leased token by Brain, never its value.",
+    see: "Connect reads the last 7 days only: 23 mails and 2 events, never the 8, 9 and 10 day old ones. Connect keeps its page token after each page, and each page is read once. Gmail's history id and Calendar's sync token are kept only after the last page. Each item joins the queue once, with no quoted reply or signature, and each fact becomes a Personal Brain item. Each read is kept as a use of the leased token by Brain, never its value.",
     run: async (ctx, state) => {
       const watch = watchCursors(ctx);
       await leaseBoth(ctx, state, "backfill");
       const want = ["e2", "e5"].map((id) => `${calendarConn}:${id}@${state.events.find((each) => each.id === id).updated}`).concat(["m1", "m3", "m6", ...state.fillers].map((id) => `${mailConn}:${id}`)).sort();
-      await until(() => keys(ctx).join() === want.join(), 240_000);
+      await until(() => keys(ctx).join() === want.join() && state.reads.filter((read) => read.path.startsWith("/calendar/") && !read.query.includes("syncToken")).length >= state.events.length, 240_000);
       const seen = watch.stop();
       const reads = ctx.save("backfill-reads.json", JSON.stringify(state.reads, null, 2));
       const kept = ctx.save("backfill-keys.json", JSON.stringify(keys(ctx), null, 2));
       const cursors = ctx.save("backfill-cursors.json", JSON.stringify(seen, null, 2));
       if (keys(ctx).join() !== want.join()) fail("Connect did not keep exactly the 7 days of mail and events.", kept, reads, cursors);
       const lists = state.reads.filter((read) => read.path === "/gmail/v1/users/me/messages"), listed = state.reads.filter((read) => read.path.startsWith("/calendar/") && !read.query.includes("syncToken"));
-      if (!paced(lists) || lists.length !== 23 || !paced(listed) || listed.length !== state.events.length) fail("Connect did not read the pages over runs, each once, at most 20 a run.", reads);
+      if (!paced(lists) || lists.length !== 23 || !paced(listed) || listed.length !== state.events.length) fail("Connect did not read each page once.", reads);
       const mailEnd = seen.mail.at(-1), calendarEnd = seen.calendar.at(-1);
       if (!seen.mail.some((each) => each.page !== undefined && each.next === "200" && each.history === undefined) || mailEnd.history !== "200" || mailEnd.page !== undefined || mailEnd.next !== undefined
         || seen.mail.some((each) => each.history !== undefined && each.page !== undefined)) fail("Gmail's history id was kept before the last page, or the page token was not kept.", cursors);
@@ -206,7 +206,7 @@ export const steps = [
   },
   {
     user: "21 new mails come to Gmail and an event changes in Calendar. The owner waits.",
-    see: "Connect reads only what changed after its cursor: Calendar with its sync token, and Gmail's history from the id it kept, over two runs of at most 20 pages, each page once. The history id moves on only after the last page, and the run after that starts from the new id. Nothing reads the 7 days again. The new mail and event become Brain items.",
+    see: "Connect reads only what changed after its cursor: Calendar with its sync token, and Gmail's history from the id it kept, a page at a time, each page once. The history id moves on only after the last page, and the run after that starts from the new id. Nothing reads the 7 days again. The new mail and event become Brain items.",
     run: async (ctx, state) => {
       const from = state.reads.length, synced = `syncToken=sync-${state.events.length}`;
       const watch = watchCursors(ctx);
@@ -224,7 +224,7 @@ export const steps = [
       const later = state.reads.slice(from), history = later.filter((read) => read.path === "/gmail/v1/users/me/history" && read.query.includes("startHistoryId=200"));
       if (later.some((read) => read.path === "/gmail/v1/users/me/messages" || read.path === "/gmail/v1/users/me/profile")
         || later.some((read) => read.path.startsWith("/calendar/") && !read.query.includes("syncToken=sync-")) || !later.some((read) => read.query.includes(synced))) fail("Connect read the 7 days again instead of following its cursor.", reads);
-      if (!paced(history) || history.length !== 21 || !later.some((read) => read.query.includes("startHistoryId=221"))) fail("Connect did not read Gmail's history pages over runs, each once, then go on from the new id.", reads);
+      if (!paced(history) || history.length !== 21 || !later.some((read) => read.query.includes("startHistoryId=221"))) fail("Connect did not read Gmail's history pages each once, then go on from the new id.", reads);
       if (!seen.mail.some((each) => each.history === "200" && each.next === "221" && each.page !== undefined) || seen.mail.some((each) => each.history === "221" && each.page !== undefined) || seen.mail.at(-1).history !== "221") fail("Gmail's history id moved on before the last page.", cursors);
       await until(() => ["comet", "orchid"].every((word) => learned(ctx).some((item) => item.text.includes(word))), 480_000);
       const items = ctx.save("brain-items-change.json", JSON.stringify(learned(ctx), null, 2));

@@ -18,6 +18,8 @@ export const observeTokens = 10_000;
 const quietMs = 10 * 60_000;
 export const reflectTokens = 4_000;
 const keepTurnsMs = 7 * 24 * 60 * 60_000;
+/** The time one pass reads ready sessions for; the clock never starts a pass while the last one goes on. */
+const PASS_MS = 45_000;
 
 type Turn = { id: number; agent_id: string; project: string | null; at: string; user_text: string; assistant_text: string };
 type Item = { id: number; text: string; text_hash: string; priority: string; project: string | null; happened_at: string; agent_ids_json: string; sources_json: string; topic: string };
@@ -256,8 +258,13 @@ const observe = async (database: DatabaseSync, sessionHash: string, write: Obser
       && since !== undefined && memoryLearningSince(database, agentId) === since;
   };
   if (!allowed()) { done(); return; }
-  await write(batch.map((turn) => ({ at: turn.at, agentId: turn.agent_id, user: turn.user_text, assistant: turn.assistant_text, sessionId: sessionHash, turnId: turnIdOf(sessionHash, turn.at, turn.user_text, turn.assistant_text) })), project,
-    done, () => allowed() && JSON.stringify(read().slice(0, batch.length)) === JSON.stringify(batch), [sessionHash, batch[0]!.id, last.id]);
+  const observed = batch.map((turn) => ({ at: turn.at, agentId: turn.agent_id, user: turn.user_text, assistant: turn.assistant_text, sessionId: sessionHash, turnId: turnIdOf(sessionHash, turn.at, turn.user_text, turn.assistant_text) }));
+  // The connected service items these turns came from are observed once the observer has read them.
+  const settled = () => {
+    done();
+    if (agentId === servicesAgentId) database.prepare("UPDATE brain_source_items SET observed_at = ? WHERE observed_at IS NULL AND turn_id IN (SELECT value FROM json_each(?))").run(new Date().toISOString(), JSON.stringify(observed.map((turn) => turn.turnId)));
+  };
+  await write(observed, project, settled, () => allowed() && JSON.stringify(read().slice(0, batch.length)) === JSON.stringify(batch), [sessionHash, batch[0]!.id, last.id]);
 };
 
 /** Skip unchanged batches after a review or a possibly charged attempt, across restarts. Never use this hint to authorize writes. */
@@ -346,9 +353,9 @@ const unreadable = new WeakMap<DatabaseSync, { key: string; count: number }>();
 
 /**
  * One pass of Brain's background work: let old turns go, then, unless backing
- * off or past the owner's daily spend, read one ready session, read on in a
- * running backfill, and rewrite one log that grew too long. Nothing on a model
- * call waits on this.
+ * off or past the owner's daily spend, read ready sessions one after another
+ * until PASS_MS is spent, rewriting a log that grew too long after each, and
+ * read on in a running backfill. Nothing on a model call waits on this.
  */
 export const runMemoryOnce = async (database: DatabaseSync, unheld: BrainAsk, now = new Date()): Promise<void> => {
   // A connected service's backfill may reach 90 days back, so its queued items keep that long.
@@ -361,8 +368,12 @@ export const runMemoryOnce = async (database: DatabaseSync, unheld: BrainAsk, no
   // A call that goes out ends a spend hold.
   const ask = spendGate(database, (...call) => { database.prepare("UPDATE memory_state SET last_error_kind = NULL WHERE last_error_kind = 'spend_held'").run(); return unheld(...call); },
     () => limit === undefined ? undefined : limit - memorySpentToday(database, now));
+  // A session read in this pass is not read again in it, as a session that moved projects keeps turns for the next pass.
+  const tried: string[] = [];
   // SAFETY: one aggregate row.
-  const ready = database.prepare("SELECT session_hash FROM memory_turns GROUP BY session_hash HAVING sum(tokens) >= ? OR max(at) <= ? ORDER BY min(at) LIMIT 1").get(observeTokens, new Date(now.getTime() - quietMs).toISOString()) as { session_hash: string } | undefined;
+  const readyQuery = database.prepare("SELECT session_hash FROM memory_turns WHERE session_hash NOT IN (SELECT value FROM json_each(?)) GROUP BY session_hash HAVING sum(tokens) >= ? OR max(at) <= ? ORDER BY min(at) LIMIT 1");
+  const nextReady = () => readyQuery.get(JSON.stringify(tried), observeTokens, new Date(now.getTime() - quietMs).toISOString()) as { session_hash: string } | undefined;
+  let ready = nextReady();
   const backfilling = backfillRunning(database);
   if (ready === undefined && grownLog(database) === undefined && !backfilling) return;
   let doing: "pick" | "observe" | "backfill" | "reflect" = "pick";
@@ -388,10 +399,10 @@ export const runMemoryOnce = async (database: DatabaseSync, unheld: BrainAsk, no
         throw error;
       }
     };
-    if (ready !== undefined) { doing = "observe"; await observe(database, ready.session_hash, write); }
-    if (backfilling && canSpend()) { doing = "backfill"; await runBackfill(database, write, canSpend, observeTokens); }
-    const grown = grownLog(database);
-    if (grown !== undefined) {
+    // A log that grew too long is rewritten before the next session adds to it.
+    const rewriteGrown = async () => {
+      const grown = grownLog(database);
+      if (grown === undefined) return;
       doing = "reflect";
       try { await reflect(database, ask, models.reflector, grown); }
       catch (error) {
@@ -401,7 +412,15 @@ export const runMemoryOnce = async (database: DatabaseSync, unheld: BrainAsk, no
         console.error(JSON.stringify({ event: "memory_runner_failed", doing, kind: error instanceof UnreadableNotes ? "unreadable_notes" : "reflection_failed" }));
       }
       database.prepare("INSERT INTO memory_reflected (revision) VALUES (?) ON CONFLICT DO NOTHING").run(grown.revision);
+    };
+    for (const end = Date.now() + PASS_MS; ready !== undefined && Date.now() < end; ready = nextReady()) {
+      doing = "observe";
+      tried.push(ready.session_hash);
+      await observe(database, ready.session_hash, write);
+      await rewriteGrown();
     }
+    if (backfilling && canSpend()) { doing = "backfill"; await runBackfill(database, write, canSpend, observeTokens); }
+    await rewriteGrown();
     // A pass with no call leaves a spend hold standing.
     database.prepare("UPDATE memory_state SET failures = 0, backoff_until = NULL, last_error_kind = CASE last_error_kind WHEN 'spend_held' THEN 'spend_held' END WHERE singleton = 1").run();
   } catch (error) {

@@ -51,18 +51,18 @@ const offerOf = (state, google, acme, acmeName = "Acme Books") => ({ connections
 ] });
 
 const discoveryPaths = ["/$discovery/rest", "/discovery/v1/apis/calendar/v3/rest"];
-/** A loopback stand in API. answer(url, request) gives [status, body]; every request is kept with which bearer it carried. */
+/** A loopback stand in API. answer(url, request) gives [status, body], or a promise of it, with headers third if any; every request is kept with which bearer it carried. */
 export const startApi = async (tokenOf, answer) => {
   let port = await freePort();
   while (reserved.has(port)) port = await freePort();
   const api = { origin: `http://127.0.0.1:${port}`, calls: [] };
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const url = new URL(request.url, api.origin);
     const bearer = request.headers.authorization;
     const leased = tokenOf() !== undefined && bearer === `Bearer ${tokenOf()}`;
     if (!discoveryPaths.includes(url.pathname)) api.calls.push({ path: url.pathname, bearer: bearer === undefined ? "none" : leased ? "the leased token" : "another value", tenant: request.headers["acme-tenant-id"] ?? "none" });
-    const [status, body] = answer(url, request, leased);
-    response.writeHead(status, { "content-type": "application/json" });
+    const [status, body, headers = {}] = await answer(url, request, leased);
+    response.writeHead(status, { "content-type": "application/json", ...headers });
     response.end(JSON.stringify(body));
   });
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
