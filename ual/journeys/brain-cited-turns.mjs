@@ -299,24 +299,26 @@ export const steps = [
     },
   },
   {
-    user: `The cloud sends 24 Personal notes with brain.apply. Two are the same note, "${DUPLICATE}", under the cloud's ids cloud:dup-a and cloud:dup-b. The owner waits for Brain to shorten its notes. Then the cloud resumes from its cursor.`,
-    see: "Brain's reflector merges the two notes into cloud:dup-a. The cloud gets a forget under its own id cloud:dup-b, made by this Connect, and no forget under a Mac id.",
+    user: `The cloud sends 45 Personal notes with brain.apply in two calls, as the remote takes at most 128 KiB a request: about 41,000 tokens in all, past the 40,000 tokens at which Brain shortens its notes. Two are the same note, "${DUPLICATE}", under the cloud's ids cloud:dup-a and cloud:dup-b. The owner waits for Brain to shorten its notes. Then the cloud resumes from its cursor.`,
+    see: "Brain's reflector merges the two notes into the one its model names first. The cloud gets a forget under its own id for the other, made by this Connect, and no forget under a Mac id.",
     run: async (ctx, state) => {
       const at = new Date(Date.now() - 7_200_000).toISOString();
-      const notes = Array.from({ length: 22 }, (_, n) => ({ itemId: `cloud:note-${n + 1}`, text: `Locker ${n + 1} in the north office holds spare cables.`, topic: "Lockers" }));
+      const shelf = (n) => `Locker ${n} in the north office holds spare cables. Shelf list: ${Array.from({ length: 500 }, (_, tag) => `L${n}-${tag + 1}`).join(" ")}`.slice(0, 3700);
+      const notes = Array.from({ length: 43 }, (_, n) => ({ itemId: `cloud:note-${n + 1}`, text: shelf(n + 1), topic: "Storage" }));
       const sent = [...notes, { itemId: "cloud:dup-a", text: DUPLICATE, topic: "Parking" }, { itemId: "cloud:dup-b", text: DUPLICATE, topic: "Parking" }]
         .map((item) => ({ op: "upsert", origin: "cloud", mode: "on", item: { ...item, priority: "medium", project: null, happenedAt: at, agents: ["opencode"] } }));
-      const applied = await cloud(ctx, state, "apply-notes", "brain.apply", "commit", { changes: sent });
-      if (applied.status !== 200 || applied.body?.applied !== 24 || applied.body.refused.length) fail("brain.apply did not apply the 24 notes.", applied.path);
+      const applied = [await cloud(ctx, state, "apply-notes-1", "brain.apply", "commit", { changes: sent.slice(0, 22) }), await cloud(ctx, state, "apply-notes-2", "brain.apply", "commit", { changes: sent.slice(22) })];
+      if (applied.some((each) => each.status !== 200 || each.body.refused.length) || applied.reduce((sum, each) => sum + (each.body?.applied ?? 0), 0) !== sent.length) fail("brain.apply did not apply the 45 notes.", ...applied.map((each) => each.path));
       const left = () => readDb(ctx, "SELECT sync_item_id, origin FROM memory_items WHERE sync_item_id IN ('cloud:dup-a', 'cloud:dup-b')");
-      for (const end = Date.now() + 5 * 60_000; Date.now() < end && left().length !== 1; await pause(10_000));
+      for (const end = Date.now() + 10 * 60_000; Date.now() < end && left().length !== 1; await pause(10_000));
       const evidence = ctx.save("merged.json", JSON.stringify(left(), null, 2));
-      if (left().length !== 1 || left()[0].sync_item_id !== "cloud:dup-a" || left()[0].origin !== "reflector") fail("Brain's reflector did not merge cloud:dup-b into cloud:dup-a.", evidence);
+      if (left().length !== 1 || left()[0].origin !== "reflector") fail("Brain's reflector did not merge cloud:dup-a and cloud:dup-b into one note.", evidence);
+      const gone = left()[0].sync_item_id === "cloud:dup-a" ? "cloud:dup-b" : "cloud:dup-a";
       const after = await changes(ctx, state, "after-merge", state.cursor);
       const forgets = after.body.changes.filter((each) => each.op === "forget").map((each) => each.itemId);
-      if (!ownOrigin(after.body) || forgets.join() !== "cloud:dup-b") fail("The cloud did not get the forget under its own id cloud:dup-b.", after.path);
+      if (!ownOrigin(after.body) || forgets.join() !== gone) fail(`The cloud did not get the forget under its own id ${gone}.`, after.path);
       state.cursor = after.body.cursor;
-      return [applied.path, evidence, after.path];
+      return [...applied.map((each) => each.path), evidence, after.path];
     },
   },
   {
