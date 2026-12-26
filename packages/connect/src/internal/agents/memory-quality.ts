@@ -258,6 +258,9 @@ export const confirmedUpdate = (prior: { text: string; priority: string; topic: 
 
 type ContextItem = { id: number; topic: string; text: string; text_hash: string; happened_at: string; agent_ids_json: string; priority: string; project: string | null };
 
+/** Mastra's reflection threshold: a log is rewritten once it grows past this, and each call is shown at most this much of it. */
+export const reflectTokens = 40_000;
+
 /** Reserve space for framing at the caller. Never cut a fact or its qualifications in half. */
 export const memoryContext = (database: DatabaseSync, project: string | null, render: (item: ContextItem) => string, framing = 0, now = Date.now(), visible?: Set<number>): string => {
   const rows = database.prepare(`SELECT id, topic, text, text_hash, happened_at, agent_ids_json, priority, project,
@@ -267,7 +270,7 @@ export const memoryContext = (database: DatabaseSync, project: string | null, re
   const seen = new Set<string>();
   const excluded = forgottenEvidence(database, project);
   const retired = retiredEvidence(database, project);
-  let remaining = 8_192 - framing;
+  let remaining = reflectTokens * 4 - framing;
   const lines: string[] = [];
   // SAFETY: named memory_items columns, already scoped and ranked.
   for (const item of rows.iterate(project) as Iterable<ContextItem & { corrected: number }>) {

@@ -11,12 +11,11 @@ import { currentMemoryProject } from "./memory-project.js";
 import { observerPrompt, observerSystem, parseNotes, reflectorPrompt, reflectorSystem, type WrittenNote } from "./memory-prompts.js";
 import { redactSecrets } from "./memory-redact.js";
 import { keepTurn, turnIdOf, turnRefs, type TurnRef } from "./memory-turns.js";
-import { confirmedUpdate, currentFact, digest, eraseGeneration, factKeys, fingerprints, forgottenEvidence, identifierKeys, memoryContext, needsExactFact, noteHash, recalledFact, remainingEvidence, replacementQuote, retiredEvidence, scrubQueuedEvidence } from "./memory-quality.js";
+import { confirmedUpdate, currentFact, digest, eraseGeneration, factKeys, fingerprints, forgottenEvidence, identifierKeys, memoryContext, needsExactFact, noteHash, recalledFact, reflectTokens, remainingEvidence, replacementQuote, retiredEvidence, scrubQueuedEvidence } from "./memory-quality.js";
 
-/* Batch sizes, not limits: a session is read once it holds this much or has gone quiet, and a log is rewritten once it grows past this. */
-export const observeTokens = 10_000;
+/* Mastra's sizes, not limits: a session is read once it holds this much or has gone quiet; reflectTokens (memory-quality.ts) bounds the log. */
+export const observeTokens = 30_000;
 const quietMs = 10 * 60_000;
-export const reflectTokens = 4_000;
 const keepTurnsMs = 7 * 24 * 60 * 60_000;
 /** The time one pass reads ready sessions for; the clock never starts a pass while the last one goes on. */
 const PASS_MS = 45_000;
@@ -29,7 +28,7 @@ class UnreadableNotes extends Error { constructor() { super("Brain's model gave 
 class NoMemoryModel extends Error { constructor() { super("No priced model passed Brain's probe"); this.name = "NoMemoryModel"; } }
 
 /** The same fact written with other spacing or case is the same fact. */
-export { noteHash };
+export { noteHash, reflectTokens };
 const nameOf = (agentId: string): string => agentDisplayName(agentId) ?? "another harness";
 /** General notes reach every project, so never promote a known project hash to general. */
 const known = (database: DatabaseSync, text: string, hash: string, project: string | null, correction: boolean, keys: string[]): boolean => {
@@ -270,8 +269,9 @@ const observe = async (database: DatabaseSync, sessionHash: string, write: Obser
 /** Skip unchanged batches after a review or a possibly charged attempt, across restarts. Never use this hint to authorize writes. */
 type Batch = { project: string | null; items: Item[]; revision: string };
 const grownLog = (database: DatabaseSync): Batch | undefined => {
+  // A log is as long as its notes read to the reflector, each costed as below, never as a count of notes.
   const scopes = database.prepare(`SELECT project FROM memory_items WHERE state = 'active' AND priority != 'high'
-    GROUP BY project HAVING count(*) >= 24 OR (count(*) > 1 AND sum(length(text)) >= ?) ORDER BY count(*) DESC`);
+    GROUP BY project HAVING count(*) > 1 AND sum(length(text) + length(topic) + 64) >= ? ORDER BY sum(length(text) + length(topic) + 64) DESC`);
   const rows = database.prepare(`${evidence} AND priority != 'high' ORDER BY priority, topic, happened_at DESC, id DESC`);
   const seen = database.prepare("SELECT 1 FROM memory_reflected WHERE revision = ?");
   // SAFETY: named scope and evidence columns from active memory_items.
@@ -287,7 +287,7 @@ const grownLog = (database: DatabaseSync): Batch | undefined => {
     for (const item of rows.iterate(project) as Iterable<Item>) {
       const cost = item.text.length + item.topic.length + 64;
       if (cost > reflectTokens * 4 - 128) continue;
-      if (items.length === 48 || size + cost > reflectTokens * 4) {
+      if (size + cost > reflectTokens * 4) {
         const batch = pending();
         if (batch) return batch;
         items = [];

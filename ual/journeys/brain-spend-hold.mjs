@@ -1,10 +1,12 @@
 // Brain learns from quiet sessions while its daily spend has room. Brain holds the owner's daily spend
 // before each call: the prompt at the dearest rate that can apply to it must fit in what is left. A
-// model's long context rate applies only past its tier, 272,000 prompt tokens for gpt-6.3-astra, so a
-// prompt of a few kilobytes is priced at the base rate. Here the limit is 15 cents: more than twice a
-// short Brain prompt at the base rate, less than the first prompt at the long context rate. OpenCode
-// talks to a loopback stand in for gpt-6.3-astra through Connect; Brain's observer and reflector are
-// the same stand in, scripted. The reflector answers no notes, which Brain logs and passes over. A restart
+// model's long context rate applies only past its tier, 272,000 prompt tokens for gpt-6.3-astra, so even
+// a full Brain prompt of about 40,000 tokens is priced at the base rate. Here the limit is 3 dollars: more
+// than the dearest Brain prompt at the base rate, less than one at the long context rate. OpenCode talks
+// to a loopback stand in for gpt-6.3-astra through Connect; Brain's observer and reflector are the same
+// stand in, scripted. As in Mastra's observational memory, the reflector reads the notes only once they
+// pass 40,000 tokens, in batches bounded by tokens and not by a count, and each call is shown up to
+// 40,000 tokens of notes. The reflector answers no notes, which Brain logs and passes over. A restart
 // does not read the same notes again. When the spend left cannot cover the next call, Brain holds, says so
 // once in the log and in its problem, and goes on as soon as the owner raises the spend. A plan's calls are
 // not money spent: on an OpenCode Go key, a stand in for opencode.ai that Connect reaches through a loopback
@@ -25,7 +27,7 @@ export const title = "Brain learns from quiet sessions within its daily spend";
 export const needs = ["opencode"];
 
 const model = "gpt-6.3-astra";
-const cents = 15;
+const cents = 300;
 const quietMs = 10 * 60_000;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const words = (content) => Array.isArray(content) ? content.map((part) => part.text ?? "").join(" ") : content ?? "";
@@ -37,6 +39,12 @@ const secondAsk = "We release from the main branch every Tuesday. Reply with the
 const thirdAsk = "The blue team owns the billing service. Reply with the single word ok";
 const fourthAsk = "The design files live in the studio folder. Reply with the single word ok";
 const fifthAsk = "The support rota changes every Monday. Reply with the single word ok";
+// About 42,000 tokens of notes as Brain costs them for the reflector: past Mastra's 40,000, and far past 48 notes.
+const ledger = Array.from({ length: 1_500 }, (_, index) => `The ledger entry ${index + 1} sits on shelf ${index + 1}.`);
+const ledgerAsk = `Our ledger shelves are final. ${ledger.join(" ")} Reply with the single word ok`;
+const shiftAsk = "The night shift starts at ten. Reply with the single word ok";
+const reflectChars = 160_000;
+const texts = (value) => typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(texts) : [];
 const planModel = "glm-5.3";
 const goEndpoint = "https://opencode.ai/zen/go/v1";
 const heldProblem = "Brain stopped learning for today. Its next step costs more than what is left of today's spend. Brain starts again at midnight, or when you raise Daily spend in Brain settings.";
@@ -151,39 +159,67 @@ export const steps = [
   },
   {
     user: "The owner leaves both sessions quiet for ten minutes, then reads Brain.",
-    see: "Brain learns all 24 card places, then the release day, each with a fresh learned time. Its reflector answer has no notes in it: Connect logs that and goes on, and the next session is still learned, with the topics already in use shown to the observer. No turn is left waiting. Brain spent under its limit.",
+    see: "Brain learns all 24 card places, then the release day, each with a fresh learned time, with the topics already in use shown to the observer. No turn is left waiting. Brain spent under its limit.",
     run: async (ctx, state) => {
       const all = () => cards.every((card) => learned(ctx).some((item) => card.startsWith(item.text))) && learned(ctx).some((item) => item.text.includes("main branch every Tuesday"));
       await until(() => all() && queued(ctx).turns === 0, Math.max(0, state.askedAt + quietMs - Date.now()) + 6 * 60_000);
       const items = ctx.save("brain-items.json", JSON.stringify(learned(ctx), null, 2));
       const order = ctx.save("brain-calls.json", JSON.stringify(state.order, null, 2));
       const prompts = ctx.save("brain-prompts.json", JSON.stringify(state.fixtures.model.calls.map((sent) => [words(sent.messages?.[0]?.content).slice(0, 40), words(sent.messages?.at(-1)?.content)]).filter(([system]) => /^(Keep only|Identify)/.test(system)), null, 2));
-      const log = readFileSync(join(ctx.dir, "daemon.log"), "utf8").split("\n").filter((line) => line.includes("memory_runner_failed") || line.includes("memory_"));
-      const logged = ctx.save("brain-log.txt", log.join("\n"));
       const { view, path } = await brainRead(ctx, "brain-after");
       const waiting = ctx.save("queued-after.json", JSON.stringify(queued(ctx), null, 2));
-      if (!all()) fail(`Brain did not learn the quiet sessions. It spent ${view.spend?.spentTodayCents?.toFixed(3)} of ${cents} cents today and shows ${view.learning?.problem ?? "no problem"}.`, path, items, order, waiting, logged);
+      if (!all()) fail(`Brain did not learn the quiet sessions. It spent ${view.spend?.spentTodayCents?.toFixed(3)} of ${cents} cents today and shows ${view.learning?.problem ?? "no problem"}.`, path, items, order, waiting);
       if (queued(ctx).turns !== 0) fail("Turns are still waiting for Brain.", waiting, path);
       const stamps = learned(ctx).map((item) => Date.parse(item.learned_at));
       if (stamps.some((at) => !(at >= state.askedAt))) fail("A note has no learned time after the asks.", items);
-      const cardsAt = state.order.findIndex((step) => step === `observe:${cards.length}`), releaseAt = state.order.lastIndexOf("observe:1");
-      const reflected = state.order.indexOf("reflect", cardsAt);
-      if (!(cardsAt >= 0 && reflected > cardsAt && releaseAt > reflected)) fail("Brain did not read the release session after the reflector failed.", order);
-      if (!log.some((line) => line.includes('"doing":"reflect"') && line.includes('"kind":"unreadable_notes"'))) fail("Connect did not log the reflector's answer as unreadable.", logged);
       const release = state.fixtures.model.calls.map((sent) => words(sent.messages?.at(-1)?.content)).find((prompt) => prompt.endsWith("Write the new notes.") && prompt.includes("main branch every Tuesday"));
       if (!/## Topics in use\n\n\{Team facts\}\n\n## Conversation/.test(release ?? "")) fail("Brain's observer was not shown the topics in use.", prompts);
       if (!(view.spend?.spentTodayCents < cents) || view.learning?.problem) fail("Brain went past its limit or shows a problem.", path);
-      return [items, order, prompts, logged, path, waiting];
+      state.smallLog = { notes: learned(ctx).length, reflects: reflects(state) };
+      return [items, order, prompts, path, waiting];
     },
   },
   {
-    user: "The owner restarts Connect and leaves it for three minutes.",
+    user: `In the work folder, types an OpenCode ask that lists ${ledger.length} ledger shelves, then one that says when the night shift starts, leaves both quiet for ten minutes, then types one more short ask.`,
+    see: "Brain made no reflect call while its notes were under 40,000 tokens. Once the ledger is learned the reflector reads one batch of far more than 48 notes, no prompt past 160,000 characters. Its answer has no notes in it: Connect logs that and goes on, and the night shift is still learned. The last ask carries more than the old 8,192 characters of notes, and no more than 160,000.",
+    run: async (ctx, state) => {
+      const first = await ask(ctx, "ask-ledger", ledgerAsk);
+      const second = await ask(ctx, "ask-shift", shiftAsk);
+      const askedAt = Date.now();
+      const all = () => learned(ctx).some((item) => item.text.includes(`ledger entry ${ledger.length} sits`)) && learned(ctx).some((item) => item.text.includes("night shift starts at ten"));
+      await until(() => all() && queued(ctx).turns === 0, Math.max(0, askedAt + quietMs - Date.now()) + 6 * 60_000);
+      const callsBefore = state.fixtures.model.calls.length;
+      const last = await ctx.check("ask-after-ledger", `opencode run -m enclavis-connect/${model} "Reply with the single word ok"`, [/^ok\s*$/m], { timeoutMs: 300_000 });
+      const order = ctx.save("ledger-calls.json", JSON.stringify(state.order, null, 2));
+      const log = readFileSync(join(ctx.dir, "daemon.log"), "utf8").split("\n").filter((line) => line.includes("memory_"));
+      const logged = ctx.save("ledger-log.txt", log.join("\n"));
+      const batches = state.fixtures.model.calls.filter((sent) => words(sent.messages?.[0]?.content).startsWith("Identify semantic repeats")).map((sent) => words(sent.messages?.at(-1)?.content))
+        .map((prompt) => ({ notes: prompt.split("\n").filter((line) => /^#\d+ /.test(line)).length, chars: prompt.length }));
+      const blocks = state.fixtures.model.calls.slice(callsBefore).flatMap(texts).filter((text) => text.startsWith("<memory note="));
+      const sized = ctx.save("ledger-sizes.json", JSON.stringify({ smallLog: state.smallLog, notes: learned(ctx).length, reflectBatches: batches, injectedChars: blocks.map((block) => block.length) }, null, 2));
+      if (!all()) fail("Brain did not learn the ledger and the night shift.", order, logged, sized);
+      // Every problem is listed at once, so one run against the old count rules shows each.
+      const problems = [];
+      if (state.smallLog.reflects !== 0) problems.push(`Brain made ${state.smallLog.reflects} reflect calls on ${state.smallLog.notes} notes, under 40,000 tokens.`);
+      if (!batches.some((batch) => batch.notes > 48)) problems.push(`No reflect batch held more than 48 notes: ${batches.map((batch) => batch.notes).join(", ") || "none"}.`);
+      if (batches.some((batch) => batch.chars > reflectChars)) problems.push(`A reflect prompt was longer than ${reflectChars} characters.`);
+      const ledgerAt = state.order.indexOf(`observe:${ledger.length}`), reflected = state.order.indexOf("reflect", ledgerAt), shiftAt = state.order.lastIndexOf("observe:1");
+      if (!(ledgerAt >= 0 && reflected > ledgerAt && shiftAt > reflected)) problems.push("Brain did not read the night shift session after the reflector failed.");
+      if (!log.some((line) => line.includes('"doing":"reflect"') && line.includes('"kind":"unreadable_notes"'))) problems.push("Connect did not log the reflector's answer as unreadable.");
+      if (!blocks.length || blocks.some((block) => block.length <= 8_192 || block.length > reflectChars)) problems.push(`The last ask carried ${blocks.map((block) => block.length).join(", ") || "no"} characters of notes, not more than 8192 and at most ${reflectChars}.`);
+      if (problems.length) fail(problems.join(" "), order, logged, sized, last.path);
+      return [first.path, second.path, last.path, order, logged, sized];
+    },
+  },
+  {
+    user: "The owner waits for Brain to read the last ask, restarts Connect and leaves it for three minutes.",
     see: "Brain does not read the same notes again: the stand in gets no new reflect call.",
     run: async (ctx, state) => {
-      // Both reflections are kept before the restart, so the restart cannot cut one short.
-      await until(() => reflects(state) === 2 && readDb(ctx, "SELECT count(*) AS n FROM memory_reflected")[0].n === 2, 3 * 60_000);
+      // Every reflection is kept, and the last ask's session read, before the restart, so the restart cannot cut one short.
+      let before = -1;
+      const settled = () => { const now = reflects(state), ok = now > 0 && now === before && queued(ctx).turns === 0 && readDb(ctx, "SELECT count(*) AS n FROM memory_reflected")[0].n === now; before = now; return ok; };
+      if (!await until(settled, quietMs + 4 * 60_000)) fail("Brain's reflect calls and kept reflections did not settle before the restart.", ctx.save("before-restart.json", JSON.stringify(state.order, null, 2)));
       state.reflected = reflects(state);
-      if (state.reflected !== 2) fail(`The stand in got ${state.reflected} reflect calls before the restart, not 2.`, ctx.save("before-restart.json", JSON.stringify(state.order, null, 2)));
       await ctx.stopConnect({ graceful: true });
       await ctx.start();
       await pause(3.5 * 60_000);
@@ -214,20 +250,20 @@ export const steps = [
     },
   },
   {
-    user: "The owner raises Brain's daily spend to one dollar.",
-    see: "Within minutes Brain reads the held session and learns who owns billing. The problem clears. The notes changed, so the reflector reads them again, once. The hold was logged once in all.",
+    user: "The owner raises Brain's daily spend to three dollars.",
+    see: "Within minutes Brain reads the held session and learns who owns billing. The problem clears. The notes changed, so the reflector reads the batches that changed, each once, the newest with billing in it. The hold was logged once in all.",
     run: async (ctx, state) => {
-      const spend = await ctx.check("raise-spend", `enclavis-connect control memory.change commit '{"op":"spend","cents":100}' --confirm`);
+      const spend = await ctx.check("raise-spend", `enclavis-connect control memory.change commit '{"op":"spend","cents":${cents}}' --confirm`);
       const billing = () => learned(ctx).some((item) => item.text.includes("blue team owns the billing service"));
-      await until(() => billing() && reflects(state) === state.reflected + 1, 4 * 60_000);
+      const fresh = () => state.fixtures.model.calls.filter((sent) => words(sent.messages?.[0]?.content).startsWith("Identify semantic repeats")).slice(state.reflected).map((sent) => words(sent.messages?.at(-1)?.content));
+      await until(() => billing() && fresh().some((prompt) => prompt.includes("blue team owns the billing service")), 4 * 60_000);
       const { view, path } = await brainRead(ctx, "brain-resumed");
       const order = ctx.save("resumed-calls.json", JSON.stringify(state.order, null, 2));
       const logged = ctx.save("hold-log-after.txt", holdLines(ctx).join("\n"));
       if (!billing()) fail("Brain did not learn the held session after the spend was raised.", path, order);
       if (view.learning?.problem) fail(`The problem did not clear: ${view.learning.problem}`, path);
-      if (reflects(state) !== state.reflected + 1) fail(`Changed notes gave ${reflects(state) - state.reflected} reflect calls, not 1.`, order);
-      const last = state.fixtures.model.calls.map((sent) => [words(sent.messages?.[0]?.content), words(sent.messages?.at(-1)?.content)]).filter(([system]) => system.startsWith("Identify semantic repeats")).at(-1);
-      if (!last?.[1].includes("blue team owns the billing service")) fail("The new reflect call did not read the changed notes.", order);
+      if (new Set(fresh()).size !== fresh().length) fail("The reflector read the same batch twice.", order);
+      if (!fresh().some((prompt) => prompt.includes("blue team owns the billing service"))) fail("No new reflect call read the changed notes.", order);
       if (holdLines(ctx).length !== 1) fail("Connect logged the hold again.", logged);
       return [spend.path, path, order, logged];
     },
