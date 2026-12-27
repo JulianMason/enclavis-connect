@@ -172,7 +172,8 @@ export const checkDatabaseFiles = (path: string): string | undefined => {
   let identity: string | undefined;
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     const file = lstatSync(path + suffix, { bigint: true, throwIfNoEntry: false });
-    if (!file) continue;
+    // A name being removed, such as the journal SQLite deletes when a lock is released, can show zero links. That file is gone.
+    if (!file || file.nlink === 0n) continue;
     if (!file.isFile() || file.nlink !== 1n || process.platform !== "win32" && Number(file.uid) !== process.getuid?.()) throw new Error("Check the Connect database files. Use regular files owned by this account without links.");
     if (!suffix) identity = `${file.dev}:${file.ino}`;
     else if (!identity) throw new Error("Connect found database sidecars without the database. Preserve them for recovery.");
