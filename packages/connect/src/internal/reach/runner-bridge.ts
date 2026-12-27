@@ -82,8 +82,8 @@ export interface RunnerBridge {
   bytes(method: string, target: URL, asked: Readonly<Record<string, unknown>>, reply: BytesReply, who?: LinkMember): BytesRequest;
   /** Revokes Connect's runner session and closes every runner WebSocket at once. */
   end(): void;
-  /** How many runner WebSockets are open now, and when one last opened or closed. */
-  activity(): { readonly open: number; readonly lastAt?: string };
+  /** How many runner WebSockets are open now. */
+  activity(): { readonly open: number };
   /** As end, for Connect's stop: no runner WebSocket after it, and the revoke waits a few seconds at most. */
   close(): Promise<void>;
   /** Whether this Mac's runner answers: ready, installed but not answering, or no command at all. */
@@ -189,7 +189,6 @@ const ticketFor = async (port: number, token: string): Promise<string | 401 | un
 export const createRunnerBridge = (options: { readonly paused: () => boolean; readonly log?: (line: Record<string, string>) => void }): RunnerBridge => {
   const log = options.log ?? ((line) => console.error(JSON.stringify(line)));
   const sockets = new Set<WebSocket>();
-  let lastAt: string | undefined;
   let held: { readonly place: RunnerPlace; readonly token: string; readonly expiresAt: number } | undefined;
   // Each end starts a new generation, so a session or socket made while it ran is not kept.
   let generation = 0;
@@ -261,9 +260,8 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       query.set("wsTicket", pass);
       const socket = loopbackSocket(`ws://127.0.0.1:${at.port}${asked.pathname}?${query}`, protocols, memberHeaders(who));
       sockets.add(socket);
-      lastAt = new Date().toISOString();
       socket.on("error", () => undefined);
-      socket.on("close", () => { sockets.delete(socket); lastAt = new Date().toISOString(); });
+      socket.on("close", () => sockets.delete(socket));
       return socket;
     },
     get: async () => {
@@ -352,7 +350,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       };
     },
     end: () => void end(),
-    activity: () => ({ open: sockets.size, ...(lastAt === undefined ? {} : { lastAt }) }),
+    activity: () => ({ open: sockets.size }),
     state,
     installOnce: async () => {
       const now = await state();

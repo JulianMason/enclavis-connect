@@ -35,8 +35,9 @@ The service unit carries the data folder, the socket, `XDG_DATA_HOME` and `XDG_S
 
 | Field | Meaning |
 |-------|---------|
-| `busy` | `true` while a model or tool call, a scheduled run or an agent turn is live, or while a device holds a runner WebSocket open through Connect. |
-| `lastActivityAt` | The newest start or end of any of those, as an ISO time. `null` when there is none. |
+| `busy` | `true` while a model or tool call, a scheduled run or an agent turn is live. |
+| `open` | How many runner WebSockets devices hold open through Connect: one for each open tab. An open tab with nothing live is not busy and does not move `lastActivityAt`, so the machine can idle with a tab open. |
+| `lastActivityAt` | The newest start or end of any of the work `busy` counts, as an ISO time. `null` when there is none. |
 | `nextDueAt` | The earliest next time of a live schedule in this data folder, as an ISO time. `null` when there is none. |
 
 ## Secrets and approvals

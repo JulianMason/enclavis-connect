@@ -5,7 +5,7 @@
 // from the setting ENCLAVIS_CONNECT_RUNNER, which a Connect on its default data
 // folder ignores. Tokens are made fresh here and written to no evidence file. At the end the runner
 // command issues a session, and the web app opens the runner's live browser stream and uses its
-// download and upload routes, while enclavis-connect control activity reports the open socket.
+// download and upload routes, while enclavis-connect control activity counts the open socket without calling it work.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -520,7 +520,7 @@ function gateSteps() {
 const activity = async (ctx, name) => {
   const read = await ctx.check(name, "enclavis-connect control activity");
   const said = JSON.parse(read.out);
-  if (Object.keys(said).sort().join() !== "busy,lastActivityAt,nextDueAt" || typeof said.busy !== "boolean") fail("control activity did not print busy, lastActivityAt and nextDueAt alone.", read.path);
+  if (Object.keys(said).sort().join() !== "busy,lastActivityAt,nextDueAt,open" || typeof said.busy !== "boolean" || typeof said.open !== "number") fail("control activity did not print busy, open, lastActivityAt and nextDueAt alone.", read.path);
   return { ...said, path: read.path };
 };
 const stream = "/api/preview-stream/ws?threadId=thread-7&tabId=tab-3&wsTicket=device-ticket";
@@ -531,7 +531,7 @@ function streamSteps() {
     {
       setup: "The runner command now issues a session as the runner does: auth session list prints none, issue prints a token for 24 hours. The stand in runner mints a WebSocket ticket for that token alone, and serves its live browser stream only with such a ticket and a thread and tab.",
       user: "Reads enclavis-connect control activity. The web app opens the browser stream on the phone's link, sending a wsTicket of its own, and keeps it open. Activity is read again. The desk device opens the same path on its link.",
-      see: "Before: busy false. The phone's stream opens and its first message is the runner's. The runner saw one wsTicket, Connect's, never the web app's, with thread-7 and tab-3. Activity says busy true while it is open. The desk device is refused with 403 and the runner sees no request from it.",
+      see: "Before: busy false and open 0. The phone's stream opens and its first message is the runner's. The runner saw one wsTicket, Connect's, never the web app's, with thread-7 and tab-3. While it is open Activity says open 1, still busy false, and the same lastActivityAt. The desk device is refused with 403 and the runner sees no request from it.",
       run: async (ctx, state) => {
         state.session = `session-${randomBytes(24).toString("base64url")}`;
         writeFileSync(state.command, `#!/bin/sh\necho "$1 $2 $3" >> "${state.calls}"\ncase "$1 $2 $3" in\n"auth session list") echo '[]' ;;\n"auth session issue") echo '{"token":"${state.session}","expiresAt":"${new Date(Date.now() + 24 * 3_600_000).toISOString()}"}' ;;\n"auth session revoke") ;;\n*) exit 1 ;;\nesac\n`, { mode: 0o755 });
@@ -545,11 +545,12 @@ function streamSteps() {
         const desk = refusal(await state.browser.evaluate(`socket("desk", ${JSON.stringify(stream)})`));
         const seenDesk = since(state, middle);
         state.heldFrom = from;
+        state.activityBefore = before;
         const evidence = ctx.save("stream-open.json", JSON.stringify({ before, held, runnerSawPhone: seenPhone, open, relinked, desk, runnerSawDesk: seenDesk }, null, 2));
-        if (before.busy !== false) fail("Activity said busy before anything was live, so busy true later proves nothing.", evidence, before.path);
+        if (before.busy !== false || before.open !== 0) fail("Activity said busy or an open socket before anything was open.", evidence, before.path);
         if (!held.opened || held.first !== "frame for tab-3") fail("The phone did not open the runner's browser stream.", evidence);
         if (seenPhone.length !== 1 || seenPhone[0].ticket !== "connect" || seenPhone[0].tickets !== 1 || seenPhone[0].threadId !== "thread-7" || seenPhone[0].tabId !== "tab-3") fail("The runner did not get Connect's own ticket alone with the thread and tab.", evidence);
-        if (open.busy !== true) fail("Activity did not say busy while the stream was open.", evidence, open.path);
+        if (open.open !== 1 || open.busy !== false || open.lastActivityAt !== before.lastActivityAt) fail("Activity did not count the open stream in open alone, or called it work.", evidence, open.path);
         if (relinked !== "linked" || desk.opened || desk.status !== 403 || typeof desk.code !== "string") fail("The desk device was not refused the browser stream with 403.", evidence);
         if (seenDesk.length !== 0) fail("The runner saw a request from the desk device.", evidence);
         return [before.path, open.path, evidence];
@@ -585,14 +586,12 @@ function streamSteps() {
     },
     {
       user: "The web app closes the browser stream. Activity is read again. Then the daemon log is searched for the runner session token and each ticket.",
-      see: "The runner sees the stream close. Activity says busy false, and lastActivityAt is the close, within this step. The log has runner_session_issued and the preview_download and preview_upload runner_bytes lines, and no session token or ticket.",
+      see: "The runner sees the stream close. Activity says busy false, open 0, and the lastActivityAt it said before the stream opened. The log has runner_session_issued and the preview_download and preview_upload runner_bytes lines, and no session token or ticket.",
       run: async (ctx, state) => {
-        const closing = Date.now();
         const code = await state.browser.evaluate("release()");
         let closed = false;
         for (let tries = 0; tries < 40 && !closed; tries += 1) { closed = since(state, state.heldFrom).some((each) => each.route === "preview ws" && each.closed); if (!closed) await pause(250); }
         const after = await activity(ctx, "activity-after");
-        const at = Date.parse(after.lastActivityAt ?? "");
         const log = readFileSync(join(ctx.dir, "daemon.log"), "utf8");
         const secrets = [state.session, ...state.tickets];
         const leaked = secrets.filter((value) => log.includes(value)).length;
@@ -600,8 +599,8 @@ function streamSteps() {
         const lines = log.split("\n").filter((line) => /"runner_bytes".*"route":"preview_(download|upload)"/.test(line));
         const evidence = ctx.save("stream-closed.json", JSON.stringify({ code, closed, after, secretsSearched: secrets.length, leaked, control, previewLines: lines, sessionIssued: log.includes("runner_session_issued") }, null, 2));
         if (!closed) fail("The runner did not see the browser stream close.", evidence);
-        if (after.busy !== false) fail("Activity still said busy after the stream closed.", evidence, after.path);
-        if (!(at >= closing - 1_000 && at <= Date.now())) fail("lastActivityAt is not the stream's close.", evidence, after.path);
+        if (after.busy !== false || after.open !== 0) fail("Activity still said busy or an open socket after the stream closed.", evidence, after.path);
+        if (after.lastActivityAt !== state.activityBefore.lastActivityAt) fail("Opening or closing the stream moved lastActivityAt.", evidence, after.path);
         if (!log.includes("runner_session_issued") || lines.length < 3) fail("The daemon log lacks the session or the browser stream runner_bytes lines.", evidence);
         if (control !== 1 || leaked !== 0) fail("A runner session token or ticket is in the daemon log.", evidence);
         return [after.path, evidence];
