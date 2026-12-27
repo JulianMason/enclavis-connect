@@ -21,7 +21,7 @@ import { downloadPinned } from "../upstream/pinned-program.js";
 
 export const notAvailable = "The Enclavis runner is not available for this Mac yet.";
 export const notConnects = "An enclavis command of your own is in ~/.local/bin, so Connect left it alone.";
-// The runner carries its own Node and native modules: about 100 MB packed.
+// The runner carries its own Node and native modules: about 180 MB packed.
 const downloadCap = 256 * 1024 ** 2;
 const run = promisify(execFile);
 

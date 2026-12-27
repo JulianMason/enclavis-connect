@@ -1,22 +1,25 @@
 // Runner pin: a scratch Connect puts the real pinned runner (sources/runtime-pins.json, this Mac's entry) on a
-// Mac with none. It downloads the shipped tarball from the pin's own url, writes VERSION with the pin in the
-// runner folder and runs the runner's own service install, as on a member's Mac. The member's launchd is never
+// Mac with none. It downloads the shipped tarball from the pin's own url (or, with UAL_RUNNER_TARBALL set, the same
+// bytes from a local copy served on loopback, still checked against the pin's sha256), writes VERSION with the pin
+// in the runner folder and runs the runner's own service install, as on a member's Mac. The member's launchd is never
 // reached: the whole run is under the sandbox below, which refuses to run /bin/launchctl, security, osascript
 // and open, and refuses writes to the member's own runner, Connect and LaunchAgents folders (ps, which is
 // setuid, runs outside it). A Node import put in through NODE_OPTIONS sends each launchctl the runner asks for
 // to a stand in that starts the service's program itself, on a free loopback port, in the scratch HOME.
-// A restart of Connect keeps <runner>.updates. Run it as:
+// The service pin runs <runner>/bin/enclavis, so serve has its updates folder and service status reads current.
+// A restart of Connect keeps <runner>.updates. A bootout, timed, ends node and OpenCode within launchd's 90 s. Run it as:
 //   node --input-type=module -e 'process.stdout.write((await import("./ual/journeys/runner-pin-wrapper.mjs")).sandbox)' > <scratch>/runner-pin.sb
 //   sandbox-exec -D HOME="$HOME" -f <scratch>/runner-pin.sb pnpm ual runner-pin-wrapper --dir <short folder>
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { pause } from "../lib/phone.mjs";
 import { fail, freePort, repo } from "../lib/scratch.mjs";
 import { asWindow, takeSeat } from "../lib/window-seat.mjs";
 
-export const title = "Runner pin: Set up this computer puts the pinned runner, with VERSION, and a restart keeps its updates";
+export const title = "Runner pin: Set up this computer puts the pinned runner, with VERSION and a pin on bin/enclavis, a restart keeps its updates and a bootout ends it";
 export const needs = [];
 
 const mine = (path) => `(subpath (string-append (param "HOME") "${path}"))`;
@@ -87,7 +90,8 @@ syncBuiltinESMExports();
 `;
 
 // The launchd stand in: bootstrap starts the plist's program in its own process group with the plist's
-// variables, on loopback at the journey's port; bootout stops that group; print says if it runs.
+// variables, on loopback at the journey's port; bootout stops that group, with launchd's ExitTimeOut of 90 s
+// before SIGKILL; print says if it runs.
 const launchd = ({ log, state, home, tmp, url, port, fake, root }) => `import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -104,7 +108,7 @@ if (verb === "bootout") {
   const pid = alive();
   if (!pid) process.exit(3);
   try { process.kill(-pid, "SIGTERM"); } catch {}
-  for (let i = 0; i < 60 && alive(); i += 1) await sleep(250);
+  for (let i = 0; i < 360 && alive(); i += 1) await sleep(250);
   if (alive()) try { process.kill(-pid, "SIGKILL"); } catch {}
   rmSync(pidFile, { force: true });
   process.exit(0);
@@ -146,7 +150,18 @@ const processTree = (ctx) => {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
   const ours = rows.filter((row) => row.command.includes(ctx.dir) && row.pid !== process.pid);
   const chain = (row) => { const out = []; for (let at = row; at && at.pid > 1 && out.at(-1)?.startsWith(`${process.pid} `) !== true; at = byPid.get(at.ppid)) out.push(`${at.pid} (parent ${at.ppid}, group ${at.pgid}) ${at.command}`); return out.join("\n   parent: "); };
-  return { ours, text: ours.map(chain).join("\n\n") };
+  return { ours, byPid, text: ours.map(chain).join("\n\n") };
+};
+/** Processes whose working folder is in the run folder, as OpenCode's serve in the scratch HOME. */
+const workingIn = (ctx) => {
+  const cwd = spawnSync("/usr/sbin/lsof", ["-d", "cwd", "-Fpn"], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).stdout ?? "";
+  return [...cwd.matchAll(/^p(\d+)\n(?:f\S*\n)?n(.*)$/gm)].filter((match) => match[2].startsWith(ctx.dir)).map((match) => Number(match[1]));
+};
+/** The runner's side: scratch processes that are not the run's own (Connect and what it starts), with their commands. */
+const runnerSide = (ctx) => {
+  const { ours, byPid } = processTree(ctx);
+  const runs = (pid) => { for (let at = byPid.get(pid); at && at.pid > 1; at = byPid.get(at.ppid)) if (at.pid === process.pid) return true; return false; };
+  return [...new Set([...ours.map((row) => row.pid), ...workingIn(ctx)])].filter((pid) => byPid.has(pid) && !runs(pid)).map((pid) => byPid.get(pid));
 };
 
 export const beforeStart = async (ctx, state) => {
@@ -159,7 +174,16 @@ export const beforeStart = async (ctx, state) => {
   Object.assign(state, { rig, pin, port, pinFile: join(rig, "pin.json"), guardFile: join(rig, "guard.mjs"), guardLog: join(rig, "guard.log"), launchdLog: join(rig, "launchctl.log"),
     fake: join(rig, "fake", "launchctl"), base: join(ctx.home, ".enclavis"), app: join(ctx.data, "runner", pin.version, "enclavis-runner") });
   state.url = pathToFileURL(state.guardFile).href;
-  writeFileSync(state.pinFile, J({ url: pin.url, sha256: pin.sha256, version: pin.version }));
+  // ponytail: a local copy serves the pin's bytes when its url does not yet; the sha256 is still the shipped pin's.
+  const tarball = process.env.UAL_RUNNER_TARBALL;
+  if (tarball) {
+    const server = createServer((request, response) => { response.writeHead(200, { "content-length": statSync(tarball).size }); createReadStream(tarball).pipe(response); });
+    const at = await freePort();
+    await new Promise((listening) => server.listen(at, "127.0.0.1", listening));
+    ctx.onStop(() => new Promise((closed) => { server.closeAllConnections(); server.close(closed); }));
+    state.served = `http://127.0.0.1:${at}/${basename(tarball)}`;
+  }
+  writeFileSync(state.pinFile, J({ url: state.served ?? pin.url, sha256: pin.sha256, version: pin.version }));
   writeFileSync(state.guardFile, guard({ fake: state.fake, log: state.guardLog, url: state.url }));
   writeFileSync(join(rig, "launchd.mjs"), launchd({ log: state.launchdLog, state: rig, home: ctx.home, tmp: ctx.env.TMPDIR, url: state.url, port, fake: join(rig, "fake"), root: ctx.dir }));
   writeFileSync(state.fake, `#!/bin/sh\nexec '${process.execPath}' '${join(rig, "launchd.mjs")}' "$@"\n`, { mode: 0o755 });
@@ -171,8 +195,7 @@ export const beforeStart = async (ctx, state) => {
   // Connect itself, started by the run, is the run's to stop.
   ctx.onStop(async () => {
     spawnSync(state.fake, ["bootout", "gui/0/com.enclavis.runner"]);
-    const cwd = spawnSync("/usr/sbin/lsof", ["-d", "cwd", "-Fpn"], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).stdout ?? "";
-    const working = [...cwd.matchAll(/^p(\d+)\n(?:f\S*\n)?n(.*)$/gm)].filter((match) => match[2].startsWith(ctx.dir)).map((match) => Number(match[1]));
+    const working = workingIn(ctx);
     const runs = new Set(spawnSync("/usr/bin/pgrep", ["-P", String(process.pid)], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number));
     const left = [...new Set([...processTree(ctx).ours.map((row) => row.pid), ...working])].filter((pid) => pid !== process.pid && !runs.has(pid));
     ctx.save("stopped.txt", `stopped at the end: ${left.join(", ") || "(none)"}\n`);
@@ -195,7 +218,10 @@ console.log(JSON.stringify([said(spawnSync("launchctl", ["print-disabled", "gui/
       const calls = lines(state.launchdLog).length;
       const without = run("").stdout.trim();
       const after = lines(state.launchdLog).length;
-      const saved = ctx.save("control.txt", `pin: ${J(state.pin)}\nwith the import: ${withGuard}\nlaunchctl stand in calls: ${calls}\n${read(state.launchdLog)}without the import: ${without}\nstand in calls after: ${after}\nguard log:\n${read(state.guardLog)}`);
+      accessSync(state.fake, constants.X_OK);
+      const pathFound = spawnSync(process.execPath, ["--input-type=module", "-e", `import { spawnSync } from "node:child_process"; process.stdout.write(spawnSync("/bin/sh", ["-c", "command -v launchctl"], { encoding: "utf8" }).stdout)`], { encoding: "utf8", env: { ...ctx.env, NODE_OPTIONS: `--import=${state.url}` } }).stdout.trim();
+      const saved = ctx.save("control.txt", `pin: ${J(state.pin)}\ndownloaded from: ${state.served ?? state.pin.url}\nstand in: ${state.fake} (executable)\nlaunchctl a child of the import finds first on PATH: ${pathFound}\nwith the import: ${withGuard}\nlaunchctl stand in calls: ${calls}\n${read(state.launchdLog)}without the import: ${without}\nstand in calls after: ${after}\nguard log:\n${read(state.guardLog)}`);
+      if (pathFound !== state.fake) fail("The stand in is not first on PATH for a child of the import.", saved);
       if (withGuard !== "[0,113,0,1]" || calls !== 4) fail("The import did not send every launchctl to the stand in.", saved);
       if (after !== calls || !/^\[(126|"EPERM"),(126|"EPERM"),126,(126|"EPERM")\]$/.test(without)) fail("Without the import the sandbox did not refuse launchctl and security.", saved);
       await seat(ctx, state);
@@ -227,8 +253,8 @@ console.log(JSON.stringify([said(spawnSync("launchctl", ["print-disabled", "gui/
     },
   },
   {
-    user: "See how the runner was started and what parents it.",
-    see: "launchd (the stand in) started the service launcher from the service file; the launcher parents serve. serve listens on loopback only and has no ENCLAVIS_RUNNER_UPDATES.",
+    user: "See how the runner was started and what parents it, and ask the runner for its service status.",
+    see: "launchd (the stand in) started the service launcher from the service file; the launcher parents serve. The pin runtime/versions/<version>/t3 runs <runner>/bin/enclavis, so serve has ENCLAVIS_RUNNER_UPDATES. serve listens on loopback only. service status says installed at the pin's version (current).",
     run: async (ctx, state) => {
       const { pid, port } = runtime(state);
       const unit = execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(ctx.home, "Library", "LaunchAgents", "com.enclavis.runner.plist")], { encoding: "utf8" });
@@ -237,10 +263,17 @@ console.log(JSON.stringify([said(spawnSync("launchctl", ["print-disabled", "gui/
       const names = ["ENCLAVIS_RUNNER_UPDATES", "ENCLAVIS_RUNNER_DIR", "NODE_OPTIONS", "T3CODE_HOST", "T3CODE_PORT", "T3_BOOT_SERVICE_UNIT"].map((name) => `${name}: ${environment.match(new RegExp(`(?:^|\\s)${name}=(\\S*)`))?.[1] ?? "(not set)"}`);
       const { ours, text } = processTree(ctx);
       const listening = spawnSync("/usr/sbin/lsof", ["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", ours.map((row) => row.pid).join(",")], { encoding: "utf8" }).stdout;
-      const saved = ctx.save("started.txt", `server-runtime.json: pid ${pid}, port ${port}\nservice file: ${unit}\nt3 it runs (${t3}):\n${read(t3)}\n--- serve environment\n${names.join("\n")}\n--- process tree\n${text}\n--- listening\n${listening}\n--- launchctl stand in\n${read(state.launchdLog)}--- guard loaded in\n${lines(state.guardLog).filter((row) => row.loaded).map((row) => `${row.pid} ${row.loaded}`).join("\n")}\n`);
+      const pinPath = join(state.base, "runtime", "versions", state.pin.version, "t3");
+      const pinWanted = `#!/bin/sh\nexec '${realpathSync(state.app).replaceAll("'", "'\\''")}/bin/enclavis' "$@"\n`;
+      const status = spawnSync(join(state.app, "bin", "enclavis"), ["service", "status", "--base-dir", state.base], { encoding: "utf8", env: ctx.env, timeout: 60_000 });
+      const updates = environment.match(/(?:^|\s)ENCLAVIS_RUNNER_UPDATES=(\S+)/)?.[1];
+      const saved = ctx.save("started.txt", `server-runtime.json: pid ${pid}, port ${port}\nservice file: ${unit}\nt3 it runs (${t3}):\n${read(t3)}\n--- pin ${pinPath}\n${read(pinPath)}--- pin wanted\n${pinWanted}--- service status (exit ${status.status})\n${status.stdout}${status.stderr}\n--- serve environment\n${names.join("\n")}\n--- process tree\n${text}\n--- listening\n${listening}\n--- launchctl stand in\n${read(state.launchdLog)}--- guard loaded in\n${lines(state.guardLog).filter((row) => row.loaded).map((row) => `${row.pid} ${row.loaded}`).join("\n")}\n`);
       const addresses = [...listening.matchAll(/TCP (\S+):\d+ \(LISTEN\)/g)].map((match) => match[1]);
       if (addresses.length === 0 || addresses.some((address) => address !== "127.0.0.1" && address !== "[::1]")) fail("The runner listens beyond loopback, or not at all.", saved);
       if (!ours.some((row) => row.pid === pid)) fail("serve is not among the scratch processes.", saved);
+      if (read(pinPath) !== pinWanted) fail("The service pin does not run the runner's bin/enclavis.", saved);
+      if (!updates) fail("serve has no ENCLAVIS_RUNNER_UPDATES, so self update is off under the service.", saved);
+      if (status.status !== 0 || !status.stdout.includes(`Status: installed · t3@${state.pin.version}`)) fail("service status does not read current at the pin's version.", saved);
       return saved;
     },
   },
@@ -272,6 +305,24 @@ console.log(JSON.stringify([said(spawnSync("launchctl", ["print-disabled", "gui/
       const connect = await ask(ctx.env.ENCLAVIS_CONNECT_HARNESS_PORT), runner = await ask(runtime(state).port);
       const saved = ctx.save("models.txt", [["Connect", connect], ["runner", runner]].map(([who, said]) => `${who}: GET http://127.0.0.1:${said.port}/v1/models with no token: ${said.status}\n${said.body}\n`).join("\n"));
       if (connect.status !== 401) fail(`Connect's /v1/models answered ${connect.status}, not 401.`, saved);
+      return saved;
+    },
+  },
+  {
+    user: "Boot out the runner's service as launchd does on a stop (the stand in: SIGTERM, up to 90 s, then SIGKILL of the group), and time it.",
+    see: "The runner's node and its OpenCode end inside 90 s with no SIGKILL needed, and no runner or OpenCode process is left in the scratch HOME.",
+    run: async (ctx, state) => {
+      const before = runnerSide(ctx), serve = runtime(state).pid;
+      const started = Date.now();
+      const out = spawnSync(state.fake, ["bootout", `gui/${process.getuid()}/com.enclavis.runner`], { encoding: "utf8" });
+      const seconds = (Date.now() - started) / 1000;
+      await pause(1_000);
+      const after = runnerSide(ctx);
+      const show = (rows) => rows.map((row) => `${row.pid} (parent ${row.ppid}, group ${row.pgid}) ${row.command}`).join("\n") || "(none)";
+      const saved = ctx.save("bootout.txt", `bootout exit ${out.status} after ${seconds.toFixed(1)} s\n--- runner side before\n${show(before)}\n--- runner side after\n${show(after)}\n--- launchctl stand in\n${read(state.launchdLog)}`);
+      if (!before.some((row) => /opencode/i.test(row.command)) || !before.some((row) => row.pid === serve)) fail("Before the bootout there was no serve and OpenCode to stop.", saved);
+      if (out.status !== 0 || seconds >= 90) fail("The bootout did not end the runner inside launchd's 90 s.", saved);
+      if (after.length > 0) fail("A runner or OpenCode process is left after the bootout.", saved);
       return saved;
     },
   },

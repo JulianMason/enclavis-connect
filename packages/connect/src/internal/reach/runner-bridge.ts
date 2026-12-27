@@ -144,9 +144,14 @@ const running = async (place: RunnerPlace): Promise<{ readonly port: number; rea
   return typeof said?.environmentId === "string" && typeof said.serverVersion === "string" && typeof said.capabilities === "object" && said.capabilities !== null ? { port, described: described! } : undefined;
 };
 
-/** One runner command, with no shell. Any exit but 0 is a failure, and its output is never read. */
+/**
+ * One runner command, with no shell. Any exit but 0 is a failure, and its output is never read.
+ * A service command waits for the runner to stop (the service manager allows it up to 90 s,
+ * which the runner gives 120 s), so it gets more time than that.
+ */
 const runner = (place: RunnerPlace, args: readonly string[]): Promise<string | undefined> => new Promise((resolve) => {
-  execFile(place.command, [...args, "--base-dir", place.baseDir], { timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout) => resolve(error === null ? stdout : undefined));
+  const timeout = args[0] === "service" ? 180_000 : 60_000;
+  execFile(place.command, [...args, "--base-dir", place.baseDir], { timeout, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout) => resolve(error === null ? stdout : undefined));
 });
 
 const ownSessions = async (place: RunnerPlace): Promise<readonly string[] | undefined> => {
