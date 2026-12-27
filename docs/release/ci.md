@@ -95,7 +95,7 @@ ENCLAVIS_UPDATER_MANIFEST_URL=https://<update host>/<folder>/latest.json scripts
 ENCLAVIS_UPDATER_MANIFEST_URL=https://<update host>/<folder>/latest.json scripts/cut-release.sh
 ```
 
-`--dry-run` does every step except the upload. The script takes the newest draft, or the draft tag you name. It asks for no password when `ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set. `ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD` is the password of the signing keychain: the owner's own publish wrapper reads it from the login Keychain, and the build hands it only to the keychain unlock, never to another program and never to the screen or a log. `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` is the update key password, empty for a key with none. Without them, security asks for the signing keychain password and tauri for the update key password, each in its own prompt. The release key has no passphrase, so ssh-keygen asks nothing.
+`--dry-run` does every step except the upload. The script takes the newest draft, or the draft tag you name. It asks for no password when `ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set. `ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD` is the password of the signing keychain, empty for a keychain with none: the owner's own publish wrapper reads it from the login Keychain, and the build hands it only to the keychain unlock, never to another program and never to the screen or a log. `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` is the update key password, empty for a key with none. Without them, security asks for the signing keychain password and tauri for the update key password, each in its own prompt. The release key has no passphrase, so ssh-keygen asks nothing.
 
 The script:
 

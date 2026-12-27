@@ -102,7 +102,7 @@ const assertProductionInputs = () => {
 };
 /** The name of the identity that signed the app. ENCLAVIS_SIGNING_IDENTITY picks one; without it the keychain must hold exactly one. */
 let signingIdentity = process.env.ENCLAVIS_SIGNING_IDENTITY;
-/** Sign inside out with the stable identity. codesign finds an identity only through the user keychain search list, so a throwaway HOME lists the signing keychain alone and the owner's own list is never changed. A keychain locks itself after a few idle minutes, so it is unlocked here, just before signing: with ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD set, security gets it and asks nothing; without it, security asks in the terminal. */
+/** Sign inside out with the stable identity. codesign finds an identity only through the user keychain search list, so a throwaway HOME lists the signing keychain alone and the owner's own list is never changed. A keychain locks itself after a few idle minutes, so it is unlocked here, just before signing: with ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD set, even empty for a keychain with no password, security gets it and asks nothing; unset, security asks in the terminal. */
 const signWithStableIdentity = () => {
   const keychain = realpathSync(process.env.ENCLAVIS_SIGNING_KEYCHAIN);
   const home = mkdtempSync(join(tmpdir(), "enclavis-connect-signing-home-"));
@@ -113,7 +113,7 @@ const signWithStableIdentity = () => {
     const searched = execFileSync("security", ["list-keychains", "-d", "user"], { encoding: "utf8", env: { ...process.env, ...env } });
     if (!searched.includes(keychain)) throw new Error("the signing keychain could not be put on the signing search list");
     // codesign words its own default requirement as "certificate leaf" or "certificate root" by itself, so each item names its signer explicitly.
-    if (keychainPassword) {
+    if (keychainPassword !== undefined) {
       // spawnSync, not run: a failed execFileSync names its arguments in the error, and one of them is the password.
       const unlocked = spawnSync("security", ["unlock-keychain", "-p", keychainPassword, keychain], { cwd: root, stdio: "inherit", env: { ...process.env, ...env } });
       if (unlocked.status !== 0) throw new Error(`security could not unlock the signing keychain ${keychain} with ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD`);

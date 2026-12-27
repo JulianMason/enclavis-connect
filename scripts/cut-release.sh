@@ -16,7 +16,8 @@
 # ENCLAVIS_UPDATER_ENDPOINT      https address of the arm64 DMG (default: beside latest.json)
 # ENCLAVIS_RELEASE_KEYS          key folder (default: ~/Library/Application Support/Enclavis Release)
 # ENCLAVIS_SIGNING_KEYCHAIN      default: release-signing.keychain-db in the key folder
-# ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD  unlocks that keychain with no prompt; the owner's own publish
+# ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD  unlocks that keychain with no prompt; set it empty for a keychain
+#                                with no password. Unset, security asks. The owner's own publish
 #                                wrapper reads it from the login Keychain. Only the build step gets it,
 #                                and it hands it to the keychain unlock alone.
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the update key password; set it empty for a key with none
@@ -35,7 +36,7 @@ tag=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
-    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) stop "$arg is not an option. Use --dry-run and an optional draft tag." ;;
     *) tag="$arg" ;;
   esac
@@ -51,6 +52,7 @@ keychain="${ENCLAVIS_SIGNING_KEYCHAIN:-$keys/release-signing.keychain-db}"
 updater_key="${ENCLAVIS_UPDATER_PRIVATE_KEY:-$keys/updater.key}"
 install_key="${ENCLAVIS_INSTALL_SIGNING_KEY:-$keys/install-signing.key}"
 manifest_url="${ENCLAVIS_UPDATER_MANIFEST_URL:-}"
+keychain_password_set="${ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD+set}"
 keychain_password="${ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD:-}"
 unset ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD
 namespace="connect-release@enclavis.io"
@@ -134,10 +136,12 @@ say "With ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD and TAURI_SIGNING_PRIVATE_KEY_PASSW
 pnpm install --frozen-lockfile
 pnpm run sources:fetch
 public_key="$(cat "$updater_key.pub")"
-ENCLAVIS_SIGNING_KEYCHAIN="$keychain" ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD="$keychain_password" \
-  ENCLAVIS_UPDATER_PRIVATE_KEY="$updater_key" \
-  ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" \
-  ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run release:c5
+(
+  if [ "$keychain_password_set" = set ]; then export ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD="$keychain_password"; fi
+  ENCLAVIS_SIGNING_KEYCHAIN="$keychain" ENCLAVIS_UPDATER_PRIVATE_KEY="$updater_key" \
+    ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" \
+    ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run release:c5
+)
 ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run validate:c5
 
 # 4. Put the signed DMG, its update signature, latest.json and the C5 CLI and SDK tarballs in the
