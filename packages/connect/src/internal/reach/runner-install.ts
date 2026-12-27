@@ -4,11 +4,13 @@
  * ~/.local/bin/enclavis to it. The runner bridge then runs its service install as for any runner.
  * The runner's service install pins the version it runs from, so an installed version folder is never moved.
  * When the pin moves, Connect's own link moves to the new version's folder and the old folder stays.
+ * Each version folder holds VERSION with the pin, the floor under the runner's own updates: its bin/enclavis
+ * runs a staged update from <folder>.updates only when it is above that. Connect never touches <folder>.updates.
  * A platform with no pin gets a plain notice and no download.
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -88,6 +90,7 @@ const unpack = async (pin: RunnerPin, folder: string): Promise<void> => {
     await run("/usr/bin/tar", ["-xzf", archive, "-C", out]);
     if (await linksOut(out)) throw new Error("link_outside");
     if (!(await lstat(join(out, "enclavis-runner", "bin", "enclavis")).catch(() => undefined))?.isFile()) throw new Error("not_a_runner");
+    await writeFile(join(out, "enclavis-runner", "VERSION"), `${pin.version}\n`);
     await mkdir(resolve(folder, ".."), { recursive: true, mode: 0o700 });
     await rename(join(out, "enclavis-runner"), folder);
   } finally { await rm(work, { recursive: true, force: true }); }
