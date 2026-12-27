@@ -105,6 +105,12 @@ for (const [file, mode, about] of commands) {
   if (windows) writeFileSync(join(stage, "bin", `${file}.cmd`), shim(mode, about));
   else writeFileSync(join(stage, "bin", file), command(mode, about), { mode: 0o755 });
 }
+// The file a tester double clicks, and the script it runs (docs/platforms/windows.md, Setup).
+const crlf = (file) => readFileSync(join(root, "packaging/windows", file), "utf8").replace(/\r?\n/g, "\r\n");
+if (windows) {
+  writeFileSync(join(stage, "Setup Enclavis Connect.cmd"), crlf("Setup Enclavis Connect.cmd"));
+  writeFileSync(join(stage, "bin", "setup.ps1"), crlf("setup.ps1"));
+}
 
 const out = join(artifacts, "headless");
 const tarball = join(out, windows ? `${name}.zip` : `${name}.tar.gz`);

@@ -140,7 +140,27 @@ Connect's agent installer (`agent-access/acquisition-registry.ts`) is pinned for
 
 ## The headless zip
 
-`node scripts/package-headless.mjs --target win32-x64 --node-archive <node-v24.19.0-win-x64.zip>` builds `enclavis-connect-<version>-win32-x64.zip` and adds its SHA-256 to `SHA256SUMS`. It runs on macOS or Windows after `pnpm run package:daemon`. The zip holds `connectd.exe` (a Node single executable built on the pinned Node), `bin\enclavis-connect.cmd`, `bin\connect.cmd` and the notices. The exe is not signed.
+`node scripts/package-headless.mjs --target win32-x64 --node-archive <node-v24.19.0-win-x64.zip>` builds `enclavis-connect-<version>-win32-x64.zip` and adds its SHA-256 to `SHA256SUMS`. It runs on macOS or Windows after `pnpm run package:daemon`. The zip holds `connectd.exe` (a Node single executable built on the pinned Node), `bin\enclavis-connect.cmd`, `bin\connect.cmd`, `Setup Enclavis Connect.cmd`, `bin\setup.ps1` and the notices. The exe is not signed.
+
+## Setup
+
+A tester unpacks the zip and double clicks `Setup Enclavis Connect.cmd`. The sources are `packaging/windows/Setup Enclavis Connect.cmd` and `packaging/windows/setup.ps1`. The packager writes both with CRLF line ends.
+
+The `.cmd` file checks that `connectd.exe` and `bin\setup.ps1` sit beside it. Opened from inside the zip, Windows copies only that one file to a temporary folder, so the check fails and the window says to choose Extract All first. Then it runs `bin\setup.ps1` with Windows PowerShell and `-NoProfile -ExecutionPolicy Bypass`. Bypass applies to that one process; no machine or user policy changes. A policy set by Group Policy still wins over it. The script does five steps and names each one:
+
+1. It runs `Unblock-File` on every unpacked file, so they no longer carry the mark of the web.
+2. It runs `enclavis-connect service status`, and `service stop` when Connect runs. A running Connect holds its files, and `service install` needs it stopped. `service stop` alone fails on a computer that never ran Connect, because it needs the data folder.
+3. It copies the unpacked folder to `%LOCALAPPDATA%\Programs\Enclavis Connect` with `robocopy`. The Run key holds the path of the `connectd.exe` that installed it, so it must not point into Downloads. Run from that folder itself, it copies nothing.
+4. It runs `enclavis-connect service install` from the copy: the current user's Run key and a start now. No administrator is needed.
+5. It runs `enclavis-connect link`, checks that a `http://127.0.0.1:<port>/#ticket=` link came out and opens it in the default browser. With `ENCLAVIS_CONNECT_SETUP_NO_BROWSER` set, it prints the link and opens nothing.
+
+When a step fails, the window says which step and why, and stays open until a key is pressed. When all five pass, it says to press Link Enclavis in the browser, and closes after 30 seconds. The link works once, within 5 minutes. A second run of the setup stops Connect, copies the files again, installs and gives a new link, so a tester can also use it to update. Setup from an older release over a newer database fails at step 4, and the copy then holds the older files: run the newer setup again.
+
+### What Windows shows
+
+A zip downloaded in a browser carries the mark of the web, and Extract All gives it to every file it unpacks. Microsoft Defender SmartScreen returns no verdict for `.cmd` files, so Windows falls back to the older Attachment Execution Services prompt (Eric Lawrence, SmartScreen Application Reputation, https://textslashplain.com/2023/08/23/smartscreen-application-reputation-in-pictures). That prompt is titled "Open File - Security Warning" and asks "The publisher could not be verified. Are you sure you want to run this software?", with the file name, "Unknown Publisher" and "Windows Batch File" (Microsoft Learn archive, https://learn.microsoft.com/en-us/archive/blogs/ajaykumarks/an-issue-that-occured-when-a-ssis-execute-process-task-was-calling-a-remote-batch-file). The tester clicks **Run**. Some reports show the blue SmartScreen box instead, "Windows protected your PC", with **More info** and then **Run anyway** (https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation and the SmartScreen article above). The setup then starts `connectd.exe` from PowerShell, not by a double click, so no further prompt shows: a file started without `ShellExecute` gets no mark of the web check (same SmartScreen article). No UAC prompt shows, as nothing needs an administrator.
+
+Unblocking the zip in its Properties before Extract All removes the prompt. Smart App Control on Windows 11, where it is on, blocks unsigned programs however they start (same Microsoft Learn page); `connectd.exe` is not signed, so there Connect does not run until it is signed.
 
 ## Tests skipped on Windows
 
@@ -175,9 +195,11 @@ Every platform runs `tests/support/event-loop-turn.ts` after each test. Vitest m
 `.github/workflows/windows.yml` has two jobs on `windows-2025`. Every action is pinned by full commit SHA.
 
 - `checks`: install, type build, daemon build and typecheck, then every vitest file in turn.
-- `headless`: build the daemon, download the official Node zip and check it against `SHASUMS256.txt`, build the win32-x64 zip, unpack it and run `scripts/headless-smoke.mjs` against the unpacked `connectd.exe`, then upload the zip and `SHA256SUMS` as artifacts.
+- `headless`: build the daemon, download the official Node zip and check it against `SHASUMS256.txt`, build the win32-x64 zip, unpack it and run `scripts/headless-smoke.mjs` against the unpacked `connectd.exe`, run `Setup Enclavis Connect.cmd` as a tester does (below), then upload the zip and `SHA256SUMS` as artifacts.
 
 The smoke uses loopback, except for the dashboard on the local network. On a scratch data folder it runs `service install` (the Run key and a detached start), checks `status`, proves a second daemon on the same folder refuses to start, checks that the socket file names a random pipe, runs `scripts/windows-pipe-check.ps1`, adds a loopback stand in tool source and model, attaches a stand in harness that makes one tool call, starts a TLS relay on loopback and pairs a member that makes one tool call and one model call through it, proves the dashboard on the runner's private address with `scripts/lan-smoke.mjs` (the same proof the Linux smoke runs: on with `--confirm`, pairing over TLS pinned to the shown fingerprint, a wrong code and a wrong Host refused, a paired device refused actions outside its allow list, and off closing the port), runs `service uninstall` (stop over the pipe and Run key removed), and greps the logs and data folder for the stand in keys (it must find none). The relay certificate comes from the `openssl` on the runner's path.
+
+The setup step marks every unpacked file with the mark of the web and runs `Setup Enclavis Connect.cmd` twice with `ENCLAVIS_CONNECT_SETUP_NO_BROWSER` set: a first setup, then again over the running Connect. Each run must end with code 0, print a link, leave the Run key pointing at `%LOCALAPPDATA%\Programs\Enclavis Connect\connectd.exe` and leave Connect running. The installed files must carry no mark. The `.cmd` file alone in a `Temp1_` folder, as Windows runs it from inside the zip, must fail and ask for Extract All. Then `service uninstall` removes it.
 
 ## Evidence from the runner
 
@@ -242,6 +264,7 @@ The Tauri app does not build on Windows with small changes. Its Rust code uses u
 ## What is not proved
 
 - Windows 11 itself. The runner is Windows Server 2025.
+- The setup's double click on a real Windows 11 computer: the security prompt, the browser open and the Link Enclavis press. The workflow runs the same file with no browser and no prompt.
 - Start at sign in after a real sign in. The workflow cannot sign out and in; the smoke starts the daemon through the same `service start` path the Run key calls.
 - Agents other than the stand in. No real agent runs on the runner.
 - ARM64 Windows. Only x64 is built.
