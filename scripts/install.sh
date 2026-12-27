@@ -17,7 +17,7 @@
 # ENCLAVIS_CONNECT_COMPANION_WEB_ORIGIN  the Enclavis web the menu bar links to; companion needs it
 RELEASE_BASE="${ENCLAVIS_CONNECT_RELEASE_BASE:-https://github.com/JulianMason/enclavis-connect/releases/latest/download}"
 # The public half of the key that signs SHA256SUMS (docs/release/ci.md).
-RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEftDXfSI8mKXrJzOmr/zk64NjjyjlYPRpgsRdjY33TA"
+RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIANjczZksjFqevEirtmRQU+1aYNx0knjCz42+BUbrflm"
 RELEASE_NAMESPACE="connect-release@enclavis.io"
 
 set -eu

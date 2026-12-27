@@ -8,12 +8,17 @@
 # update, puts them in the draft, signs SHA256SUMS, proves that scripts/install.sh accepts the
 # result, and uploads. It never publishes. --dry-run does all of it except the upload.
 #
-# It never takes or prints a password: security, tauri and ssh-keygen ask for their own.
+# It never prints a password. The release key has no passphrase. With the two password variables
+# below set, nothing asks for a password; without them, security and tauri ask in their own prompts.
 #
 # ENCLAVIS_UPDATER_MANIFEST_URL  https address of latest.json (required, see docs/release/ci.md)
 # ENCLAVIS_UPDATER_ENDPOINT      https address of the arm64 DMG (default: beside latest.json)
 # ENCLAVIS_RELEASE_KEYS          key folder (default: ~/Library/Application Support/Enclavis Release)
 # ENCLAVIS_SIGNING_KEYCHAIN      default: release-signing.keychain-db in the key folder
+# ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD  unlocks that keychain with no prompt; the owner's own publish
+#                                wrapper reads it from the login Keychain. Only the build step gets it,
+#                                and it hands it to the keychain unlock alone.
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the update key password; set it empty for a key with none
 # ENCLAVIS_SIGNING_IDENTITY      the identity name, when the keychain holds more than one
 # ENCLAVIS_UPDATER_PRIVATE_KEY   default: updater.key in the key folder, with updater.key.pub
 # ENCLAVIS_INSTALL_SIGNING_KEY   default: install-signing.key in the key folder, with its .pub
@@ -29,7 +34,7 @@ tag=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) stop "$arg is not an option. Use --dry-run and an optional draft tag." ;;
     *) tag="$arg" ;;
   esac
@@ -45,6 +50,8 @@ keychain="${ENCLAVIS_SIGNING_KEYCHAIN:-$keys/release-signing.keychain-db}"
 updater_key="${ENCLAVIS_UPDATER_PRIVATE_KEY:-$keys/updater.key}"
 install_key="${ENCLAVIS_INSTALL_SIGNING_KEY:-$keys/install-signing.key}"
 manifest_url="${ENCLAVIS_UPDATER_MANIFEST_URL:-}"
+keychain_password="${ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD:-}"
+unset ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD
 namespace="connect-release@enclavis.io"
 host_of() { printf '%s' "$1" | sed -E 's#^https://([^/?#]+).*#\1#'; }
 
@@ -122,11 +129,12 @@ done
 
 # 3. Build and sign the Mac app and its update through the production path.
 say "Building the signed Mac app. This takes about 15 minutes."
-say "Near the end it stops twice to ask for a password: first the signing keychain, then the update key. Each prompt names its key first."
+say "With ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD and TAURI_SIGNING_PRIVATE_KEY_PASSWORD set, it asks for no password. Without them, near the end security asks for the signing keychain password and tauri for the update key password, each prompt naming its key first."
 pnpm install --frozen-lockfile
 pnpm run sources:fetch
 public_key="$(cat "$updater_key.pub")"
-ENCLAVIS_SIGNING_KEYCHAIN="$keychain" ENCLAVIS_UPDATER_PRIVATE_KEY="$updater_key" \
+ENCLAVIS_SIGNING_KEYCHAIN="$keychain" ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD="$keychain_password" \
+  ENCLAVIS_UPDATER_PRIVATE_KEY="$updater_key" \
   ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" \
   ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run release:c5
 ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run validate:c5
@@ -152,7 +160,7 @@ done
 require_checksum "$stable_dmg"
 cmp -s "artifacts/$dmg" "$files/$stable_dmg" || stop "$stable_dmg differs from the validated C5 release."
 rm -f "$files/SHA256SUMS.sig"
-say "Type the passphrase of the release key $install_key at the prompt below."
+say "Signing SHA256SUMS with the release key $install_key. It has no passphrase, so nothing asks."
 ssh-keygen -Y sign -q -f "$install_key" -n "$namespace" "$files/SHA256SUMS"
 printf 'enclavis-connect namespaces="%s" %s\n' "$namespace" "$embedded" >"$work/allowed_signers"
 ssh-keygen -Y verify -f "$work/allowed_signers" -I enclavis-connect -n "$namespace" \
