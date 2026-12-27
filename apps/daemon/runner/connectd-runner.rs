@@ -22,6 +22,8 @@
 //! ends the runner when the daemon ends.
 //!
 //! Usage: connectd-runner <level> <daemon process id> <program> [arguments]
+//! On Windows, `connectd-runner detach <program> [arguments]` starts a background Connect that holds
+//! only its standard handles (see guard::detach).
 //! `connectd-runner ready` only exits 0. Run as the program, it shows a level can be built here
 //! without starting a code runner, which is how status learns the level.
 //! Build: rustc --edition 2021 -O apps/daemon/runner/connectd-runner.rs
@@ -81,6 +83,8 @@ fn main() {
     #[cfg(target_os = "macos")]
     if args.first().is_some_and(|arg| arg == "place-app") { return move_apps(&args[1..], false); }
     if args.len() == 1 && args[0] == "ready" { exit(0); }
+    #[cfg(windows)]
+    if args.len() > 1 && args[0] == "detach" { guard::detach(&args[1..]); }
     let daemon = args.get(1).and_then(|pid| pid.to_str()).and_then(|pid| pid.parse::<u32>().ok());
     let (Some(level), Some(daemon)) = (args.first().and_then(|level| level.to_str()), daemon) else {
         eprintln!("usage: connectd-runner <level> <daemon process id> <program> [arguments]");
@@ -412,6 +416,7 @@ mod guard {
         fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
         fn GetCurrentProcess() -> Handle;
+        fn WriteFile(file: Handle, buffer: *const u8, length: u32, written: *mut u32, overlapped: *mut c_void) -> i32;
     }
     #[link(name = "advapi32")]
     extern "system" {
@@ -439,6 +444,7 @@ mod guard {
     const HANDLE_FLAG_INHERIT: u32 = 1;
     const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
     const DETACHED_PROCESS: u32 = 0x8;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
     /// FOLDERID_LocalAppData, {F1B32785-6FBA-4FCF-9D55-7B8E7F157091}, as the GUID lies in memory.
     const LOCAL_APP_DATA: [u8; 16] = [0x85, 0x27, 0xb3, 0xf1, 0xba, 0x6f, 0xcf, 0x4f, 0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91];
     const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
@@ -492,11 +498,9 @@ mod guard {
         line
     }
 
-    /// The handles this program was given: the standard ones and the C runtime's table, where
-    /// libuv passes the channel. Only these pass to the runner.
-    fn given_handles(startup: &StartupInfo) -> Vec<Handle> {
+    /// The C runtime's handle table, where libuv passes each descriptor it was given, by number.
+    fn runtime_table(startup: &StartupInfo) -> Vec<Handle> {
         let mut handles = Vec::new();
-        if startup.flags & STARTF_USESTDHANDLES != 0 { handles.extend([startup.std_input, startup.std_output, startup.std_error]); }
         if !startup.reserved2.is_null() && startup.reserved2_size >= 4 {
             unsafe {
                 let count = (startup.reserved2 as *const i32).read_unaligned().max(0) as usize;
@@ -506,6 +510,20 @@ mod guard {
                 }
             }
         }
+        handles
+    }
+
+    /// The handles this program was given: the standard ones and the C runtime's table, where
+    /// libuv passes the channel. Only these pass to the runner.
+    fn given_handles(startup: &StartupInfo) -> Vec<Handle> {
+        let mut handles = Vec::new();
+        if startup.flags & STARTF_USESTDHANDLES != 0 { handles.extend([startup.std_input, startup.std_output, startup.std_error]); }
+        handles.extend(runtime_table(startup));
+        inheritable(handles)
+    }
+
+    /// The real handles among these, each once, each marked to pass on as the handle list needs.
+    fn inheritable(mut handles: Vec<Handle>) -> Vec<Handle> {
         handles.retain(|&handle| !handle.is_null() && handle as isize != -1 && handle as isize != -2);
         handles.sort();
         handles.dedup();
@@ -615,6 +633,41 @@ mod guard {
         let mut code = 1u32;
         unsafe { GetExitCodeProcess(information.process, &mut code); }
         exit(code as i32);
+    }
+
+    /// `connectd-runner detach <program> [arguments]`: start the program in the background, with
+    /// this program's environment, folder and three standard handles and no other handle, write its
+    /// process id to descriptor 3 and exit. libuv starts every child with all of the parent's
+    /// inheritable handles, and a connectd started from a shell that captures output can hold the
+    /// shell's pipe without knowing it, so a Connect started directly would keep that shell waiting.
+    pub fn detach(command: &[OsString]) -> ! {
+        let mut startup: StartupInfoEx = unsafe { std::mem::zeroed() };
+        unsafe { GetStartupInfoW(&mut startup.startup); }
+        let Some(&report) = runtime_table(&startup.startup).get(3) else { eprintln!("connectd-runner: detach needs descriptor 3"); exit(2); };
+        if startup.startup.flags & STARTF_USESTDHANDLES == 0 { eprintln!("connectd-runner: detach needs standard handles"); exit(2); }
+        let handles = inheritable(vec![startup.startup.std_input, startup.startup.std_output, startup.startup.std_error]);
+        if handles.is_empty() { eprintln!("connectd-runner: detach needs standard handles"); exit(2); }
+        startup.startup.cb = std::mem::size_of::<StartupInfoEx>() as u32;
+        startup.startup.reserved2 = std::ptr::null_mut();
+        startup.startup.reserved2_size = 0;
+        let mut size = 0;
+        unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size); }
+        let mut list = vec![0u8; size];
+        startup.attributes = list.as_mut_ptr() as *mut c_void;
+        unsafe {
+            if InitializeProcThreadAttributeList(startup.attributes, 1, 0, &mut size) == 0 { refuse("attribute list"); }
+            if UpdateProcThreadAttribute(startup.attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.as_ptr() as *const c_void, handles.len() * std::mem::size_of::<Handle>(), std::ptr::null_mut(), std::ptr::null_mut()) == 0 { refuse("attribute"); }
+        }
+        let mut line = command_line(command);
+        let mut information: ProcessInformation = unsafe { std::mem::zeroed() };
+        let flags = EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+        if unsafe { CreateProcessW(std::ptr::null(), line.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), 1, flags, std::ptr::null_mut(), std::ptr::null(), &mut startup.startup, &mut information) } == 0 { refuse("start"); }
+        drop(list);
+        unsafe { CloseHandle(information.thread); CloseHandle(information.process); }
+        let id = information.process_id.to_string();
+        let mut written = 0;
+        if unsafe { WriteFile(report, id.as_ptr(), id.len() as u32, &mut written, std::ptr::null_mut()) } == 0 { refuse("process id"); }
+        exit(0);
     }
 }
 

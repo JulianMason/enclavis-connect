@@ -3,10 +3,10 @@
  * there is no systemd user manager, such as a container or a microVM guest. start runs connectd in
  * its own session with its output in the service logs and waits until it answers; stop ends it.
  */
-import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { request } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isSea } from "node:sea";
 import { controlEndpoint, controlSocketPath, readHealth } from "../control/control-client.js";
 import { dataDirectory } from "../persistence/owner-database.js";
@@ -28,6 +28,17 @@ let placeRuntime: (() => Promise<PlacedRuntime>) | undefined;
 export const placeDetachedRuntimeWith = (place: () => Promise<PlacedRuntime>): void => { placeRuntime = place; };
 
 const tail = (path: string): string => { try { return readFileSync(path, "utf8").slice(-4000); } catch { return ""; } };
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/**
+ * Windows hands a child every handle its parent may pass on, and libuv starts each child that way.
+ * A connectd run from a shell that captures output can hold that shell's pipe without knowing it,
+ * so a Connect started directly would keep the shell waiting for as long as it runs. The packaged
+ * connectd-runner beside connectd starts it with its three standard handles and nothing else.
+ */
+const windowsStarter = (): string | undefined => {
+  const starter = process.platform === "win32" && isSea() ? join(dirname(process.execPath), "connectd-runner.exe") : undefined;
+  return starter !== undefined && existsSync(starter) ? starter : undefined;
+};
 
 export const startDetached = async (register?: (pid: number) => Promise<void>, beforeStart?: () => void): Promise<number> => {
   const current = await readHealth(controlSocketPath());
@@ -44,27 +55,39 @@ export const startDetached = async (register?: (pid: number) => Promise<void>, b
   const [program, ...args] = placed === undefined ? daemon() : [placed.sidecar];
   const runtime = placed === undefined ? {} : { ENCLAVIS_CONNECT_SIDECAR: placed.sidecar, ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR: placed.conductor, ENCLAVIS_CONNECT_RUNTIME_VERSION: placed.version, ENCLAVIS_CONNECT_PI_EXTENSION: placed.piExtension };
   const logs: number[] = [];
-  let child;
+  let pid: number | undefined;
+  let running = (): boolean => false;
   try {
     checkServiceLogs(data);
     mkdirSync(logDirectory, { recursive: true, mode: 0o700 });
     for (const name of ["connectd.log", "connectd.error.log"]) logs.push(openSync(join(logDirectory, name), "a", 0o600));
     beforeStart?.();
-    child = spawn(program!, args, { detached: true, windowsHide: true, stdio: ["ignore", logs[0]!, logs[1]!], env: { ...process.env, ...runtime, ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data } });
+    const env = { ...process.env, ...runtime, ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data };
+    const starter = windowsStarter();
+    if (starter === undefined) {
+      const child = spawn(program!, args, { detached: true, windowsHide: true, stdio: ["ignore", logs[0]!, logs[1]!], env });
+      let failed = false;
+      child.once("error", () => { failed = true; });
+      child.unref();
+      pid = child.pid;
+      running = () => !failed && child.exitCode === null;
+    } else {
+      // The starter writes the new process id to descriptor 3 and exits at once.
+      const started = spawnSync(starter, ["detach", program!, ...args], { windowsHide: true, stdio: ["ignore", logs[0]!, logs[1]!, "pipe"], env, encoding: "utf8", timeout: 30_000 });
+      const said = String(started.output?.[3] ?? "").trim();
+      if (started.status === 0 && /^\d+$/.test(said)) { const id = Number(said); pid = id; running = () => alive(id); }
+    }
   } finally { for (const fd of logs) closeSync(fd); }
-  let failed = false;
-  child.once("error", () => { failed = true; });
-  child.unref();
-  for (const end = Date.now() + 60_000; !failed && child.exitCode === null && Date.now() < end; await new Promise((done) => setTimeout(done, 250))) {
+  for (const end = Date.now() + 60_000; running() && Date.now() < end; await new Promise((done) => setTimeout(done, 250))) {
     const health = await readHealth(controlSocketPath());
     if (health === undefined) continue;
-    if (health.processId !== child.pid || health.version !== connectVersion()) { console.error("A different Connect service answered. Check service status before retrying."); return 1; }
+    if (health.processId !== pid || health.version !== connectVersion()) { console.error("A different Connect service answered. Check service status before retrying."); return 1; }
     if (register) await register(health.processId);
     process.stdout.write("Connect is running.\n"); return 0;
   }
   // A failed start leaves no copy behind to hold the data folder against the next one. A connectd
   // that never answered can be stuck where SIGTERM never runs, so it ends with SIGKILL.
-  if (child.exitCode === null) child.kill("SIGKILL");
+  if (running()) process.kill(pid!, "SIGKILL");
   const errorLog = join(logDirectory, "connectd.error.log");
   console.error(`Connect could not confirm startup. The end of ${errorLog}:\n${tail(errorLog)}\nThe end of ${join(logDirectory, "connectd.log")}:\n${tail(join(logDirectory, "connectd.log"))}`);
   return 1;

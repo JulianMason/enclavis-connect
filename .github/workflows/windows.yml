@@ -158,6 +158,7 @@ jobs:
       # The installed files must carry no mark. The file alone, as Windows runs it from inside the zip,
       # must stop and ask for Extract All. ENCLAVIS_CONNECT_SETUP_NO_BROWSER skips only the browser open.
       - name: Setup file from the zip
+        timeout-minutes: 15
         env:
           ENCLAVIS_CONNECT_SETUP_NO_BROWSER: "1"
           ENCLAVIS_CONNECT_HARNESS_PORT: "47651"
@@ -172,8 +173,9 @@ jobs:
           $folder = (Get-ChildItem $unpacked -Directory | Select-Object -First 1).FullName
           $setup = Join-Path $folder "Setup Enclavis Connect.cmd"
           foreach ($file in Get-ChildItem $folder -Recurse -File) { Set-Content -LiteralPath $file.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" }
-          # An empty line on stdin lets pause and timeout return at once.
-          function Run-Setup($path) { $text = "" | & $path 2>&1 | Out-String; Write-Host $text; @{ code = $LASTEXITCODE; text = $text } }
+          # An empty line on stdin lets pause and timeout return at once. Each line shows as it comes,
+          # so a setup that stops shows where.
+          function Run-Setup($path) { "" | & $path 2>&1 | Tee-Object -Variable lines | Out-Host; @{ code = $LASTEXITCODE; text = $lines | Out-String } }
           $installed = Join-Path $env:LOCALAPPDATA "Programs\Enclavis Connect"
           foreach ($round in "first", "again") {
             $run = Run-Setup $setup
