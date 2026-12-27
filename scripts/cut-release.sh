@@ -5,8 +5,9 @@
 #
 # Run it on the owner's Mac with Apple silicon, in a clean enclavis-connect folder at the draft's
 # commit. It checks everything first, downloads the draft, builds and signs the Mac app and its
-# update, puts them in the draft, signs SHA256SUMS, proves that scripts/install.sh accepts the
-# result, and uploads. It never publishes. --dry-run does all of it except the upload.
+# update, puts them and the C5 CLI and SDK tarballs in the draft in place of the draft's own,
+# signs SHA256SUMS, proves that scripts/install.sh accepts the result, and uploads. It never
+# publishes. --dry-run does all of it except the upload.
 #
 # It never prints a password. The release key has no passphrase. With the two password variables
 # below set, nothing asks for a password; without them, security and tauri ask in their own prompts.
@@ -34,7 +35,7 @@ tag=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
-    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) stop "$arg is not an option. Use --dry-run and an optional draft tag." ;;
     *) tag="$arg" ;;
   esac
@@ -139,8 +140,10 @@ ENCLAVIS_SIGNING_KEYCHAIN="$keychain" ENCLAVIS_SIGNING_KEYCHAIN_PASSWORD="$keych
   ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run release:c5
 ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run validate:c5
 
-# 4. Put the signed DMG, its update signature and latest.json in the release.
-cp "artifacts/$dmg" "artifacts/$dmg.sig" artifacts/latest.json "$files/"
+# 4. Put the signed DMG, its update signature, latest.json and the C5 CLI and SDK tarballs in the
+# release. The C5 CLI tarball carries the release-signed connectd that validate:c5 bound into
+# release-provenance.json, so it replaces the draft's preview tarball.
+cp "artifacts/$dmg" "artifacts/$dmg.sig" artifacts/latest.json "${tarballs[@]/#/artifacts/}" "$files/"
 cp "artifacts/$dmg" "$files/$stable_dmg"
 new_sha="$(shasum -a 256 "$files/$dmg" | cut -d ' ' -f 1)"
 cask=homebrew-cask-enclavis-connect.rb
@@ -152,7 +155,7 @@ sed -i '' "s/$old_sha/$new_sha/" "$files/$cask"
 (cd "$files" && while read -r name; do shasum -a 256 "$name"; done <"$work/names" >"$work/SHA256SUMS")
 mv "$work/SHA256SUMS" "$files/SHA256SUMS"
 (cd "$files" && shasum -a 256 -c --quiet SHA256SUMS) || stop "The new SHA256SUMS does not match the files."
-# The draft keeps its CLI and SDK. Never sign a preview tarball in place of the C5 build.
+# Sign only the validated C5 build, never a preview file in its place.
 for name in "${tarballs[@]}" "$dmg" "$dmg.sig" latest.json; do
   require_checksum "$name"
   cmp -s "artifacts/$name" "$files/$name" || stop "$name differs from the validated C5 release."
@@ -195,8 +198,8 @@ codesign --verify --deep --strict --test-requirement="=$requirement" "$check/App
   || stop "The installed app is not signed by the release identity."
 say "The installer accepted the release, and the installed app carries the release signature."
 
-# 7. Upload, then read the uploaded files and retained tarballs back.
-uploads=("$dmg" "$stable_dmg" "$dmg.sig" latest.json "$cask" SHA256SUMS SHA256SUMS.sig)
+# 7. Upload, then read the uploaded files back.
+uploads=("$dmg" "$stable_dmg" "$dmg.sig" latest.json "${tarballs[@]}" "$cask" SHA256SUMS SHA256SUMS.sig)
 if [ "$dry_run" = 1 ]; then
   say "Dry run: nothing was uploaded."
 else
@@ -204,7 +207,7 @@ else
   gh release edit "$tag" --repo "$repo" --title "Enclavis Connect $version" \
     --notes "Enclavis Connect $version from $commit. The Mac app for Apple silicon is signed by the release identity and updates itself. The Intel Mac app is the CI build: it installs the same way and cannot update itself. SHA256SUMS is signed with the release key in scripts/install.sh."
   mkdir "$work/uploaded"
-  for name in "${uploads[@]}" "${tarballs[@]}"; do
+  for name in "${uploads[@]}"; do
     gh release download "$tag" --repo "$repo" --dir "$work/uploaded" --pattern "$name"
     cmp -s "$files/$name" "$work/uploaded/$name" || stop "The uploaded $name differs from the local one. Run this again."
   done
