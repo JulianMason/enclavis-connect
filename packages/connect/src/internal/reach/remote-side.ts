@@ -9,6 +9,7 @@ import { createServer, request, type IncomingMessage, type ServerResponse } from
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { approvalSigned, CHUNK, deviceApproveKey, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, sealedLink, SIGN_IN_HELLO, type SealedLink } from "./link.js";
+import { onWake } from "../wake-clock.js";
 import { Handshake, keyPairFrom, newKeyPair, type KeyPair } from "./noise.js";
 
 interface PairedMac { readonly relay: string; readonly route: string; readonly macKey: string; readonly privateKey: string; readonly deviceId: string; readonly pass: string }
@@ -101,6 +102,8 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
   let waitMs = firstBackoffMs;
   let retry: NodeJS.Timeout | undefined;
   let ping: NodeJS.Timeout | undefined;
+  // After a wake the link checks itself at once, not a tick later.
+  let beat: (() => void) | undefined;
   let nextStream = 1;
   const pending = new Map<number, Pending>();
 
@@ -112,6 +115,7 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
   const dropped = (): void => {
     link = undefined;
     clearInterval(ping);
+    beat = undefined;
     for (const entry of pending.values()) fail(entry, removed ? 403 : 503, removed ? removedText : unreachable);
     pending.clear();
     if (stopped || removed) return;
@@ -148,10 +152,11 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
         link = opened;
         waitMs = firstBackoffMs;
         lastPong = Date.now();
-        ping = setInterval(() => {
+        beat = () => {
           if (Date.now() - lastPong > pingEveryMs + pongWithinMs) { opened.end(); return; }
           opened.send(Frame.Ping, 0);
-        }, pingEveryMs);
+        };
+        ping = setInterval(beat, pingEveryMs);
         opened.send(Frame.Ping, 0);
         log("Linked to your Mac.");
       } catch (error) { messages.stop(); socket.terminate(); throw error; }
@@ -193,11 +198,13 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", () => resolve()); });
   const address = server.address();
   const bound = typeof address === "object" && address !== null ? address.port : port;
+  const woke = onWake(() => beat?.());
   await connect();
   return {
     port: bound,
     close: async () => {
       stopped = true;
+      woke();
       clearTimeout(retry);
       clearInterval(ping);
       link?.end();

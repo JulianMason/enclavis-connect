@@ -21,6 +21,7 @@ import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 import type { MemberKeys, TeamStateV1 } from "./member-keys.js";
 import type { PhoneDoor } from "./phone-door.js";
 import { coseP256 } from "./phone-presence.js";
+import { onWake } from "../wake-clock.js";
 import { runnerBytesRoute, type BytesRequest, type RunnerBridge } from "./runner-bridge.js";
 import { recordPhoneAction, savePhonePasskey, type PhonePasskeyV1 } from "../persistence/phone-action-store.js";
 
@@ -236,20 +237,19 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     return { listen, route: listen.route, link: keyPairFrom(derive(secret, "enclavis reach link")) };
   };
 
-  /** Holds a listen socket on the relay, redialling with a growing wait, and hands each call to answer. */
+  /** Holds a listen socket on the relay, redialling with a growing wait and at once after a wake, and hands each call to answer. */
   const listen = (url: string, key: RouteKey, answer: (channel: string) => void): { readonly stop: () => void; readonly opened: Promise<boolean>; listening: boolean } => {
-    let socket: WebSocket | undefined;
-    let timer: NodeJS.Timeout | undefined;
-    let stopped = false;
-    let waitMs = firstBackoffMs;
+    let socket: WebSocket | undefined; let timer: NodeJS.Timeout | undefined;
+    let stopped = false; let waitMs = firstBackoffMs;
     let settle: (open: boolean) => void = () => undefined;
     const state = {
       listening: false,
       /** True once the relay first listens on the route, false if it stops before that. */
       opened: new Promise<boolean>((resolve) => { settle = resolve; }),
-      stop: () => { stopped = true; clearTimeout(timer); socket?.terminate(); state.listening = false; settle(false); },
+      stop: () => { stopped = true; woke(); clearTimeout(timer); socket?.terminate(); state.listening = false; settle(false); },
     };
-    const again = (): void => { if (stopped) return; state.listening = false; timer = setTimeout(() => void open(), waitMs); waitMs = Math.min(lastBackoffMs, waitMs * 2); };
+    const again = (): void => { if (stopped) return; state.listening = false; timer = setTimeout(() => { timer = undefined; void open(); }, waitMs); waitMs = Math.min(lastBackoffMs, waitMs * 2); };
+    const woke = onWake(() => { if (state.listening) socket?.terminate(); else if (timer !== undefined) { clearTimeout(timer); timer = undefined; void open(); } });
     const open = async (): Promise<void> => {
       try {
         const opened = await openRelay(url, { type: "listen", key: key.publicKey }, "listening", undefined, key.privateKey);

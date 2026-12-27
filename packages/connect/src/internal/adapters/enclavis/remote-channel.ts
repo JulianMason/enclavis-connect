@@ -8,6 +8,7 @@ import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
 import { pressKeyOf } from "./press.js";
 import { openAttemptMs, stepClock } from "../../upstream/http-request.js";
+import { onWake } from "../../wake-clock.js";
 
 export type RemoteChannelStateV1 = "idle" | "connecting" | "handshaking" | "replaying" | "ready" | "refreshing_auth" | "reauth_required" | "reconnecting" | "draining" | "closed";
 export interface RemoteChannelSnapshotV1 { readonly schema: "RemoteChannelSnapshotV1"; readonly poolId: string; readonly state: RemoteChannelStateV1; readonly socketGeneration: number; readonly registrations: number; readonly reconnects: number; readonly registrationReplayCycles: number; readonly acknowledgedRegistrations: number; readonly refusal?: RemoteRegistrationRefusalV1; readonly queue: { readonly ordinaryDepth: number; readonly priorityDepth: number; readonly inflight: number; readonly ordinaryHighWaterMark: number; readonly priorityHighWaterMark: number; readonly inflightHighWaterMark: number; readonly completedRequests: number }; readonly stream: { readonly replayCycles: number; readonly replayedFrames: number; readonly deliveredSequenceTotal: number; readonly deliveredEvents: number; readonly deliveredTerminals: number; readonly contiguousFrames: number; readonly observedSequenceGaps: number; readonly digestChain: string }; readonly roundTripMs?: number }
@@ -118,6 +119,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   let connectFlight: Promise<void> | undefined;
   let reconnectTimer: NodeJS.Timeout | undefined;
   let heartbeat: NodeJS.Timeout | undefined;
+  let woke: (() => void) | undefined;
   let stableTimer: NodeJS.Timeout | undefined;
   let reconnectAttempts = 0;
   let reconnects = 0;
@@ -194,7 +196,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     for (let index = priority.length - 1; index >= 0; index -= 1) if (priority[index]?.generation === actorGeneration) priority.splice(index, 1);
     for (const [id, open] of serving) if (open.generation === actorGeneration) { serving.delete(id); open.controller.abort(); }
   };
-  const stopClocks = (): void => { if (heartbeat) clearInterval(heartbeat); if (stableTimer) clearTimeout(stableTimer); heartbeat = undefined; stableTimer = undefined; };
+  const stopClocks = (): void => { woke?.(); woke = undefined; if (heartbeat) clearInterval(heartbeat); if (stableTimer) clearTimeout(stableTimer); heartbeat = undefined; stableTimer = undefined; };
   const flush = (): void => {
     if (state !== "ready" && state !== "replaying" || socket?.readyState !== WebSocket.OPEN) return;
     // Liveness and cancellation never wait behind ordinary saturated work.
@@ -282,7 +284,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     lastFrameAt = Date.now(); pingPending = false; pingFailures = 0;
     // A busy server answers late but still answers. Only silence for three beats, or three failed pings in a row, ends the socket.
     const idleLimitMs = Math.min(maximumIdleMs, 3 * negotiatedHeartbeatMs); const actorGeneration = generation;
-    heartbeat = setInterval(() => {
+    const beat = (): void => {
       if (state !== "ready") return;
       if (Date.now() - lastFrameAt > idleLimitMs) { socket?.terminate(); return; }
       if (pingPending) return;
@@ -290,7 +292,9 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       void exchangeReady("ping", { schema: "RemoteAuthorityPingV1", sentAt }, idleLimitMs, true)
         .then(() => { roundTripMs = Date.now() - sentAt; pingFailures = 0; }, () => { if (actorGeneration === generation && (pingFailures += 1) >= 3) socket?.terminate(); })
         .finally(() => { if (actorGeneration === generation) pingPending = false; });
-    }, negotiatedHeartbeatMs);
+    };
+    // After a wake the socket checks itself at once, not a beat later.
+    heartbeat = setInterval(beat, negotiatedHeartbeatMs); woke = onWake(beat);
     heartbeat.unref(); stableTimer = setTimeout(() => { reconnectAttempts = 0; }, stabilityWindowMs); stableTimer.unref();
   };
   const scheduleReconnect = (): void => {
