@@ -52,13 +52,25 @@ The jobs:
 - `darwin-x64` on `macos-15-intel`: the Intel DMG and the darwin-x64 headless tarball, which it starts and stops once.
 - `linux` calls `linux.yml` itself, so the Linux tarballs come from the same build, test suite and systemd smoke as every Linux push. It makes the linux-x64 and linux-arm64 headless tarballs and the x64 and arm64 desktop deb and AppImage, each set with its own `SHA256SUMS`.
 - `windows` calls `windows.yml` itself: the Windows test suite, then the win32-x64 zip and its live smoke. It makes the zip with its own `SHA256SUMS`.
-- `assemble` on Ubuntu: it checks each Linux tarball, each Linux deb and AppImage and the Windows zip against their own `SHA256SUMS`, lays out and runs `npm pack` on the headless npm packages, fills the Homebrew cask and formula, writes one `SHA256SUMS` for every file, checks it, uploads all of it as the `connect-release` workflow artifact, and attaches it to the draft.
+- `assemble` on Ubuntu: it checks each Linux tarball, each Linux deb and AppImage and the Windows zip against their own `SHA256SUMS`, lays out and runs `npm pack` on the headless npm packages, fills the Homebrew cask and formula, adds a copy of each download under a name with no version (see below), writes one `SHA256SUMS` for every file, checks it, uploads all of it as the `connect-release` workflow artifact, and attaches it to the draft.
 
 `package:headless` downloads the official Node archive for each target and `SHASUMS256.txt` from nodejs.org. It refuses the archive unless its SHA-256 matches both that file and the pin in `sources/runtime-pins.json`.
 
 To check a run's files, download the `connect-release` artifact, or the draft's files, into one folder and run `shasum -a 256 -c SHA256SUMS`.
 
 The Homebrew cask and formula are filled with both DMGs and all four headless tarballs. If one is missing, the assemble job fails.
+
+### Names that never change
+
+Each download is in the release twice: under its versioned name and as a byte copy under a name with no version. So `https://github.com/JulianMason/enclavis-connect/releases/latest/download/<name>` always gets the newest, and the download page needs no version for its links:
+
+- `Enclavis-Connect-macos-arm64.dmg` (added by `scripts/cut-release.sh` from the signed DMG, step 4 below)
+- `Enclavis-Connect-macos-x64.dmg` (the CI build, ad hoc signed)
+- `Enclavis-Connect-linux-x64.AppImage` and `Enclavis-Connect-linux-arm64.AppImage`
+- `Enclavis-Connect-linux-x64.deb` and `Enclavis-Connect-linux-arm64.deb`
+- `enclavis-connect-win32-x64.zip`
+
+Every copy is in `SHA256SUMS`. `scripts/install.sh` picks only versioned names, so the copies do not change what it installs.
 
 ### Windows
 

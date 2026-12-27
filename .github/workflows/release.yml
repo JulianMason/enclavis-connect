@@ -148,10 +148,18 @@ jobs:
         env:
           TAG: ${{ steps.name.outputs.tag }}
         run: node scripts/fill-homebrew.mjs --download-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+      # Each download also gets a copy under a name with no version, so the links
+      # .../releases/latest/download/<name> never change. cut-release.sh adds the arm64 DMG one.
       - name: Collect the files and write SHA256SUMS
+        env:
+          VERSION: ${{ steps.name.outputs.version }}
         run: |
           mkdir release
           cp artifacts/*.dmg artifacts/*.tgz artifacts/headless/*.tar.gz artifacts/headless/*.zip artifacts/desktop/* release/
+          for tail in macos-x64.dmg linux-x64.AppImage linux-arm64.AppImage linux-x64.deb linux-arm64.deb; do
+            cp "release/Enclavis-Connect-$VERSION-$tail" "release/Enclavis-Connect-$tail"
+          done
+          cp "release/enclavis-connect-$VERSION-win32-x64.zip" release/enclavis-connect-win32-x64.zip
           cp artifacts/homebrew/Casks/enclavis-connect.rb release/homebrew-cask-enclavis-connect.rb
           cp artifacts/homebrew/Formula/enclavis-connect-headless.rb release/homebrew-formula-enclavis-connect-headless.rb
           (cd release && sha256sum * > SHA256SUMS && sha256sum -c SHA256SUMS)

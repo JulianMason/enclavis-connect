@@ -194,7 +194,7 @@ a:hover { text-decoration-color: currentColor; }
 <script>
 (() => {
   const r = CONNECT_RELEASE;
-  const file = (tail) => `${r.base}/Enclavis-Connect-${r.version}-${tail}`;
+  const file = (tail) => `${r.base}/Enclavis-Connect-${tail}`;
   const $ = (selector) => document.querySelector(selector);
   const $$ = (selector) => document.querySelectorAll(selector);
   const ua = navigator.userAgent;
@@ -207,7 +207,7 @@ a:hover { text-decoration-color: currentColor; }
   $$("[data-file]").forEach((el) => { el.href = file(el.dataset.file); });
   $$("[data-doc]").forEach((el) => { el.href = `${r.docs}/${el.dataset.doc}`; });
   $("#sums").href = `${r.base}/SHA256SUMS`;
-  $("#windows-download").href = `${r.base}/enclavis-connect-${r.version}-win32-x64.zip`;
+  $("#windows-download").href = `${r.base}/enclavis-connect-win32-x64.zip`;
   if (/iPhone|iPad|Android/.test(ua)) $("[data-phone]").hidden = false;
 
   const mac = $("#mac");
