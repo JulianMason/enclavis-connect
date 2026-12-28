@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { arch, homedir, hostname, release } from "node:os";
+import { arch, homedir, release } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolFileV1 } from "../../contracts/built-tool-types.js";
@@ -8,6 +8,7 @@ import type { CommunityChangeV1, CommunityPackageV1, FeedbackNoteV1 } from "../.
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { catalogueFeed } from "../../packages/catalogue-feed.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import { hostName } from "../host/computer-name.js";
 import { connectVersion } from "../host/runtime-identity.js";
 import { serviceLogDirectory } from "../lifecycle/connect-environment.js";
 import { findBuiltTool } from "../persistence/built-tool-store.js";
@@ -31,7 +32,7 @@ const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const homePath = (): RegExp => new RegExp(`${escaped(homedir())}[^\\s"'\`]*`, "g");
 /* The Mac's name, without .local. A name too short or too common to mean this Mac is left alone. */
-const macName = (): string | undefined => { const name = hostname().replace(/\.local$/i, ""); return name.length >= 4 && name.toLowerCase() !== "localhost" ? name : undefined; };
+const macName = (): string | undefined => { const name = hostName(); return name !== undefined && name.length >= 4 ? name : undefined; };
 
 /** Takes keys, tokens, emails, ids, home folder paths and this Mac's name out of one text. Running it twice changes nothing more. */
 const redact = (text: string): string => {

@@ -391,6 +391,7 @@ export interface EmptyConnectionSnapshotV1 {
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
   readonly harnessSignIns?: readonly HarnessSignInV1[];
   readonly harnessModels?: readonly HarnessModelsV1[];
+  readonly computer?: ConnectionComputerV1;
 }
 export interface AvailableConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -402,6 +403,7 @@ export interface AvailableConnectionSnapshotV1 {
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
   readonly harnessSignIns?: readonly HarnessSignInV1[];
   readonly harnessModels?: readonly HarnessModelsV1[];
+  readonly computer?: ConnectionComputerV1;
 }
 export interface DegradedConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -414,7 +416,10 @@ export interface DegradedConnectionSnapshotV1 {
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
   readonly harnessSignIns?: readonly HarnessSignInV1[];
   readonly harnessModels?: readonly HarnessModelsV1[];
+  readonly computer?: ConnectionComputerV1;
 }
+/** The computer this Connect runs on, by the name its owner gave it. */
+export interface ConnectionComputerV1 { readonly name: string }
 export type ConnectionSnapshotV1 = EmptyConnectionSnapshotV1 | AvailableConnectionSnapshotV1 | DegradedConnectionSnapshotV1;
 
 export interface PendingConnectionAuthorizationV1 { readonly schema: "PendingConnectionAuthorizationV1"; readonly connectionId: string; readonly provider: string; readonly label: string; readonly planId: string; readonly planDigest: string; readonly state: "authorization_pending" | "authorized"; }

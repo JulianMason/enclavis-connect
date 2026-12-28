@@ -5,9 +5,12 @@
 // in is refused: those sign in through the agent. The relay stays on the Mac, logins come back with
 // names only, and a login change needs a passkey. An ordinary phone is refused all of it, as before.
 // The web is Node 24 with sealed-link-web over the real relay. The model and the sign in address are
-// loopback stand ins: no model runs and no provider is asked.
+// loopback stand ins: no model runs and no provider is asked. The snapshot over the link names this
+// computer as its owner named it, so the web need not say "Your computer".
+import { execFileSync } from "node:child_process";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { pause, relay } from "../lib/phone.mjs";
@@ -40,6 +43,12 @@ const prepareCommit = async (ctx, link, name, actionId, input) => {
   const plan = prepared.body ?? {};
   const committed = await phone(ctx, link, `${name}-commit`, actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" });
   return { prepared, committed, plan };
+};
+/** This computer's name as its owner set it: the ComputerName on a Mac, else the host name without .local. */
+const ownName = () => {
+  let named = "";
+  if (process.platform === "darwin") try { named = execFileSync("/usr/sbin/scutil", ["--get", "ComputerName"], { encoding: "utf8" }).trim(); } catch {}
+  return named || hostname().replace(/\.local$/i, "");
 };
 const said = (answer) => `${answer.status} ${answer.body?.error?.code ?? answer.body?.error ?? answer.body?.status ?? answer.body?.state ?? ""}`.trim();
 
@@ -88,6 +97,16 @@ export const steps = [
       const ordinary = await phone(ctx, state.phone.link, "ordinary-providers", "providers.read", "query", {});
       if (said(ordinary) !== "403 connect_local_only") fail("The ordinary phone was not refused providers.read.", ordinary.path);
       return [read.path, ordinary.path];
+    },
+  },
+  {
+    user: "Over the link: connections.snapshot query.",
+    see: "The snapshot carries computer.name, and it is the name this computer's owner gave it: scutil --get ComputerName on a Mac, else the host name.",
+    run: async (ctx, state) => {
+      const read = await phone(ctx, state.web.link, "link-computer", "connections.snapshot", "query", {});
+      const named = read.body?.computer?.name;
+      if (read.status !== 200 || typeof named !== "string" || named === "" || named !== ownName()) fail("The snapshot over the link does not name this computer as its owner named it.", read.path);
+      return [read.path];
     },
   },
   {

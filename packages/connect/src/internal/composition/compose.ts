@@ -51,6 +51,7 @@ import { askForRoom } from "../control/browser-access.js";
 import { holdCredentials } from "../credentials/held-credentials.js";
 import { borrowHarnessSignIns, withHarnessSignIns } from "../credentials/harness-sign-ins.js";
 import { stopClaudeSignIn, withHarnessModels } from "../agents/claude-sign-in.js";
+import { computerName, withComputerName } from "../host/computer-name.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
 import { createFileCredentialStore } from "../credentials/file-credential-store.js";
 import { inspectCredentialStore, watchCredentialStore } from "../credentials/store-status.js";
@@ -107,7 +108,7 @@ import { createLocalAuthorityAdapter } from "../adapters/local-authority-adapter
 import { startEnclavisAccountSession } from "../adapters/enclavis/account-session.js";
 import { DEFAULT_ENCLAVIS_DEPLOYMENT, enclavisSignInOrigin, normalizeEnclavisDeployment } from "../adapters/enclavis/deployment.js";
 import { createEnclavisAuthorityAdapter, type EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
-import { roomWakeCertified, roomWakeDeviceName, roomWakeWorks, runHostedRoomWake, runRoomWake, stopRoomWakeOrphan } from "../../agent-access/channel-wake.js";
+import { roomWakeCertified, roomWakeWorks, runHostedRoomWake, runRoomWake, stopRoomWakeOrphan } from "../../agent-access/channel-wake.js";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
@@ -244,7 +245,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       hosted = { deployment, signInOrigin: enclavisSignInOrigin(deployment, process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN) };
     } catch {}
     lifetime.own("Claude Code sign in", stopClaudeSignIn);
-    const localConnections = withHarnessModels(withHarnessSignIns(createLocalConnections({
+    const localConnections = withComputerName(withHarnessModels(withHarnessSignIns(createLocalConnections({
       database: database.database,
       credentials,
       executableIntegrations,
@@ -262,7 +263,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       artifacts,
       verifyDatabaseIdentity: () => database.verifyIdentity(),
       sourceRefresh: { clock, everyMs: 5 * 60 * 1000 },
-    }), credentials));
+    }), credentials)));
     const grants = createGrantRegister(undefined, undefined, () => trustAmount(database.database, "pass_lifetime") ?? TRUST.pass_lifetime.value, projectRunCleanup(database.database));
     const stopping = new AbortController();
     let authorityCatalogue: Catalogue | undefined;
@@ -280,7 +281,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);
-      const adapter = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName, () => projectionChanged(database.database), { installationIdentity: database.installationIdentity, attachmentIds: () => liveAttachments(database.database).map((row) => row.attachmentId) });
+      const adapter = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, computerName, () => projectionChanged(database.database), { installationIdentity: database.installationIdentity, attachmentIds: () => liveAttachments(database.database).map((row) => row.attachmentId) });
       enclavis = adapter;
       lifetime.own("Enclavis account", () => adapter.close());
     }
@@ -487,7 +488,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lifetime.own("browser server", () => startedBrowser.close());
     enclavis?.startRoomWake({ clock, ask: askForRoom, installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"),
       run: async (input) => runHostedRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }, grants),
-      works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
+      works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: computerName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     enclavis?.startCatalogueServe({ clock, database: database.database, catalogue: localCatalogue, artifacts });
     enclavis?.startWebhooks({ clock, database: database.database, credentials });
     const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, reach, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, planLimits, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, ...daemonBuild, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
