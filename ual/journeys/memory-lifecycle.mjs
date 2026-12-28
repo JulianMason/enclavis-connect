@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { migrationV106 } from '../../packages/connect/dist/internal/persistence/migration-v106-memory.js';
+import { migrateOwnerDatabase } from '../../packages/connect/dist/internal/persistence/migrations.js';
 import { handleMemory } from '../../packages/connect/dist/internal/control/memory-commands.js';
 import { noteHash, observeTurns, reflect } from '../../packages/connect/dist/internal/agents/memory-runner.js';
 
@@ -11,11 +11,12 @@ export const steps = [{
   async run() {
     const db = new DatabaseSync(':memory:');
     try {
-      for (const sql of migrationV106.statements) db.exec(sql);
+      db.exec('PRAGMA foreign_keys = ON');
+      migrateOwnerDatabase(db, 1);
       const at = '2026-11-04T09:00:00.000Z';
       const now = new Date('2026-11-05T10:00:00.000Z');
       const add = (text, project = 'p', priority = 'high', history = [{agent:'atlas',at}]) =>
-        db.prepare(`INSERT INTO memory_items VALUES(NULL,?,?,?, ?,?,'["atlas"]',?,'observer','active',?,'Release')`)
+        db.prepare(`INSERT INTO memory_items(text,priority,project,happened_at,learned_at,agent_ids_json,sources_json,origin,state,text_hash,topic) VALUES(?,?,?, ?,?,'["atlas"]',?,'observer','active',?,'Release')`)
           .run(text, priority, project, at, at, JSON.stringify(history), noteHash(text)).lastInsertRowid;
       const active = () => db.prepare("SELECT * FROM memory_items WHERE state='active' ORDER BY id").all();
       const forget = itemId => handleMemory('/memory/change', JSON.stringify({op:'forget',itemId}), db, {});
@@ -24,7 +25,7 @@ export const steps = [{
       const id = add(fact);
       add(reverse); add('Copy production logs to test.'); add(fact,'q');
       add('Old alias','p','high',[{agent:'atlas',at,hash:noteHash(fact)}]);
-      const queue = db.prepare('INSERT INTO memory_turns VALUES(NULL,?,?,?, ?,?,?,10)');
+      const queue = db.prepare('INSERT INTO memory_turns(session_hash,agent_id,project,at,user_text,assistant_text,tokens) VALUES(?,?,?, ?,?,?,10)');
       for (const project of ['p','q']) queue.run('a'.repeat(64),'atlas',project,at,'Recall',fact);
       assert.equal(JSON.parse((await forget(id)).body).forgotten,2);
       assert.deepEqual(active().map(r => r.text),[reverse,'Copy production logs to test.',fact]);

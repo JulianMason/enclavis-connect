@@ -19,7 +19,9 @@ export const turnRefs = (value: unknown): TurnRef[] => Array.isArray(value)
 /** Every turn an item's sources cite, once each. */
 export const citedTurns = (sourcesJson: string): TurnRef[] => {
   const seen = new Map<string, TurnRef>();
-  for (const source of JSON.parse(sourcesJson) as { turns?: unknown }[]) for (const ref of turnRefs(source?.turns)) seen.set(ref.turnId, ref);
+  let sources: unknown;
+  try { sources = JSON.parse(sourcesJson); } catch { return []; }
+  if (Array.isArray(sources)) for (const source of sources as { turns?: unknown }[]) for (const ref of turnRefs(source?.turns)) seen.set(ref.turnId, ref);
   return [...seen.values()];
 };
 

@@ -10,11 +10,11 @@ import { parseJsonWithoutDuplicateKeys } from "./strict-json.mjs";
 
 /**
  * Signs the EnclavisConnectReleaseStatementV1 that Enclavis admits before it serves the remote authority.
- * Usage: ENCLAVIS_CONNECT_RELEASE_SIGNING_KEY=<ed25519 pem> [ENCLAVIS_CONNECT_RELEASE_KEY_ID=<key id>] node scripts/release-statement.mjs <output.json>
- * The key id defaults to enclavis-connect-release-2, the key Enclavis trusts now.
+ * Usage: ENCLAVIS_CONNECT_RELEASE_SIGNING_KEY=<path to the ed25519 key file> [ENCLAVIS_CONNECT_RELEASE_KEY_ID=<key id>] node scripts/release-statement.mjs <output.json>
+ * The key id defaults to enclavis-connect-release-3, the key Enclavis trusts now.
  */
 const root = new URL("..", import.meta.url).pathname;
-const keyId = process.env.ENCLAVIS_CONNECT_RELEASE_KEY_ID || "enclavis-connect-release-2";
+const keyId = process.env.ENCLAVIS_CONNECT_RELEASE_KEY_ID || "enclavis-connect-release-3";
 const authorityId = "enclavis";
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const read = (path) => readFileSync(join(root, path));
