@@ -287,7 +287,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       return;
     }
     const memory = ownEndpoint(path) !== undefined || principal.kind === "delegation" ? undefined : memoryCallFor(database, {
-      asked, projectId, agentId: principal.agentId ?? "local", header: request.headers["x-enclavis-memory"],
+      asked, projectId, agentId: principal.agentId ?? "local", header: request.headers["x-enclavis-memory"], workspace: request.headers["x-enclavis-workspace"],
       linkedContext,
       sessionKey: typeof conversation === "string" && affinityPattern.test(conversation) ? conversation : session.key, cacheKey: session.key,
       launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId),

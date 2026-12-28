@@ -18,7 +18,7 @@ import { brainApply, syncPaused } from "./brain-apply.js";
 import { citedTurns } from "../agents/memory-turns.js";
 
 type Input = Readonly<Record<string, unknown>>;
-type Row = { seq: number; item_id: number | null; turn_id: string | null; made_by: string | null; id: number | null; text: string; topic: string; priority: string; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; sources_json: string; origin: string; state: string; sync_item_id: string | null; gone_sync_id: string | null;
+type Row = { seq: number; item_id: number | null; turn_id: string | null; made_by: string | null; id: number | null; text: string; topic: string; priority: string; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; sources_json: string; origin: string; state: string; sync_item_id: string | null; gone_sync_id: string | null; scope: string; turn_scope: string;
   kept: string | null; session_hash: string; agent_id: string; turn_project: string | null; at: string; user_text: string; assistant_text: string; session_mode: string | null; source_json: string | null; turn_source: string | null };
 
 const paAgentId = "enclavis-pa";
@@ -51,8 +51,8 @@ const changes = (database: DatabaseSync, input: Input): CommandResponse => {
     return answer(200, { schema: "BrainChangesV1", paused: true, held, cursor: after ?? "0", reset: false, more: false, changes: [], ...about });
   }
   // SAFETY: the change rows with their item's or kept turn's named columns, null where it is gone.
-  const rows = database.prepare(`SELECT c.seq, c.item_id, c.turn_id, c.origin AS made_by, c.sync_item_id AS gone_sync_id, i.id, i.text, i.topic, i.priority, i.project, i.happened_at, i.learned_at, i.agent_ids_json, i.sources_json, i.origin, i.state, i.sync_item_id,
-    t.turn_id AS kept, t.session_hash, t.agent_id, t.project AS turn_project, t.at, t.user_text, t.assistant_text, s.mode AS session_mode, c.source_json,
+  const rows = database.prepare(`SELECT c.seq, c.item_id, c.turn_id, c.origin AS made_by, c.sync_item_id AS gone_sync_id, i.id, i.text, i.topic, i.priority, i.project, i.happened_at, i.learned_at, i.agent_ids_json, i.sources_json, i.origin, i.state, i.sync_item_id, i.scope,
+    t.turn_id AS kept, t.session_hash, t.agent_id, t.project AS turn_project, t.scope AS turn_scope, t.at, t.user_text, t.assistant_text, s.mode AS session_mode, c.source_json,
     (SELECT json_object('connectionId', b.connection_id, 'service', b.service, 'itemId', substr(b.item_key, length(b.connection_id) + 2)) FROM brain_source_items b WHERE b.turn_id = c.turn_id AND b.service IS NOT NULL LIMIT 1) AS turn_source
     FROM memory_changes c LEFT JOIN memory_items i ON i.id = c.item_id LEFT JOIN memory_kept_turns t ON t.turn_id = c.turn_id LEFT JOIN memory_sessions s ON s.session_hash = t.session_hash
     WHERE c.seq > ? ORDER BY c.seq LIMIT ?`).all(start, limit as number) as Row[];
@@ -67,14 +67,14 @@ const changes = (database: DatabaseSync, input: Input): CommandResponse => {
     if (row.source_json !== null) return [{ seq: row.seq, op: "source", origin, ...JSON.parse(row.source_json) as object }];
     if (row.turn_id !== null) {
       if (row.kept === null) return [{ seq: row.seq, op: "turn_forget", origin, turnId: row.turn_id }];
-      return [{ seq: row.seq, op: "turn", origin, mode: strictest([mode(row.agent_id), row.session_mode]), turnId: row.kept, sessionId: row.session_hash, agentId: row.agent_id, at: row.at,
+      return [{ seq: row.seq, op: "turn", origin, mode: strictest([mode(row.agent_id), row.session_mode]), scope: row.turn_scope, turnId: row.kept, sessionId: row.session_hash, agentId: row.agent_id, at: row.at,
         project: row.turn_project, ...folderOf(row.turn_project), user: redactSecrets(row.user_text), assistant: redactSecrets(row.assistant_text),
         ...(row.agent_id === servicesAgentId && row.turn_source !== null ? { source: JSON.parse(row.turn_source) as object } : {}) }];
     }
     if (row.item_id === null) return [{ seq: row.seq, op: "forget_all", origin }];
     if (row.id === null || row.state !== "active") return [{ seq: row.seq, op: "forget", origin, itemId: itemId(row) }];
     const agents = JSON.parse(row.agent_ids_json) as string[];
-    return [{ seq: row.seq, op: "upsert", origin, mode: strictest(agents.map(mode)), item: {
+    return [{ seq: row.seq, op: "upsert", origin, mode: strictest(agents.map(mode)), scope: row.scope, item: {
       itemId: itemId(row), text: redactSecrets(row.text), topic: redactSecrets(row.topic), priority: row.priority, project: row.project, ...folderOf(row.project),
       happenedAt: row.happened_at, learnedAt: row.learned_at, agents, origin: row.origin, sources: citedTurns(row.sources_json),
     } }];

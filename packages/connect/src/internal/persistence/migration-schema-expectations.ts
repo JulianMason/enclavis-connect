@@ -665,7 +665,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v133Expectation,
   // v134 rebuilds approval_answers with the same columns, so only the version moves.
   { ...v133Expectation, version: 134 },
-  ...[135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147].map((version) => ({ ...v133Expectation, version,
+  ...[135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148].map((version) => ({ ...v133Expectation, version,
     triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : []), ...(version >= 140 ? memoryChangeTriggers.map((trigger) => version >= 145 && trigger.name === memoryItemsRemovedV145.name ? memoryItemsRemovedV145 : trigger) : []), ...(version >= 141 ? keyUsesTriggers : []), ...(version >= 142 ? [brainSourceItemsKept] : []), ...(version >= 145 ? keptTurnTriggers : [])], tables: [
     ...v133Expectation.tables.map((table) => version >= 139 && table.name === "memory_state" ? { name: table.name, columns: [...table.columns, "chosen_observer", "chosen_reflector"] } : version >= 144 && table.name === "paired_devices" ? { name: table.name, columns: [...table.columns, "linked_at"] } : version >= 145 && table.name === "memory_items" ? { name: table.name, columns: [...table.columns, ...memoryItemsSyncColumns] } : table),
     { name: "project_claims", columns: ["project_id", "grant_key", "attachment", "run_id", "task", "files", "expires_at"] },
@@ -683,7 +683,8 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "shared_sources", columns: ["conversation", "project", "folder", "agent", "session"] },
       { name: "shared_events", columns: ["conversation", "sequence", "agent", "digest"] },
     ]),
-  ], indexes: [...v133Expectation.indexes, { name: "project_inbox", table: "project_handoffs", columns: ["project_id", "recipient", "seq"], unique: false, where: undefined }, ...(version >= 145 ? [memoryItemsSyncedIndex] : []), ...(version >= 146 ? [brainSourceItemsTurnIndex] : [])] })),
+    // v148 gives each Brain turn and item its scope.
+  ].map((table) => version >= 148 && ["memory_turns", "memory_items", "memory_kept_turns"].includes(table.name) ? { name: table.name, columns: [...table.columns, "scope"] } : table), indexes: [...v133Expectation.indexes, { name: "project_inbox", table: "project_handoffs", columns: ["project_id", "recipient", "seq"], unique: false, where: undefined }, ...(version >= 145 ? [memoryItemsSyncedIndex] : []), ...(version >= 146 ? [brainSourceItemsTurnIndex] : [])] })),
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

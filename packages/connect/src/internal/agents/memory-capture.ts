@@ -92,7 +92,7 @@ const keep = (ref: MemoryTurnRef): void => {
   const excluded = forgottenEvidence(ref.database, memory.project, true);
   const retired = retiredEvidence(ref.database, memory.project, true);
   const kept = remainingEvidence(userText, assistantText, text => excluded(text, true) || retired(text, memory.at));
-  if (kept) keepMemoryTurn(ref.database, { sessionHash: memory.sessionHash, agentId: memory.agentId, project: memory.project, at: memory.at, humanDigest: sha256(kept.user), userText: kept.user, assistantText: kept.assistant });
+  if (kept) keepMemoryTurn(ref.database, { sessionHash: memory.sessionHash, agentId: memory.agentId, project: memory.project, at: memory.at, humanDigest: sha256(kept.user), userText: kept.user, assistantText: kept.assistant, scope: memory.scope });
 };
 
 const queue: MemoryTurnRef[] = [];

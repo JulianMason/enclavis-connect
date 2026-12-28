@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { doctorAgentId, memoryAgentId, readMemorySession, setMemorySessionMode, sha256, touchMemorySession, type MemorySessionMode } from "../persistence/memory-store.js";
+import { brainScope, doctorAgentId, memoryAgentId, readMemorySession, setMemorySessionMode, sha256, touchMemorySession, type MemorySessionMode } from "../persistence/memory-store.js";
 import { projectById, projectContaining } from "../persistence/project-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import { projectKeyOf, registeredMemoryKey } from "./memory-project.js";
@@ -102,6 +102,8 @@ export interface MemoryCall {
   readonly agentId: string;
   readonly human: string;
   readonly project: string | null;
+  /** The brain the call reads and learns into: "own", else the workspace the launcher named. */
+  readonly scope: string;
   /** A call with no tools is a harness side call, such as a title, and is never learned from. */
   readonly learns: boolean;
 }
@@ -111,7 +113,7 @@ export interface MemoryCall {
  * request header and the person's markers. A session marker sticks to the
  * session. Undefined when anything here fails, and the call goes out without memory.
  */
-export const memoryCallFor = (database: DatabaseSync, call: { readonly asked: WireObject; readonly projectId?: string | undefined; readonly agentId: string; readonly sessionKey: string; readonly cacheKey?: string; readonly header: string | readonly string[] | undefined; readonly linkedContext?: boolean; readonly launched: MemorySessionMode | undefined }): MemoryCall | undefined => {
+export const memoryCallFor = (database: DatabaseSync, call: { readonly asked: WireObject; readonly projectId?: string | undefined; readonly agentId: string; readonly sessionKey: string; readonly cacheKey?: string; readonly header: string | readonly string[] | undefined; readonly workspace?: string | readonly string[] | undefined; readonly linkedContext?: boolean; readonly launched: MemorySessionMode | undefined }): MemoryCall | undefined => {
   try {
     const { human, promptMode, sessionMode, folder, linked } = promptOf(call.asked);
     const sessionHash = sha256(call.sessionKey);
@@ -150,6 +152,6 @@ export const memoryCallFor = (database: DatabaseSync, call: { readonly asked: Wi
     const learns = mode !== "private" && human.length > 0 && isWireArray(call.asked.tools) && call.asked.tools.length > 0;
     // Record moves at request time, even for learn-only calls that skip injection.
     if (learns && session?.project !== project) touchMemorySession(database, sessionHash, call.agentId, project, at);
-    return { mode, sessionHash, agentId: call.agentId, human, project, learns, at, generation: eraseGeneration(database) };
+    return { mode, sessionHash, agentId: call.agentId, human, project, scope: brainScope(call.workspace) ?? "own", learns, at, generation: eraseGeneration(database) };
   } catch { return undefined; }
 };

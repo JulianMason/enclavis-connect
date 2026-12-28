@@ -83,7 +83,11 @@ export const touchMemorySession = (db: DatabaseSync, sessionHash: string, agentI
  * One human message and the answer to it. Tool rounds that follow the same message add their
  * answer text to that turn, so the turn ends with the final answer, not the first.
  */
-export const keepMemoryTurn = (db: DatabaseSync, turn: { readonly sessionHash: string; readonly agentId: string; readonly project: string | null; readonly at: string; readonly humanDigest: string; readonly userText: string; readonly assistantText: string }): void => {
+/** A Brain scope: "own" for the member's own brain, else a workspace id as the cloud names it. */
+export const brainScope = (value: unknown): string | undefined => typeof value === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(value) ? value : undefined;
+
+export const keepMemoryTurn = (db: DatabaseSync, turn: { readonly sessionHash: string; readonly agentId: string; readonly project: string | null; readonly at: string; readonly humanDigest: string; readonly userText: string; readonly assistantText: string; readonly scope?: string }): void => {
+  const scope = turn.scope ?? "own";
   db.exec("BEGIN IMMEDIATE");
   try {
     const before = readMemorySession(db, turn.sessionHash);
@@ -94,12 +98,12 @@ export const keepMemoryTurn = (db: DatabaseSync, turn: { readonly sessionHash: s
     // Injection may already have moved the session. Only the queued turn itself can
     // establish that this is another tool round, including after a selective forget.
     const last = before?.project === turn.project && before.lastHumanDigest === turn.humanDigest
-      ? db.prepare("SELECT id, agent_id, project, user_text FROM memory_turns WHERE session_hash = ? ORDER BY id DESC LIMIT 1").get(turn.sessionHash) : undefined;
-    if (last && last.agent_id === turn.agentId && last.project === turn.project && last.user_text === turn.userText) {
+      ? db.prepare("SELECT id, agent_id, project, user_text, scope FROM memory_turns WHERE session_hash = ? ORDER BY id DESC LIMIT 1").get(turn.sessionHash) : undefined;
+    if (last && last.agent_id === turn.agentId && last.project === turn.project && last.scope === scope && last.user_text === turn.userText) {
       if (turn.assistantText.length > 0) db.prepare("UPDATE memory_turns SET assistant_text = assistant_text || char(10) || ?, tokens = tokens + ? WHERE id = ?").run(turn.assistantText, roughTokens(turn.assistantText), last.id);
     } else {
       db.prepare("UPDATE memory_sessions SET last_human_digest = ? WHERE session_hash = ? AND project IS ?").run(turn.humanDigest, turn.sessionHash, turn.project);
-      db.prepare("INSERT INTO memory_turns (session_hash, agent_id, project, at, user_text, assistant_text, tokens) VALUES (?, ?, ?, ?, ?, ?, ?)").run(turn.sessionHash, turn.agentId, turn.project, turn.at, turn.userText, turn.assistantText, roughTokens(turn.userText) + roughTokens(turn.assistantText));
+      db.prepare("INSERT INTO memory_turns (session_hash, agent_id, project, at, user_text, assistant_text, tokens, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(turn.sessionHash, turn.agentId, turn.project, turn.at, turn.userText, turn.assistantText, roughTokens(turn.userText) + roughTokens(turn.assistantText), scope);
     }
     db.exec("COMMIT");
   } catch (error) { try { db.exec("ROLLBACK"); } catch { /* the failed statement already ended it */ } throw error; }

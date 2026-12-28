@@ -46,9 +46,9 @@ BrainChangesV1 {
 
 | op | Fields |
 | --- | --- |
-| `turn` | `mode`, `turnId`, `sessionId`, `agentId`, `at`, `project`, `projectFolder`, `projectLabel`, `user`, `assistant` |
+| `turn` | `mode`, `scope`, `turnId`, `sessionId`, `agentId`, `at`, `project`, `projectFolder`, `projectLabel`, `user`, `assistant` |
 | `turn_forget` | `turnId` |
-| `upsert` | `mode`, `item` |
+| `upsert` | `mode`, `scope`, `item` |
 | `forget` | `itemId` |
 | `forget_all` | none |
 | `source` | `connectionId`, `service`, `itemId`, `at`, `how` |
@@ -56,6 +56,8 @@ BrainChangesV1 {
 `item` is `{itemId, text, topic, priority, project, projectFolder, projectLabel, happenedAt, learnedAt, agents, origin, sources}`. `item.origin` is how Brain made the item, `observer` or `reflector`. `sources` is `[{turnId, sessionId}]`, the turns the item was learned from. `project` is null for Personal. A turn carries `projectFolder` and `projectLabel` as an item does: project keys differ between computers, so the folder is what maps a turn or an item to a project on another one.
 
 `mode` is `on`, `learn_only` or `private`: the strictest mode of the item's agents, or of the turn's agent and session, at the time of sending.
+
+`scope` is the brain the item or turn lives in: `own`, the member's own brain, or a workspace id. A turn takes the workspace its harness call named with the header `X-Enclavis-Workspace`, else `own`; an item takes the scope of the turns it was learned from. A session in a workspace reads that workspace's items and the own items, never another workspace's.
 
 A `turn` always comes before the first `upsert` that cites it. Every observed turn is sent, cited or not. A turn goes away only when the owner forgets: forgetting an item sends `turn_forget` for each turn no other item still cites, and `forget_all` covers every turn.
 
@@ -70,6 +72,8 @@ Input `{changes: Change[]}`, 1 to 500, in the shapes `brain.changes` gives. Each
 * A change whose `origin` is this Connect's is ignored.
 * `upsert` makes or updates the item as an active Brain item. Mac agents get it as any other item. `agents` defaults to `["enclavis-pa"]`. `project` is a project key this Mac knows, or `projectFolder` a folder inside a registered project, or both null for Personal.
 * `turn` keeps the turn. Its project is found the same way as an item's: `project` a key this Mac knows, or `projectFolder` a folder inside a registered project, or both null for Personal. `turn_forget` deletes it. `forget` forgets the item by `itemId`. `forget_all` forgets everything.
+* `scope` on an `upsert` or `turn` is `own` or a workspace id (1 to 100 of `A-Z a-z 0-9 _ -`), else the change is refused with `invalid`. A missing `scope` keeps the stored one, and a new item or turn with none goes to `own`.
+* `scope_revoked` `{op, origin, scope}` says the member left the workspace `scope`: every item, kept turn and waiting turn in that scope is deleted, and the deletions are not sent back. `scope` `own` or missing is refused with `invalid`.
 * `source` is refused with `unknown_op`.
 * A `mode` sent in is accepted and not stored. The Mac uses its own modes.
 

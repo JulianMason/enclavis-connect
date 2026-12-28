@@ -20,7 +20,7 @@ const keepTurnsMs = 7 * 24 * 60 * 60_000;
 /** The time one pass reads ready sessions for; the clock never starts a pass while the last one goes on. */
 const PASS_MS = 45_000;
 
-type Turn = { id: number; agent_id: string; project: string | null; at: string; user_text: string; assistant_text: string };
+type Turn = { id: number; agent_id: string; project: string | null; scope: string; at: string; user_text: string; assistant_text: string };
 type Item = { id: number; text: string; text_hash: string; priority: string; project: string | null; happened_at: string; agent_ids_json: string; sources_json: string; topic: string };
 type Source = { agent: string; at: string; hash?: string; keys?: string[]; lengths?: number[]; turns?: TurnRef[] };
 
@@ -31,19 +31,19 @@ class NoMemoryModel extends Error { constructor() { super("No priced model passe
 export { noteHash, reflectTokens };
 const nameOf = (agentId: string): string => agentDisplayName(agentId) ?? "another harness";
 /** General notes reach every project, so never promote a known project hash to general. */
-const known = (database: DatabaseSync, text: string, hash: string, project: string | null, correction: boolean, keys: string[]): boolean => {
+const known = (database: DatabaseSync, text: string, hash: string, project: string | null, scope: string, correction: boolean, keys: string[]): boolean => {
   // Keep all legacy tombstone checks even when a lossy fact key cannot establish a duplicate.
   const exact = [hash, ...identifierKeys(text)];
   const all = JSON.stringify([...exact, ...keys]);
   return database.prepare(`SELECT 1 FROM memory_items
-  WHERE (project IS NULL OR project = ? OR ? IS NULL) AND json_extract(sources_json, '$[0].resolvedAt') IS NULL AND (text_hash = ? OR
+  WHERE (project IS NULL OR project = ? OR ? IS NULL) AND scope IN ('own', ?) AND json_extract(sources_json, '$[0].resolvedAt') IS NULL AND (text_hash = ? OR
     ((state = 'forgotten' OR ? = 0) AND EXISTS (SELECT 1 FROM json_each(sources_json) WHERE json_extract(value, '$.hash') = ?)) OR
     EXISTS (SELECT 1 FROM json_each(sources_json) s, json_each(s.value, '$.keys') k
       WHERE (state = 'forgotten' OR ? = 0) AND k.value IN (SELECT value FROM json_each(CASE WHEN state = 'forgotten' THEN ? ELSE ? END)))) LIMIT 1`)
-    .get(project, project, hash, Number(correction), hash, Number(correction), all, needsExactFact(text) ? JSON.stringify(exact) : all) !== undefined;
+    .get(project, project, scope, hash, Number(correction), hash, Number(correction), all, needsExactFact(text) ? JSON.stringify(exact) : all) !== undefined;
 };
 
-const evidence = `SELECT id, text, text_hash, priority, project, happened_at, agent_ids_json, sources_json, topic FROM memory_items WHERE state = 'active' AND project IS ?`;
+const evidence = `SELECT id, text, text_hash, priority, project, happened_at, agent_ids_json, sources_json, topic FROM memory_items WHERE state = 'active' AND project IS ? AND scope = ?`;
 const lineage = (items: Item[], first?: Source, current = "") => {
   const retained = new Set(identifierKeys(current));
   const agents = new Set<string>(first ? [first.agent] : []);
@@ -79,7 +79,7 @@ export const memorySpentToday = (database: DatabaseSync, now: Date): number => {
   return memorySpentSince(database, midnight.toISOString());
 };
 
-const insertNote = (database: DatabaseSync, note: WrittenNote, project: string | null, turn: ObservedTurn, now: Date, cites: readonly TurnRef[], prior?: Item): void => {
+const insertNote = (database: DatabaseSync, note: WrittenNote, project: string | null, scope: string, turn: ObservedTurn, now: Date, cites: readonly TurnRef[], prior?: Item): void => {
   const text = redactSecrets(prior ? currentFact(note.text) : note.text).replace(/\s+/g, " ").trim();
   const hash = noteHash(text);
   const lengths = new Set<number>();
@@ -88,7 +88,7 @@ const insertNote = (database: DatabaseSync, note: WrittenNote, project: string |
   if (!text || !current || prior && current === recalledFact(prior.text)) return;
   if (prior) keys.push(...factKeys(current, lengths).filter(key => !keys.includes(key)));
   const { agents, sources } = lineage(prior ? [prior] : [], { agent: turn.agentId, at: turn.at, hash, keys, lengths: [...lengths], ...(cites.length ? { turns: [...cites] } : {}) }, current);
-  if (known(database, text, hash, project, prior !== undefined, keys)) return;
+  if (known(database, text, hash, project, scope, prior !== undefined, keys)) return;
   let topic = note.topic;
   if (prior) {
     // An older observer may have put the retired label in the topic as well.
@@ -96,8 +96,8 @@ const insertNote = (database: DatabaseSync, note: WrittenNote, project: string |
     const removed = new Set([...identifierKeys(`${prior.topic} ${prior.text}`)].filter(key => !kept.has(key)));
     topic = topic.replace(/[\p{L}\p{N}_-]+/gu, word => [...identifierKeys(word)].some(key => removed.has(key)) ? "" : word).trim() || "Decision";
   }
-  database.prepare("INSERT INTO memory_items (text, priority, project, happened_at, learned_at, agent_ids_json, sources_json, origin, state, text_hash, topic) VALUES (?, ?, ?, ?, ?, ?, ?, 'observer', 'active', ?, ?)")
-    .run(text, note.priority, project, turn.at, now.toISOString(), agents, sources, hash, redactSecrets(topic).slice(0, 80));
+  database.prepare("INSERT INTO memory_items (text, priority, project, happened_at, learned_at, agent_ids_json, sources_json, origin, state, text_hash, topic, scope) VALUES (?, ?, ?, ?, ?, ?, ?, 'observer', 'active', ?, ?, ?)")
+    .run(text, note.priority, project, turn.at, now.toISOString(), agents, sources, hash, redactSecrets(topic).slice(0, 80), scope);
   if (prior) database.prepare("DELETE FROM memory_items WHERE id = ? AND project IS ? AND state = 'active'").run(prior.id, project);
 };
 
@@ -107,12 +107,12 @@ const inOneStep = (database: DatabaseSync, work: () => void): void => {
 };
 
 /** Topics of active notes in scope, most used first, so the observer can reuse one. Bounded by characters, not a count. */
-const topicsInUse = (database: DatabaseSync, project: string | null, excluded: ReturnType<typeof forgottenEvidence>): string => {
+const topicsInUse = (database: DatabaseSync, project: string | null, scope: string, excluded: ReturnType<typeof forgottenEvidence>): string => {
   let remaining = 2_048;
   const lines: string[] = [];
   // SAFETY: named memory_items columns, scoped like memoryContext.
-  for (const { topic } of database.prepare(`SELECT topic FROM memory_items WHERE state = 'active' AND (project IS NULL OR project = ?)
-    GROUP BY topic ORDER BY count(*) DESC, max(happened_at) DESC`).iterate(project) as Iterable<{ topic: string }>) {
+  for (const { topic } of database.prepare(`SELECT topic FROM memory_items WHERE state = 'active' AND (project IS NULL OR project = ?) AND scope IN ('own', ?)
+    GROUP BY topic ORDER BY count(*) DESC, max(happened_at) DESC`).iterate(project, scope) as Iterable<{ topic: string }>) {
     const line = `{${redactSecrets(topic)}}`;
     if (excluded(topic, true) || line.length + 1 > remaining) continue;
     lines.push(line);
@@ -123,9 +123,9 @@ const topicsInUse = (database: DatabaseSync, project: string | null, excluded: R
 
 /** A notes file can supply observations, but its lines are not owner corrections. */
 export interface ObservedTurn { readonly at: string; readonly agentId: string; readonly user: string; readonly assistant: string; readonly canCorrect?: boolean; readonly turnId?: string; readonly sessionId?: string }
-/** Writes notes from turns of one project, in order. Each note is dated inside the turns' own times; then, in the same step, done runs. */
-export type ObserveTurns = (turns: readonly ObservedTurn[], project: string | null, done: () => void, current: () => boolean, source: readonly (string | number | null)[]) => Promise<void>;
-export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observer: string, now: Date, queued: readonly ObservedTurn[], project: string | null, done: () => void, current: () => boolean = () => backfillRunning(database)): Promise<void> => {
+/** Writes notes from turns of one project and scope, in order. Each note is dated inside the turns' own times; then, in the same step, done runs. */
+export type ObserveTurns = (turns: readonly ObservedTurn[], project: string | null, done: () => void, current: () => boolean, source: readonly (string | number | null)[], scope?: string) => Promise<void>;
+export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observer: string, now: Date, queued: readonly ObservedTurn[], project: string | null, done: () => void, current: () => boolean = () => backfillRunning(database), scope = "own"): Promise<void> => {
   if (!current() || !currentMemoryProject(database, project)) return;
   let excluded = forgottenEvidence(database, project, true);
   let retired = retiredEvidence(database, project, true);
@@ -136,10 +136,10 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
   });
   if (!turns.length) { inOneStep(database, () => { if (current()) done(); }); return; }
   const visible = new Set<number>();
-  const context = () => memoryContext(database, project, (item) => `#${item.id} ${item.happened_at} ${item.priority} [${item.project === null ? "general" : "project"}] {${redactSecrets(item.topic)}} ${redactSecrets(item.text)}`, 0, now.getTime(), visible);
+  const context = () => memoryContext(database, project, scope, (item) => `#${item.id} ${item.happened_at} ${item.priority} [${item.project === null ? "general" : "project"}] {${redactSecrets(item.topic)}} ${redactSecrets(item.text)}`, 0, now.getTime(), visible);
   const existing = context();
-  const scope = project === null ? "No project. Only explicitly universal [general] facts qualify." : "Project session. Keep every note [project].";
-  const answer = redactSecrets(await ask(observer, `${observerSystem}\n${scope}`, observerPrompt(existing, turns.map((turn) => ({ at: turn.at, agent: nameOf(turn.agentId), user: turn.user, assistant: turn.assistant })), topicsInUse(database, project, excluded))));
+  const setting = project === null ? "No project. Only explicitly universal [general] facts qualify." : "Project session. Keep every note [project].";
+  const answer = redactSecrets(await ask(observer, `${observerSystem}\n${setting}`, observerPrompt(existing, turns.map((turn) => ({ at: turn.at, agent: nameOf(turn.agentId), user: turn.user, assistant: turn.assistant })), topicsInUse(database, project, scope, excluded))));
   const notes = parseNotes(answer);
   if (notes === undefined) throw new UnreadableNotes();
   inOneStep(database, () => {
@@ -153,7 +153,7 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
     // Every turn read is kept as it was said, without what is forgotten, before any item cites it.
     for (const { said, turnId, sessionId } of turns) {
       const kept = turnId && sessionId ? remainingEvidence(said.user, said.assistant, text => excluded(text, true) || retired(text, said.at)) : undefined;
-      if (kept) keepTurn(database, { turnId: turnId!, sessionId: sessionId!, agentId: said.agentId, project, at: said.at, ...kept });
+      if (kept) keepTurn(database, { turnId: turnId!, sessionId: sessionId!, agentId: said.agentId, project, at: said.at, ...kept, scope });
     }
     // The turns a note names by label, or else every turn of its session in this batch.
     const cites = (note: WrittenNote, turn: ObservedTurn): TurnRef[] => {
@@ -205,12 +205,12 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
         // An uncited replacement would leave both versions in future prompts.
         if (note.priority === "high" && recalledFact(note.text) !== note.text) continue;
         if (note.priority === "low" && /\b(?:resolved|unblocked|no longer blocked|fixed|cleared|no remaining blockers?)\b/i.test(note.text)) continue;
-        if (!retired(note.text, turn.at) && !retired(note.topic, turn.at)) insertNote(database, note, project, turn, now, cites(note, turn));
+        if (!retired(note.text, turn.at) && !retired(note.topic, turn.at)) insertNote(database, note, project, scope, turn, now, cites(note, turn));
         continue;
       }
       if (turn.canCorrect === false || note.from.length !== 1 || ambiguous.has(id) || !visible.has(id) || note.priority === "medium") continue;
       // SAFETY: only the exact, still-visible note cited by a later owner statement.
-      const prior = database.prepare(`${evidence} AND id = ? AND priority = ? AND topic = ?`).get(project, id, note.priority, note.topic) as Item | undefined;
+      const prior = database.prepare(`${evidence} AND id = ? AND priority = ? AND topic = ?`).get(project, scope, id, note.priority, note.topic) as Item | undefined;
       const quote = replacementQuote(note.text, turn.user);
       if (!prior || excluded(quote, true) || !(Date.parse(turn.at) > Date.parse(prior.happened_at)) || !confirmedUpdate(prior, quote, turn.user)) continue;
       if (note.priority === "low") {
@@ -220,7 +220,7 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
         const keys = new Set([...fingerprints(prior, lengths), ...identifierKeys(`${prior.topic} ${prior.text}`)]);
         database.prepare("UPDATE memory_items SET text = '', topic = '', state = 'forgotten', sources_json = ? WHERE id = ? AND project IS ? AND state = 'active' AND priority = 'low'")
           .run(JSON.stringify([{ resolvedAt: turn.at, keys: [...keys], lengths: [...lengths] }]), id, project);
-      } else insertNote(database, { ...note, text: quote }, project, turn, now, cites(note, turn), prior);
+      } else insertNote(database, { ...note, text: quote }, project, scope, turn, now, cites(note, turn), prior);
       changed = true;
       retired = retiredEvidence(database, project, true);
     }
@@ -235,22 +235,22 @@ export const observeTurns = async (database: DatabaseSync, ask: BrainAsk, observ
 /** Turns one quiet or full session into notes and lets its turns go. */
 const observe = async (database: DatabaseSync, sessionHash: string, write: ObserveTurns): Promise<void> => {
   // SAFETY: the named columns of memory_turns.
-  const read = () => database.prepare("SELECT id, agent_id, project, at, user_text, assistant_text FROM memory_turns WHERE session_hash = ? ORDER BY id").all(sessionHash) as Turn[];
+  const read = () => database.prepare("SELECT id, agent_id, project, scope, at, user_text, assistant_text FROM memory_turns WHERE session_hash = ? ORDER BY id").all(sessionHash) as Turn[];
   const turns = read();
   const project = turns[0]?.project;
   if (project === undefined) return;
   // A session can move between projects, or out to no project. Its turns are read one project at a time, oldest first; the rest wait for the next pass.
-  const agentId = turns[0]!.agent_id;
+  const agentId = turns[0]!.agent_id, scope = turns[0]!.scope;
   const since = memoryLearningSince(database, agentId);
   // Direct Trust changes can leave old and newly authorized turns in the same queue.
   if (since && turns.some(turn => turn.agent_id === agentId && turn.at <= since)) {
     database.prepare("DELETE FROM memory_turns WHERE session_hash = ? AND agent_id = ? AND at <= ?").run(sessionHash, agentId, since);
     return;
   }
-  const moved = turns.findIndex((turn) => turn.project !== project || turn.agent_id !== agentId);
+  const moved = turns.findIndex((turn) => turn.project !== project || turn.agent_id !== agentId || turn.scope !== scope);
   const batch = moved === -1 ? turns : turns.slice(0, moved);
   const last = batch.at(-1)!;
-  const done = () => database.prepare("DELETE FROM memory_turns WHERE session_hash = ? AND id <= ? AND agent_id = ? AND project IS ?").run(sessionHash, last.id, agentId, project);
+  const done = () => database.prepare("DELETE FROM memory_turns WHERE session_hash = ? AND id <= ? AND agent_id = ? AND project IS ? AND scope = ?").run(sessionHash, last.id, agentId, project, scope);
   const allowed = () => {
     const session = readMemorySession(database, sessionHash);
     return session?.mode !== "private" && (!session || agentId === session.agentId) && currentMemoryProject(database, project)
@@ -263,28 +263,28 @@ const observe = async (database: DatabaseSync, sessionHash: string, write: Obser
     done();
     if (agentId === servicesAgentId) database.prepare("UPDATE brain_source_items SET observed_at = ? WHERE observed_at IS NULL AND turn_id IN (SELECT value FROM json_each(?))").run(new Date().toISOString(), JSON.stringify(observed.map((turn) => turn.turnId)));
   };
-  await write(observed, project, settled, () => allowed() && JSON.stringify(read().slice(0, batch.length)) === JSON.stringify(batch), [sessionHash, batch[0]!.id, last.id]);
+  await write(observed, project, settled, () => allowed() && JSON.stringify(read().slice(0, batch.length)) === JSON.stringify(batch), [sessionHash, batch[0]!.id, last.id], scope);
 };
 
 /** Skip unchanged batches after a review or a possibly charged attempt, across restarts. Never use this hint to authorize writes. */
-type Batch = { project: string | null; items: Item[]; revision: string };
+type Batch = { project: string | null; scope: string; items: Item[]; revision: string };
 const grownLog = (database: DatabaseSync): Batch | undefined => {
   // A log is as long as its notes read to the reflector, each costed as below, never as a count of notes.
-  const scopes = database.prepare(`SELECT project FROM memory_items WHERE state = 'active' AND priority != 'high'
-    GROUP BY project HAVING count(*) > 1 AND sum(length(text) + length(topic) + 64) >= ? ORDER BY sum(length(text) + length(topic) + 64) DESC`);
+  const scopes = database.prepare(`SELECT project, scope FROM memory_items WHERE state = 'active' AND priority != 'high'
+    GROUP BY project, scope HAVING count(*) > 1 AND sum(length(text) + length(topic) + 64) >= ? ORDER BY sum(length(text) + length(topic) + 64) DESC`);
   const rows = database.prepare(`${evidence} AND priority != 'high' ORDER BY priority, topic, happened_at DESC, id DESC`);
   const seen = database.prepare("SELECT 1 FROM memory_reflected WHERE revision = ?");
   // SAFETY: named scope and evidence columns from active memory_items.
-  for (const { project } of scopes.all(reflectTokens * 4) as { project: string | null }[]) {
+  for (const { project, scope } of scopes.all(reflectTokens * 4) as { project: string | null; scope: string }[]) {
     if (!currentMemoryProject(database, project)) continue;
     let items: Item[] = [];
     let size = 128;
     const pending = () => {
       if (items.length < 2) return undefined;
       const revision = sha256(JSON.stringify(items));
-      return seen.get(revision) ? undefined : { project, items, revision };
+      return seen.get(revision) ? undefined : { project, scope, items, revision };
     };
-    for (const item of rows.iterate(project) as Iterable<Item>) {
+    for (const item of rows.iterate(project, scope) as Iterable<Item>) {
       const cost = item.text.length + item.topic.length + 64;
       if (cost > reflectTokens * 4 - 128) continue;
       if (size + cost > reflectTokens * 4) {
@@ -304,7 +304,7 @@ const grownLog = (database: DatabaseSync): Batch | undefined => {
 
 /** The model selects existing evidence. It never authors replacement facts or controls scope, time or lineage. */
 export const reflect = async (database: DatabaseSync, ask: BrainAsk, reflector: string, log: Batch): Promise<void> => {
-  const { project, items } = log;
+  const { project, scope, items } = log;
   if (!currentMemoryProject(database, project)) return;
   const excluded = forgottenEvidence(database, project, true);
   const retired = retiredEvidence(database, project, true);
@@ -336,7 +336,7 @@ export const reflect = async (database: DatabaseSync, ask: BrainAsk, reflector: 
   inOneStep(database, () => {
     if (!currentMemoryProject(database, project)) return;
     const current = database.prepare(`${evidence} AND id = ?`);
-    if (items.some((item) => JSON.stringify(current.get(project, item.id)) !== JSON.stringify(item))) return;
+    if (items.some((item) => JSON.stringify(current.get(project, scope, item.id)) !== JSON.stringify(item))) return;
     const update = database.prepare("UPDATE memory_items SET agent_ids_json = ?, sources_json = ?, origin = 'reflector' WHERE id = ? AND project IS ? AND state = 'active' AND priority != 'high'");
     const remove = database.prepare("DELETE FROM memory_items WHERE id = ? AND project IS ? AND state = 'active' AND priority != 'high'");
     for (const group of merges) {
@@ -381,13 +381,13 @@ export const runMemoryOnce = async (database: DatabaseSync, unheld: BrainAsk, no
   try {
     const models = await pickMemoryModels(database, memoryProbe(ask));
     if (models === undefined) throw new NoMemoryModel();
-    const write: ObserveTurns = async (turns, project, done, current, source) => {
+    const write: ObserveTurns = async (turns, project, done, current, source, scope) => {
       try {
-        await observeTurns(database, ask, models.observer, now, turns, project, done, current);
+        await observeTurns(database, ask, models.observer, now, turns, project, done, current, scope);
         unreadable.delete(database);
       } catch (error) {
         if (error instanceof UnreadableNotes && current()) {
-          const key = sha256(JSON.stringify([doing, source, project, turns]));
+          const key = sha256(JSON.stringify([doing, source, project, scope, turns]));
           const previous = unreadable.get(database);
           const count = previous?.key === key ? previous.count + 1 : 1;
           if (count < 3) unreadable.set(database, { key, count });

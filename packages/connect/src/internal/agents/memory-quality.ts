@@ -262,10 +262,11 @@ type ContextItem = { id: number; topic: string; text: string; text_hash: string;
 export const reflectTokens = 40_000;
 
 /** Reserve space for framing at the caller. Never cut a fact or its qualifications in half. */
-export const memoryContext = (database: DatabaseSync, project: string | null, render: (item: ContextItem) => string, framing = 0, now = Date.now(), visible?: Set<number>): string => {
-  const rows = database.prepare(`SELECT id, topic, text, text_hash, happened_at, agent_ids_json, priority, project,
+/** A session in a workspace reads that workspace's brain and the member's own brain, never another workspace's. */
+export const memoryContext = (database: DatabaseSync, project: string | null, scope: string, render: (item: ContextItem) => string, framing = 0, now = Date.now(), visible?: Set<number>): string => {
+  const rows = database.prepare(`SELECT id, topic, text, text_hash, happened_at, agent_ids_json, priority, project, scope,
       (priority = 'high' AND json_array_length(sources_json) > 1) AS corrected FROM memory_items
-    WHERE state = 'active' AND (project IS NULL OR project = ?)
+    WHERE state = 'active' AND (project IS NULL OR project = ?) AND scope IN ('own', ?)
     ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, project IS NULL, happened_at DESC, id DESC`);
   const seen = new Set<string>();
   const excluded = forgottenEvidence(database, project);
@@ -273,7 +274,7 @@ export const memoryContext = (database: DatabaseSync, project: string | null, re
   let remaining = reflectTokens * 4 - framing;
   const lines: string[] = [];
   // SAFETY: named memory_items columns, already scoped and ranked.
-  for (const item of rows.iterate(project) as Iterable<ContextItem & { corrected: number }>) {
+  for (const item of rows.iterate(project, scope) as Iterable<ContextItem & { corrected: number; scope: string }>) {
     if (seen.has(item.text_hash) || item.text.length > remaining || !Number.isFinite(Date.parse(item.happened_at)) || excluded(item.text, true) || excluded(item.topic, true)) continue;
     // Low is reserved for temporary blockers. Age out of context, never out of storage.
     if (item.priority === "low" && now - Date.parse(item.happened_at) >= 7 * 86_400_000) continue;
@@ -282,7 +283,7 @@ export const memoryContext = (database: DatabaseSync, project: string | null, re
     const line = render({ ...item, text });
     if (line.length + 1 > remaining) continue;
     lines.push(line);
-    if (item.project === project) visible?.add(item.id);
+    if (item.project === project && item.scope === scope) visible?.add(item.id);
     seen.add(item.text_hash);
     remaining -= line.length + 1;
     if (remaining <= 0) break;

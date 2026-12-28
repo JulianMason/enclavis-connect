@@ -5,7 +5,7 @@ import { sha256 } from "../persistence/memory-store.js";
 import { registeredMemoryFolder } from "./memory-project.js";
 
 export type TurnRef = { readonly turnId: string; readonly sessionId: string };
-export type KeptTurn = TurnRef & { readonly agentId: string; readonly project: string | null; readonly at: string; readonly user: string; readonly assistant: string; readonly origin?: string | null };
+export type KeptTurn = TurnRef & { readonly agentId: string; readonly project: string | null; readonly at: string; readonly user: string; readonly assistant: string; readonly origin?: string | null; readonly scope?: string };
 
 /** Stable for the same exchange in the same session, so a turn seen twice is kept once. */
 export const turnIdOf = (sessionId: string, at: string, user: string, assistant: string): string => sha256(JSON.stringify([sessionId, at, user, assistant])).slice(0, 32);
@@ -24,8 +24,9 @@ export const citedTurns = (sourcesJson: string): TurnRef[] => {
 };
 
 export const keepTurn = (database: DatabaseSync, turn: KeptTurn): void => {
-  database.prepare("INSERT INTO memory_kept_turns (turn_id, session_hash, agent_id, project, at, user_text, assistant_text, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (turn_id) DO NOTHING")
-    .run(turn.turnId, turn.sessionId, turn.agentId, turn.project, turn.at, turn.user, turn.assistant, turn.origin ?? null);
+  // A turn kept again with a scope moves to that scope; with no scope it keeps the one it has.
+  database.prepare("INSERT INTO memory_kept_turns (turn_id, session_hash, agent_id, project, at, user_text, assistant_text, origin, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, 'own')) ON CONFLICT (turn_id) DO UPDATE SET scope = excluded.scope WHERE ? IS NOT NULL AND scope <> excluded.scope")
+    .run(turn.turnId, turn.sessionId, turn.agentId, turn.project, turn.at, turn.user, turn.assistant, turn.origin ?? null, turn.scope ?? null, turn.scope ?? null);
 };
 
 /** After a forget, the turns the forgotten items cited go too, unless an active item still cites them. */
