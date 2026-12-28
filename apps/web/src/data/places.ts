@@ -1,8 +1,10 @@
 import { LOCAL_COST } from "./ways-in";
+import { AGENT_PLANS, MODEL_PROVIDERS, type PlanId } from "../../../../packages/connect/src/contracts/model-providers";
 
 /** Somewhere a model can come from. `kit` is what it puts on your shelf, so a
  *  place that said "11 found" can never then stand empty. */
 export interface Place {
+  id: string;
   name: string;
   logo?: string;
   /** A colour mark from assets/marks, for a place with no flat logo. */
@@ -22,7 +24,7 @@ export interface Place {
   /** How Connect talks to it when that is not the OpenAI shape. */
   wire?: "anthropic_api" | "gemini_api";
   /** The plan sign in Connect can run for it. */
-  signIn?: "claude_subscription" | "codex_subscription" | "xai_grok" | "kimi_code" | "github_copilot" | "muse_code" | "antigravity";
+  signIn?: PlanId;
   /** It also takes a Google Cloud service account key. */
   serviceAccount?: true;
   /** Why Connect cannot add it from here, in the owner's words. */
@@ -32,6 +34,24 @@ export interface Place {
   kit?: Array<[name: string, context: string]>;
 }
 
+/** What Connect itself knows of a place: its name, address and ways in, read from Connect's own provider list. */
+type Facts = "name" | "address" | "local" | "noKey" | "open" | "wire" | "signIn" | "serviceAccount";
+type Stock = Omit<Place, Facts | "aisle" | "found">;
+const factsOf = (id: string): Pick<Place, Facts> => {
+  const provider = MODEL_PROVIDERS.find((candidate) => candidate.id === id)!;
+  const kinds = provider.ways.map((way) => way.kind);
+  const plan = provider.ways.find((way) => way.kind === "plan" || way.kind === "agent");
+  return {
+    name: provider.name,
+    ...(provider.endpoint ? { address: provider.endpoint } : { open: true }),
+    ...(provider.wireProfile ? { wire: provider.wireProfile } : {}),
+    ...(kinds.includes("local_app") ? { local: true } : {}),
+    ...(kinds.length > 0 && !kinds.includes("api_key") && !kinds.includes("local_app") ? { noKey: true } : {}),
+    ...(kinds.includes("vertex") ? { serviceAccount: true as const } : {}),
+    ...(plan?.kind === "plan" ? { signIn: plan.profile } : plan?.kind === "agent" ? { signIn: AGENT_PLANS[plan.harness] } : {}),
+  };
+};
+
 /* Everywhere a model can come from, shelf by shelf. Search covers what the
    shelves do not: a place is findable by its own name, by its address, or by
    the name of what it sells, because that is what a person types. */
@@ -40,152 +60,152 @@ export interface Place {
  *  is the order people reach: this Mac first, then the labs, then the things
  *  that carry many makers at once, then the clouds, then the houses that host
  *  open weights on their own metal. */
-export const SHELVES: Array<{ name: string; of: Place[] }> = [
+const SHELVES: Array<{ name: string; of: Stock[] }> = [
   {
     name: "Local",
     of: [
-    { name: "Ollama", logo: "ollama.svg", note: "Local", local: true, address: "http://127.0.0.1:11434/v1", cost: LOCAL_COST,
+    { id: "ollama", logo: "ollama.svg", note: "Local", cost: LOCAL_COST,
       kit: [["llama3.1:70b", "40k"], ["qwen3-coder:30b", "128k"], ["deepseek-r1:32b", "64k"], ["nomic-embed-text", "8k"]] },
-    { name: "LM Studio", logo: "lmstudio.svg", note: "Local", local: true, address: "http://127.0.0.1:1234/v1", cost: LOCAL_COST,
+    { id: "lm_studio", logo: "lmstudio.svg", note: "Local", cost: LOCAL_COST,
       kit: [["gpt-oss-20b", "128k"], ["qwen3-coder-30b", "256k"], ["gemma-3-27b", "128k"], ["phi-4", "16k"], ["mistral-small-3.2", "128k"], ["deepseek-r1-distill-14b", "64k"]] },
-    { name: "llama.cpp", icon: "engine", note: "Local", local: true, address: "http://127.0.0.1:8080/v1", also: "gguf", cost: LOCAL_COST,
+    { id: "llama_cpp", icon: "engine", note: "Local", also: "gguf", cost: LOCAL_COST,
       kit: [["qwen3-8b.gguf", "32k"], ["llama-3.2-3b.gguf", "128k"]] },
     ],
   },
   {
     name: "Labs",
     of: [
-    { name: "Anthropic", logo: "anthropic.svg", note: "Key or plan", address: "https://api.anthropic.com/v1", wire: "anthropic_api", signIn: "claude_subscription", also: "claude pro max", plan: "Claude Pro or Max",
+    { id: "anthropic", logo: "anthropic.svg", note: "Key or plan", also: "claude pro max", plan: "Claude Pro or Max",
       cost: "$15 per million output tokens",
       kit: [["claude-opus-5", "200k"], ["claude-sonnet-5", "200k"], ["claude-haiku-4.5", "200k"]] },
-    { name: "OpenAI", logo: "openai.svg", note: "Key or plan", address: "https://api.openai.com/v1", signIn: "codex_subscription", also: "gpt chatgpt o series", plan: "ChatGPT Plus or Pro",
+    { id: "openai", logo: "openai.svg", note: "Key or plan", also: "gpt chatgpt o series", plan: "ChatGPT Plus or Pro",
       cost: "$10 per million output tokens",
       kit: [["gpt-5.4", "128k"], ["gpt-5.4-mini", "128k"], ["text-embedding-4", "8k"]] },
-    { name: "Google Gemini", logo: "gemini.svg", note: "Key or plan", address: "https://generativelanguage.googleapis.com/v1beta", wire: "gemini_api", signIn: "antigravity", also: "google ai pro antigravity", plan: "Antigravity",
+    { id: "google_gemini", logo: "gemini.svg", note: "Key or plan", also: "google ai pro antigravity", plan: "Antigravity",
       cost: "$8 per million output tokens",
       kit: [["gemini-3-pro", "1M"], ["gemini-3-flash", "1M"]] },
-    { name: "Mistral", logo: "mistral.svg", note: "Needs a key", address: "https://api.mistral.ai/v1", also: "codestral",
+    { id: "mistral", logo: "mistral.svg", note: "Needs a key", also: "codestral",
       cost: "$6 per million output tokens",
       kit: [["mistral-large", "128k"], ["codestral-2", "256k"]] },
-    { name: "xAI", logo: "xai.svg", note: "Key or plan", address: "https://api.x.ai/v1", signIn: "xai_grok", also: "grok supergrok", plan: "Grok", cost: "$15 per million output tokens",
+    { id: "xai", logo: "xai.svg", note: "Key or plan", also: "grok supergrok", plan: "Grok", cost: "$15 per million output tokens",
       kit: [["grok-4", "256k"], ["grok-4-fast", "2M"], ["grok-code-fast-1", "256k"]] },
-    { name: "DeepSeek", logo: "deepseek.svg", note: "Needs a key", address: "https://api.deepseek.com/v1", cost: "$1.68 per million output tokens",
+    { id: "deepseek", logo: "deepseek.svg", note: "Needs a key", cost: "$1.68 per million output tokens",
       kit: [["deepseek-chat", "128k"], ["deepseek-reasoner", "128k"]] },
-    { name: "Moonshot AI", logo: "moonshot.svg", note: "Key or plan", address: "https://api.moonshot.ai/v1", signIn: "kimi_code", also: "kimi code", plan: "Kimi Code", cost: "$2.50 per million output tokens",
+    { id: "moonshot_ai", logo: "moonshot.svg", note: "Key or plan", also: "kimi code", plan: "Kimi Code", cost: "$2.50 per million output tokens",
       kit: [["kimi-k2", "256k"], ["kimi-k2-turbo", "256k"], ["moonshot-v1-128k", "128k"]] },
-    { name: "Z.AI", logo: "zhipu.svg", note: "Needs a key", address: "https://api.z.ai/api/paas/v4", also: "glm zhipu", cost: "$1.90 per million output tokens",
+    { id: "z_ai", logo: "zhipu.svg", note: "Needs a key", also: "glm zhipu", cost: "$1.90 per million output tokens",
       kit: [["glm-4.6", "200k"], ["glm-4.5-air", "128k"], ["glm-4.5v", "64k"]] },
-    { name: "MiniMax", logo: "minimax.svg", note: "Needs a key", address: "https://api.minimax.io/v1", cost: "$1.20 per million output tokens",
+    { id: "minimax", logo: "minimax.svg", note: "Needs a key", cost: "$1.20 per million output tokens",
       kit: [["minimax-m2", "204k"], ["minimax-text-01", "1M"]] },
-    { name: "Qwen", logo: "qwen.svg", note: "Needs a key", address: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", also: "alibaba dashscope", cost: "$1.20 per million output tokens",
+    { id: "qwen", logo: "qwen.svg", note: "Needs a key", also: "alibaba dashscope", cost: "$1.20 per million output tokens",
       kit: [["qwen3-max", "256k"], ["qwen3-coder-plus", "1M"], ["qwen3-235b-a22b", "128k"], ["qwen-plus", "128k"], ["qwen-turbo", "1M"]] },
-    { name: "Cohere", logo: "cohere.svg", note: "Needs a key", address: "https://api.cohere.ai/compatibility/v1", also: "command", cost: "$2.50 per million output tokens",
+    { id: "cohere", logo: "cohere.svg", note: "Needs a key", also: "command", cost: "$2.50 per million output tokens",
       kit: [["command-a", "256k"], ["command-r-plus", "128k"], ["command-r7b", "128k"], ["embed-v4", "128k"]] },
-    { name: "Perplexity", logo: "perplexity.svg", note: "Needs a key", address: "https://api.perplexity.ai", unavailable: "Connect cannot add Perplexity yet. It lists its models and answers at two different addresses.", also: "sonar", cost: "$1 per million output tokens",
+    { id: "perplexity", logo: "perplexity.svg", note: "Needs a key", unavailable: "Connect cannot add Perplexity yet. It lists its models and answers at two different addresses.", also: "sonar", cost: "$1 per million output tokens",
       kit: [["sonar", "128k"], ["sonar-pro", "200k"], ["sonar-reasoning-pro", "128k"]] },
-    { name: "Meta", note: "Key or plan", address: "https://api.llama.com/compat/v1", signIn: "muse_code", also: "llama muse code", plan: "Muse Code", cost: "$0.60 per million output tokens",
+    { id: "meta", note: "Key or plan", also: "llama muse code", plan: "Muse Code", cost: "$0.60 per million output tokens",
       kit: [["llama-4-maverick", "1M"], ["llama-4-scout", "10M"], ["llama-3.3-70b", "128k"]] },
-    { name: "Writer", mark: "writer.com.jpg", note: "Needs a key", address: "https://api.writer.com/v1", also: "palmyra", cost: "$8 per million output tokens",
+    { id: "writer", mark: "writer.com.jpg", note: "Needs a key", also: "palmyra", cost: "$8 per million output tokens",
       kit: [["palmyra-x5", "1M"], ["palmyra-x4", "128k"], ["palmyra-med", "32k"]] },
-    { name: "AI21 Labs", mark: "ai21.com.jpg", note: "Needs a key", address: "https://api.ai21.com/studio/v1", also: "jamba", cost: "$3.50 per million output tokens",
+    { id: "ai21_labs", mark: "ai21.com.jpg", note: "Needs a key", also: "jamba", cost: "$3.50 per million output tokens",
       kit: [["jamba-large", "256k"], ["jamba-mini", "256k"]] },
-    { name: "Reka AI", note: "Needs a key", address: "https://api.reka.ai/v1", cost: "$2 per million output tokens",
+    { id: "reka_ai", note: "Needs a key", cost: "$2 per million output tokens",
       kit: [["reka-core", "128k"], ["reka-flash", "128k"], ["reka-edge", "64k"]] },
-    { name: "IBM watsonx", mark: "ibm.com.jpg", note: "Needs a key", address: "https://us-south.ml.cloud.ibm.com/ml/v1", unavailable: "Connect cannot add IBM watsonx yet. It needs a short lived IBM Cloud token, not a key.", also: "granite", cost: "$0.60 per million output tokens",
+    { id: "ibm_watsonx", mark: "ibm.com.jpg", note: "Needs a key", unavailable: "Connect cannot add IBM watsonx yet. It needs a short lived IBM Cloud token, not a key.", also: "granite", cost: "$0.60 per million output tokens",
       kit: [["granite-4-h-small", "128k"], ["granite-3.3-8b", "128k"], ["granite-vision", "128k"]] },
-    { name: "Liquid AI", mark: "liquid.ai.png", note: "Needs a key", address: "https://inference-1.liquid.ai/v1", also: "lfm", cost: "$0.30 per million output tokens",
+    { id: "liquid_ai", mark: "liquid.ai.png", note: "Needs a key", also: "lfm", cost: "$0.30 per million output tokens",
       kit: [["lfm-2-8b", "32k"], ["lfm-1.3b", "32k"]] },
-    { name: "Ai2", mark: "allenai.org.png", note: "Needs a key", address: "https://api.allenai.org/v1", unavailable: "Ai2 has no public address for its models.", also: "olmo tulu allen institute", cost: "$0.50 per million output tokens",
+    { id: "ai2", mark: "allenai.org.png", note: "Needs a key", unavailable: "Ai2 has no public address for its models.", also: "olmo tulu allen institute", cost: "$0.50 per million output tokens",
       kit: [["olmo-3-32b", "64k"], ["tulu-3-70b", "128k"]] },
-    { name: "Nous Research", mark: "nousresearch.com.png", note: "Needs a key", address: "https://inference-api.nousresearch.com/v1", also: "hermes", cost: "$1.20 per million output tokens",
+    { id: "nous_research", mark: "nousresearch.com.png", note: "Needs a key", also: "hermes", cost: "$1.20 per million output tokens",
       kit: [["hermes-4-405b", "128k"], ["hermes-4-70b", "128k"]] },
-    { name: "Inception", note: "Needs a key", address: "https://api.inceptionlabs.ai/v1", also: "mercury diffusion", cost: "$1 per million output tokens",
+    { id: "inception", note: "Needs a key", also: "mercury diffusion", cost: "$1 per million output tokens",
       kit: [["mercury-coder", "128k"], ["mercury", "128k"]] },
-    { name: "Upstage", note: "Needs a key", address: "https://api.upstage.ai/v1", also: "solar", cost: "$0.50 per million output tokens",
+    { id: "upstage", note: "Needs a key", also: "solar", cost: "$0.50 per million output tokens",
       kit: [["solar-pro-2", "64k"], ["solar-mini", "32k"]] },
-    { name: "Aleph Alpha", mark: "aleph-alpha.com.png", note: "Needs a key", address: "https://api.aleph-alpha.com/v1", also: "pharia luminous", cost: "$4 per million output tokens",
+    { id: "aleph_alpha", mark: "aleph-alpha.com.png", note: "Needs a key", also: "pharia luminous", cost: "$4 per million output tokens",
       kit: [["pharia-1-7b", "8k"]] },
-    { name: "TII", note: "Needs a key", address: "https://api.falconllm.tii.ae/v1", unavailable: "TII has no public address for its models.", also: "falcon", cost: "$0.40 per million output tokens",
+    { id: "tii", note: "Needs a key", unavailable: "TII has no public address for its models.", also: "falcon", cost: "$0.40 per million output tokens",
       kit: [["falcon-h1-34b", "256k"], ["falcon-3-10b", "32k"]] },
-    { name: "Baidu", note: "Needs a key", address: "https://qianfan.baidubce.com/v2", also: "ernie qianfan", cost: "$1.10 per million output tokens",
+    { id: "baidu", note: "Needs a key", also: "ernie qianfan", cost: "$1.10 per million output tokens",
       kit: [["ernie-5.0", "128k"], ["ernie-4.5-turbo", "128k"]] },
-    { name: "ByteDance", note: "Needs a key", address: "https://ark.cn-beijing.volces.com/api/v3", also: "doubao seed volcano", cost: "$0.80 per million output tokens",
+    { id: "bytedance", note: "Needs a key", also: "doubao seed volcano", cost: "$0.80 per million output tokens",
       kit: [["doubao-seed-1.6", "256k"], ["doubao-pro", "32k"]] },
-    { name: "Tencent", mark: "tencent.com.png", note: "Needs a key", address: "https://api.hunyuan.cloud.tencent.com/v1", also: "hunyuan", cost: "$1 per million output tokens",
+    { id: "tencent", mark: "tencent.com.png", note: "Needs a key", also: "hunyuan", cost: "$1 per million output tokens",
       kit: [["hunyuan-turbos", "256k"], ["hunyuan-large", "128k"]] },
-    { name: "StepFun", note: "Needs a key", address: "https://api.stepfun.com/v1", also: "step", cost: "$1.30 per million output tokens",
+    { id: "stepfun", note: "Needs a key", also: "step", cost: "$1.30 per million output tokens",
       kit: [["step-3", "64k"], ["step-2-16k", "16k"]] },
-    { name: "01.AI", mark: "01.ai.png", note: "Needs a key", address: "https://api.lingyiwanwu.com/v1", unavailable: "01.AI has closed its model service.", also: "yi lingyiwanwu", cost: "$0.90 per million output tokens",
+    { id: "01_ai", mark: "01.ai.png", note: "Needs a key", unavailable: "01.AI has closed its model service.", also: "yi lingyiwanwu", cost: "$0.90 per million output tokens",
       kit: [["yi-lightning", "16k"], ["yi-large", "32k"]] },
     ],
   },
   {
     name: "Routers and gateways",
     of: [
-    { name: "OpenRouter", logo: "openrouter.svg", note: "Needs a key", address: "https://openrouter.ai/api/v1", cost: "Billed per model, at the maker's price",
+    { id: "openrouter", logo: "openrouter.svg", note: "Needs a key", cost: "Billed per model, at the maker's price",
       kit: [["claude-sonnet-4.5", "200k"], ["gpt-5.1", "400k"], ["gemini-3-pro", "1M"], ["grok-4", "256k"], ["deepseek-v3.2", "164k"], ["qwen3-coder", "262k"], ["kimi-k2", "256k"], ["glm-4.6", "200k"]] },
-    { name: "OpenCode Zen", logo: "opencode.svg", note: "Needs a key", address: "https://opencode.ai/zen/v1", also: "sst", cost: "Billed per token",
+    { id: "opencode_zen", logo: "opencode.svg", note: "Needs a key", also: "sst", cost: "Billed per token",
       kit: [["grok-code", "256k"], ["qwen3-coder", "262k"], ["kimi-k2", "256k"], ["glm-4.6", "200k"], ["minimax-m2", "204k"], ["gpt-oss-120b", "128k"]] },
-    { name: "OpenCode Go", logo: "opencode.svg", note: "Needs a key", address: "https://opencode.ai/zen/go/v1", also: "sst subscription", cost: "On a plan",
+    { id: "opencode_go", logo: "opencode.svg", note: "Needs a key", also: "sst subscription", cost: "On a plan",
       plan: "OpenCode Go",
       kit: [["kimi-k3", "256k"], ["glm-5.2", "200k"], ["deepseek-v3.2", "164k"], ["minimax-m2", "204k"], ["qwen3-coder", "262k"], ["grok-code", "256k"]] },
-    { name: "Vercel AI Gateway", logo: "vercel.svg", note: "Needs a key", address: "https://ai-gateway.vercel.sh/v1", cost: "Billed per model, at the maker's price",
+    { id: "vercel_ai_gateway", logo: "vercel.svg", note: "Needs a key", cost: "Billed per model, at the maker's price",
       kit: [["claude-sonnet-4.5", "200k"], ["gpt-5.1", "400k"], ["gemini-3-pro", "1M"], ["grok-4", "256k"], ["llama-4-maverick", "1M"]] },
-    { name: "Hugging Face", logo: "huggingface.svg", note: "Needs a key", address: "https://router.huggingface.co/v1", also: "hf", cost: "$0.90 per million output tokens",
+    { id: "hugging_face", logo: "huggingface.svg", note: "Needs a key", also: "hf", cost: "$0.90 per million output tokens",
       kit: [["Llama-4-Maverick", "1M"], ["Qwen3-235B", "128k"], ["DeepSeek-V3.2", "164k"], ["Mistral-Small-3.2", "128k"], ["gemma-3-27b", "128k"]] },
-    { name: "GitHub Copilot", logo: "copilot.svg", note: "Sign in", address: "https://api.githubcopilot.com", signIn: "github_copilot", cost: "On a plan",
-      plan: "GitHub Copilot", noKey: true,
+    { id: "github_copilot", logo: "copilot.svg", note: "Sign in", cost: "On a plan",
+      plan: "GitHub Copilot",
       kit: [["claude-sonnet-4.5", "200k"], ["gpt-5.1", "128k"], ["gpt-5.1-mini", "128k"], ["gemini-3-pro", "1M"], ["o4-mini", "200k"]] },
-    { name: "Cloudflare Workers AI", logo: "cloudflare.svg", note: "Needs a key", address: "https://api.cloudflare.com/client/v4", unavailable: "Connect cannot add Cloudflare Workers AI yet. Its address holds your account, and it does not list its models there.", cost: "$0.75 per million output tokens",
+    { id: "cloudflare_workers_ai", logo: "cloudflare.svg", note: "Needs a key", unavailable: "Connect cannot add Cloudflare Workers AI yet. Its address holds your account, and it does not list its models there.", cost: "$0.75 per million output tokens",
       kit: [["llama-4-scout", "128k"], ["qwen3-coder-30b", "256k"], ["deepseek-r1-distill-32b", "64k"], ["mistral-small-3.1", "128k"]] },
     ],
   },
   {
     name: "Clouds",
     of: [
-    { name: "AWS Bedrock", logo: "bedrock.svg", note: "Needs a role", address: "https://bedrock-runtime.eu-west-1.amazonaws.com", unavailable: "Connect cannot add AWS Bedrock yet. It needs signed AWS requests, not a key.", also: "amazon", cost: "Billed to the AWS account",
+    { id: "aws_bedrock", logo: "bedrock.svg", note: "Needs a role", unavailable: "Connect cannot add AWS Bedrock yet. It needs signed AWS requests, not a key.", also: "amazon", cost: "Billed to the AWS account",
       kit: [["claude-sonnet-4-5", "200k"], ["claude-haiku-4-5", "200k"], ["nova-pro", "300k"], ["llama4-maverick", "1M"], ["pixtral-large", "128k"]] },
-    { name: "Azure AI Foundry", logo: "azureai.svg", note: "Needs a key", address: "https://eu.services.ai.azure.com", unavailable: "Connect cannot add Azure AI Foundry yet. Its address holds your own resource, and it takes its key in a different header.", also: "microsoft", cost: "Billed to the Azure subscription",
+    { id: "azure_ai_foundry", logo: "azureai.svg", note: "Needs a key", unavailable: "Connect cannot add Azure AI Foundry yet. Its address holds your own resource, and it takes its key in a different header.", also: "microsoft", cost: "Billed to the Azure subscription",
       kit: [["gpt-5.1", "400k"], ["gpt-5.1-mini", "400k"], ["o4-mini", "200k"], ["grok-4", "256k"], ["llama-4-maverick", "1M"], ["phi-4", "16k"]] },
-    { name: "Google Vertex AI", logo: "vertexai.svg", note: "Needs a key", address: "https://aiplatform.googleapis.com/v1/publishers/google", wire: "gemini_api", serviceAccount: true, also: "gcp", cost: "Billed to the Google Cloud project",
+    { id: "google_vertex_ai", logo: "vertexai.svg", note: "Needs a key", also: "gcp", cost: "Billed to the Google Cloud project",
       kit: [["gemini-3-pro", "1M"], ["gemini-3-flash", "1M"], ["claude-sonnet-4-5", "200k"], ["llama-4-maverick", "1M"]] },
-    { name: "NVIDIA NIM", logo: "nvidia.svg", note: "Needs a key", address: "https://integrate.api.nvidia.com/v1", cost: "$0.60 per million output tokens",
+    { id: "nvidia_nim", logo: "nvidia.svg", note: "Needs a key", cost: "$0.60 per million output tokens",
       kit: [["llama-3.3-nemotron-super-49b", "128k"], ["qwen3-coder-480b", "262k"], ["deepseek-r1", "164k"], ["llama-4-maverick", "1M"]] },
-    { name: "Snowflake Cortex", logo: "snowflake.svg", note: "Needs a key", address: "https://enclavis.snowflakecomputing.com", unavailable: "Connect cannot add Snowflake Cortex yet. Its address holds your own Snowflake account.", cost: "Billed in Snowflake credits",
+    { id: "snowflake_cortex", logo: "snowflake.svg", note: "Needs a key", unavailable: "Connect cannot add Snowflake Cortex yet. Its address holds your own Snowflake account.", cost: "Billed in Snowflake credits",
       kit: [["claude-sonnet-4-5", "200k"], ["llama4-maverick", "1M"], ["mistral-large2", "128k"]] },
     ],
   },
   {
     name: "Hosted open weights",
     of: [
-    { name: "Groq", logo: "groq.svg", note: "Needs a key", address: "https://api.groq.com/openai/v1", cost: "$0.60 per million output tokens",
+    { id: "groq", logo: "groq.svg", note: "Needs a key", cost: "$0.60 per million output tokens",
       kit: [["llama-4-maverick-17b", "1M"], ["llama-4-scout-17b", "10M"], ["qwen3-32b", "128k"], ["kimi-k2-instruct", "256k"], ["gpt-oss-120b", "128k"]] },
-    { name: "Cerebras", logo: "cerebras.svg", note: "Needs a key", address: "https://api.cerebras.ai/v1", cost: "$0.85 per million output tokens",
+    { id: "cerebras", logo: "cerebras.svg", note: "Needs a key", cost: "$0.85 per million output tokens",
       kit: [["llama-4-maverick", "1M"], ["qwen-3-235b-a22b", "128k"], ["qwen-3-coder-480b", "128k"], ["gpt-oss-120b", "128k"]] },
-    { name: "Together AI", logo: "together.svg", note: "Needs a key", address: "https://api.together.xyz/v1", cost: "$0.88 per million output tokens",
+    { id: "together_ai", logo: "together.svg", note: "Needs a key", cost: "$0.88 per million output tokens",
       kit: [["Qwen3-235B-A22B", "128k"], ["DeepSeek-V3.2", "164k"], ["Llama-4-Maverick", "1M"], ["Kimi-K2", "256k"], ["gpt-oss-120b", "128k"]] },
-    { name: "Fireworks AI", logo: "fireworks.svg", note: "Needs a key", address: "https://api.fireworks.ai/inference/v1", cost: "$0.90 per million output tokens",
+    { id: "fireworks_ai", logo: "fireworks.svg", note: "Needs a key", cost: "$0.90 per million output tokens",
       kit: [["kimi-k2-instruct", "256k"], ["qwen3-coder-480b", "262k"], ["deepseek-v3p2", "164k"], ["llama4-maverick", "1M"], ["glm-4p6", "200k"]] },
-    { name: "Baseten", logo: "baseten.svg", note: "Needs a key", address: "https://inference.baseten.co/v1", cost: "$1.10 per million output tokens",
+    { id: "baseten", logo: "baseten.svg", note: "Needs a key", cost: "$1.10 per million output tokens",
       kit: [["deepseek-v3.2", "164k"], ["qwen3-coder-480b", "262k"], ["gpt-oss-120b", "128k"], ["kimi-k2", "256k"]] },
-    { name: "Replicate", logo: "replicate.svg", note: "Needs a key", address: "https://api.replicate.com/v1", cost: "$0.95 per million output tokens",
+    { id: "replicate", logo: "replicate.svg", note: "Needs a key", cost: "$0.95 per million output tokens",
       kit: [["llama-4-maverick", "1M"], ["deepseek-v3.2", "164k"], ["gpt-oss-120b", "128k"]] },
-    { name: "DeepInfra", logo: "deepinfra.svg", note: "Needs a key", address: "https://api.deepinfra.com/v1/openai", cost: "$0.40 per million output tokens",
+    { id: "deepinfra", logo: "deepinfra.svg", note: "Needs a key", cost: "$0.40 per million output tokens",
       kit: [["Qwen3-Coder-480B", "262k"], ["DeepSeek-V3.2", "164k"], ["Llama-4-Maverick", "1M"], ["Kimi-K2", "256k"], ["GLM-4.6", "200k"]] },
-    { name: "SambaNova", logo: "sambanova.svg", note: "Needs a key", address: "https://api.sambanova.ai/v1", cost: "$0.70 per million output tokens",
+    { id: "sambanova", logo: "sambanova.svg", note: "Needs a key", cost: "$0.70 per million output tokens",
       kit: [["Llama-4-Maverick-17B", "1M"], ["DeepSeek-V3.2", "164k"], ["Qwen3-32B", "128k"]] },
-    { name: "Nebius", logo: "nebius.svg", note: "Needs a key", address: "https://api.studio.nebius.com/v1", cost: "$0.60 per million output tokens",
+    { id: "nebius", logo: "nebius.svg", note: "Needs a key", cost: "$0.60 per million output tokens",
       kit: [["Qwen3-235B-A22B", "128k"], ["DeepSeek-V3.2", "164k"], ["Llama-4-Maverick", "1M"], ["GLM-4.6", "200k"]] },
-    { name: "Novita", logo: "novita.svg", note: "Needs a key", address: "https://api.novita.ai/openai", cost: "$0.50 per million output tokens",
+    { id: "novita", logo: "novita.svg", note: "Needs a key", cost: "$0.50 per million output tokens",
       kit: [["qwen3-coder-480b", "262k"], ["deepseek-v3.2", "164k"], ["kimi-k2", "256k"], ["glm-4.6", "200k"]] },
-    { name: "Hyperbolic", logo: "hyperbolic.svg", note: "Needs a key", address: "https://api.hyperbolic.xyz/v1", cost: "$0.40 per million output tokens",
+    { id: "hyperbolic", logo: "hyperbolic.svg", note: "Needs a key", cost: "$0.40 per million output tokens",
       kit: [["Qwen3-235B-A22B", "128k"], ["DeepSeek-V3.2", "164k"], ["Llama-4-Maverick", "1M"]] },
     ],
   },
   {
     name: "Anywhere else",
     of: [
-    { name: "Any OpenAI compatible endpoint", icon: "connections", note: "Address and key", open: true, also: "custom openai compatible",
+    { id: "custom", icon: "connections", note: "Address and key", also: "custom openai compatible",
       cost: "Whatever that address charges",
       kit: [["gpt-oss-120b", "128k"], ["qwen3-coder-30b", "256k"]] },
     ],
@@ -193,7 +213,7 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
 ];
 
 export const PLACES: Place[] = SHELVES.flatMap((s) => s.of.map((p) => ({
-  ...p, aisle: s.name,
+  ...p, ...factsOf(p.id), aisle: s.name,
   icon: p.icon ?? "models",
 })));
 

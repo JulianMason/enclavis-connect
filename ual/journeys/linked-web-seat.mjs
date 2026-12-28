@@ -1,6 +1,7 @@
 // Linked web seat: the Enclavis web that a Link Enclavis press paired runs the window's own actions
-// with no press on the Mac. It adds a model with a key, which reads back. It starts a device code plan
-// sign in and gets the page and code to show, and the Mac opens nothing. A ChatGPT or Claude plan sign
+// with no press on the Mac. It reads Connect's providers, adds a model with a key, which reads back, and
+// starts a device code plan sign in, in full and by the plan's name, and gets the page and code to show.
+// The Mac opens nothing. A ChatGPT or Claude plan sign
 // in is refused: those sign in through the agent. The relay stays on the Mac, logins come back with
 // names only, and a login change needs a passkey. An ordinary phone is refused all of it, as before.
 // The web is Node 24 with sealed-link-web over the real relay. The model and the sign in address are
@@ -27,8 +28,9 @@ const signInAddress = () => new Promise((resolve) => {
   const asked = [];
   const server = createServer((request, response) => {
     asked.push(`${request.method} ${request.url}`);
-    response.writeHead(request.url === "/device/code" ? 200 : 400, { "content-type": "application/json" });
-    response.end(JSON.stringify(request.url === "/device/code" ? { device_code: "ual-device-code-private", user_code: USER_CODE, verification_uri: VERIFY, expires_in: 900, interval: 5 } : { error: "authorization_pending" }));
+    const device = request.url.endsWith("/device/code");
+    response.writeHead(device ? 200 : 400, { "content-type": "application/json" });
+    response.end(JSON.stringify(device ? { device_code: "ual-device-code-private", user_code: USER_CODE, verification_uri: VERIFY, expires_in: 900, interval: 5 } : { error: "authorization_pending" }));
   });
   server.listen(0, "127.0.0.1", () => resolve({ origin: `http://127.0.0.1:${server.address().port}`, asked, stop: () => new Promise((done) => server.close(done)) }));
 });
@@ -52,6 +54,7 @@ export const steps = [
       const standIn = join(ctx.dir, "window-stand-in");
       writeFileSync(standIn, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
       ctx.env.ENCLAVIS_CONNECT_WINDOW_PATH = standIn;
+      ctx.env.ENCLAVIS_CONNECT_SCRATCH_PLAN_SIGN_IN = state.signIn.origin;
       state.opened = join(ctx.dir, "opened.log");
       writeFileSync(join(ctx.bin, "open"), `#!/bin/sh\necho "$@" >> '${state.opened}'\n`, { mode: 0o755 });
       await ctx.stopConnect();
@@ -72,6 +75,19 @@ export const steps = [
       state.web = await linkEnclavis(ctx, state);
       state.phone = await pairPhone(ctx, "ordinary", "Ordinary phone");
       return [...state.web.paths, ...state.phone.paths];
+    },
+  },
+  {
+    user: "Over the link: providers.read query. The ordinary phone sends the same.",
+    see: "The link gets the providers: Anthropic signs in through the agent Claude Code and has no plan, OpenAI through Codex, xAI has a Grok plan. The ordinary phone gets 403 connect_local_only.",
+    run: async (ctx, state) => {
+      const read = await phone(ctx, state.web.link, "link-providers", "providers.read", "query", {});
+      const byId = Object.fromEntries((read.body?.providers ?? []).map((each) => [each.id, each]));
+      const ways = (id) => JSON.stringify(byId[id]?.ways ?? null);
+      if (read.status !== 200 || ways("anthropic") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Claude Code" }]) || ways("openai") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Codex" }]) || ways("xai") !== JSON.stringify([{ kind: "api_key" }, { kind: "plan", profile: "xai_grok", product: "Grok", switchOn: true }]) || JSON.stringify(read.body).includes("subscription")) fail("providers.read over the link did not list the providers with their ways.", read.path);
+      const ordinary = await phone(ctx, state.phone.link, "ordinary-providers", "providers.read", "query", {});
+      if (said(ordinary) !== "403 connect_local_only") fail("The ordinary phone was not refused providers.read.", ordinary.path);
+      return [read.path, ordinary.path];
     },
   },
   {
@@ -115,12 +131,30 @@ export const steps = [
     },
   },
   {
-    user: "Over the link: connections.add prepare {add_model, a ChatGPT plan sign in}.",
-    see: "409 sign_in_through_agent: Sign in through the agent instead.",
+    user: "Over the link: connections.add prepare {add_model, the loopback service, Linked Grok, credential {kind plan, profile xai_grok}}, then commit it.",
+    see: `The plan names xAI, and the commit answers authorization_pending with the page ${VERIFY} and the code ${USER_CODE}. Connect asked the plan's own device code path, here at the loopback stand in.`,
+    run: async (ctx, state) => {
+      const input = { kind: "add_model", endpoint: `${state.fixtures.origin}/v1`, label: "Linked Grok", credential: { kind: "plan", profile: "xai_grok" } };
+      const { prepared, committed } = await prepareCommit(ctx, state.web.link, "link-plan-named", "connections.add", input);
+      const body = committed.body ?? {};
+      if (prepared.status !== 200 || !JSON.stringify(prepared.body ?? {}).includes("xAI") || committed.status !== 200 || body.status !== "authorization_pending" || body.authorizationUrl !== VERIFY || body.userCode !== USER_CODE || JSON.stringify(body).includes("ual-device-code-private")) fail("A plan named by its id over the link did not answer the page and code to show.", prepared.path, committed.path);
+      if (!state.signIn.asked.includes("POST /oauth2/device/code")) fail("Connect did not ask the plan's own device code path.", ctx.save("link-plan-named-asked.txt", state.signIn.asked.join("\n")));
+      return [prepared.path, committed.path];
+    },
+  },
+  {
+    user: "Over the link: connections.add prepare {add_model, a ChatGPT plan sign in}, then {add_model, credential {kind plan, profile codex_subscription}} and the same with claude_subscription.",
+    see: "Each answers 409 sign_in_through_agent: Sign in through the agent instead.",
     run: async (ctx, state) => {
       const sent = await phone(ctx, state.web.link, "link-codex-plan", "connections.add", "prepare", { kind: "add_model", provider: "OpenAI", endpoint: "https://chatgpt.com/backend-api/codex", credential: { kind: "oauth", provider: "OpenAI", subscriptionProfile: "codex_subscription", authorizationEndpoint: "https://auth.openai.com/oauth/authorize", tokenEndpoint: "https://auth.openai.com/oauth/token", clientId: "ual-client", scopes: [] } });
       if (sent.status !== 409 || sent.body?.error !== "sign_in_through_agent" || !String(sent.body?.message).startsWith("Sign in through the agent instead.")) fail("A ChatGPT plan sign in over the link was not refused with the agent's words.", sent.path);
-      return [sent.path];
+      const named = [];
+      for (const profile of ["codex_subscription", "claude_subscription"]) {
+        const by = await phone(ctx, state.web.link, `link-${profile}`, "connections.add", "prepare", { kind: "add_model", credential: { kind: "plan", profile } });
+        if (by.status !== 409 || by.body?.error !== "sign_in_through_agent") fail(`A ${profile} plan named by its id over the link was not refused.`, by.path);
+        named.push(by.path);
+      }
+      return [sent.path, ...named];
     },
   },
   {

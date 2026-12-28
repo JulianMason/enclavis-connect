@@ -445,6 +445,9 @@
                     "$ref": "#/components/schemas/agents.start_in_terminal.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/providers.read.query"
+                  },
+                  {
                     "$ref": "#/components/schemas/agents.claude_sign_in.commit"
                   },
                   {
@@ -3668,6 +3671,65 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "credential"
+            ],
+            "properties": {
+              "kind": {
+                "const": "add_model"
+              },
+              "label": {
+                "type": "string"
+              },
+              "modelKey": {
+                "type": "string"
+              },
+              "wireProfile": {
+                "enum": [
+                  "openai_compatible",
+                  "anthropic_api",
+                  "gemini_api"
+                ]
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              },
+              "provider": {
+                "type": "string"
+              },
+              "endpoint": {
+                "type": "string"
+              },
+              "credential": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "profile"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "plan"
+                  },
+                  "profile": {
+                    "enum": [
+                      "codex_subscription",
+                      "xai_grok",
+                      "kimi_code",
+                      "github_copilot",
+                      "muse_code",
+                      "antigravity"
+                    ]
+                  }
+                }
+              }
+            }
           }
         ],
         "title": "ConnectionCommandV1"
@@ -4484,21 +4546,12 @@
       "PackageRecipeReferenceV1": {
         "type": "object",
         "required": [
+          "credential",
           "packageId",
           "revision",
-          "contributionId",
-          "credential"
+          "contributionId"
         ],
         "properties": {
-          "packageId": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "number"
-          },
-          "contributionId": {
-            "type": "string"
-          },
           "credential": {
             "anyOf": [
               {
@@ -4678,6 +4731,15 @@
                 }
               }
             ]
+          },
+          "packageId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number"
+          },
+          "contributionId": {
+            "type": "string"
           }
         },
         "title": "PackageRecipeReferenceV1"
@@ -4688,14 +4750,14 @@
           "artifactId"
         ],
         "properties": {
-          "artifactId": {
-            "type": "string"
-          },
           "authorityId": {
             "enum": [
               "local",
               "enclavis"
             ]
+          },
+          "artifactId": {
+            "type": "string"
           },
           "sha256": {
             "type": "string"
@@ -9823,6 +9885,38 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "AgentAccess"
       },
+      "providers.read.query": {
+        "type": "object",
+        "title": "providers.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "providers.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "ProvidersQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Connections"
+      },
       "agents.claude_sign_in.commit": {
         "type": "object",
         "title": "agents.claude_sign_in commit",
@@ -12342,6 +12436,7 @@
               "workbench.open",
               "connections.recheck",
               "agents.start_in_terminal",
+              "providers.read",
               "agents.claude_sign_in",
               "workbench.update",
               "workspaces.list",

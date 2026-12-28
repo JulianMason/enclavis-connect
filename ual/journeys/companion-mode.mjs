@@ -6,7 +6,7 @@
 // A stand in `claude` answers `auth status --json` and `auth login --claudeai` as Claude Code does: it opens its
 // sign in page through BROWSER and prints it, then takes the code pasted back. No claude.ai page loads; each
 // gets a blank page. The linked web reads connections.snapshot: no Claude Code models before the sign in
-// (control), Claude Code and its models after.
+// (control), Claude Code and its models after. Last, on its own again, the window lists every model provider.
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
@@ -143,7 +143,7 @@ export const steps = [
       const saved = ctx.save("full.txt", `${shown}\n--- Anthropic card: ${card}\n`);
       if (card !== "Anthropic | Sign in with Claude") fail("The Anthropic card does not offer Sign in with Claude.", saved, await browser.shot("no-claude-card"));
       await browser.evaluate(`[...document.querySelectorAll(".tile")].find((tile) => tile.innerText.startsWith("Anthropic"))?.scrollIntoView({ block: "center" })`);
-      return [saved, await browser.shot("full-connect")];
+      return [saved, ...await both(browser, "full-connect")];
     },
   },
   {
@@ -210,6 +210,20 @@ export const steps = [
       const saved = ctx.save("unlinked.txt", shown);
       if (live.length !== 0 || shown.includes("Show full Connect")) fail("Unlink left the Enclavis web linked.", saved, listed.path);
       return [saved, listed.path, ask, await browser.shot("unlinked")];
+    },
+  },
+  {
+    user: "Uses Connect on its own and opens the list of all model providers.",
+    see: "The providers catalogue: Anthropic, OpenAI, OpenRouter and Any OpenAI compatible endpoint, each with its logo and how it signs in. Light and dark.",
+    run: async (ctx, state) => {
+      const { browser } = state;
+      if ((await browser.text()).includes("Use Connect on its own")) await browser.click("Use Connect on its own");
+      if ((await browser.text()).includes("Browse all providers")) await browser.click("Browse all providers");
+      else { await browser.click("Models"); await browser.click("Add provider"); }
+      const shown = await browser.see("OpenRouter", { name: "no-catalogue" });
+      const saved = ctx.save("catalogue.txt", shown);
+      if (!["Anthropic", "OpenAI", "Any OpenAI compatible endpoint"].every((name) => shown.includes(name))) fail("The providers catalogue is missing providers.", saved);
+      return [saved, ...await both(browser, "models-catalogue")];
     },
   },
 ];

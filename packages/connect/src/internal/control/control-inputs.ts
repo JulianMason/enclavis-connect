@@ -15,10 +15,15 @@ import type { ControlApiChangeV1 } from "./control-api-port.js";
 import type { LanDashboardChangeV1 } from "./lan-dashboard.js";
 import type { ProductControlActionV1 } from "./product-control.js";
 import type { CommunityChangeV1, FeedbackNoteV1 } from "../../contracts/hosted-types.js";
+import type { PlanId } from "../../contracts/model-providers.js";
 
 type Fields<Kind extends ProductControlActionV1["kind"]> = Omit<Extract<ProductControlActionV1, { readonly kind: Kind }>, "kind">;
 type Without<Type, Key extends PropertyKey> = Type extends unknown ? Omit<Type, Key> : never;
 type BuiltToolAdd = Fields<"built_tools_add">;
+type AddModel = Extract<ConnectionCommandV1, { readonly kind: "add_model" }>;
+/** A model added through a plan by its id: Connect fills the provider, address and sign in from its own table. */
+type AddModelByPlan = Omit<AddModel, "provider" | "endpoint" | "credential"> & Partial<Pick<AddModel, "provider" | "endpoint">> & { readonly credential: { readonly kind: "plan"; readonly profile: Exclude<PlanId, "claude_subscription"> } };
+type ConnectionInput = ConnectionCommandV1 | AddModelByPlan;
 
 /*
  * The input of each action the control document does not spell out by hand,
@@ -48,14 +53,14 @@ export type ControlInputTypesV1 = {
   "feedback.send commit": FeedbackNoteV1;
   "channels.configure prepare": ChannelBindingCommandV1;
   "product_state.patch commit": Fields<"product_state_patch">;
-  "connections.add prepare": ConnectionCommandV1;
-  "connections.reauthorize prepare": ConnectionCommandV1;
-  "connections.edit prepare": ConnectionCommandV1;
-  "connections.add_tool_source prepare": ConnectionCommandV1;
-  "connections.add_agentcard prepare": ConnectionCommandV1;
-  "connections.disconnect prepare": ConnectionCommandV1;
-  "connections.select_model prepare": ConnectionCommandV1;
-  "connections.configure_model_route prepare": ConnectionCommandV1;
+  "connections.add prepare": ConnectionInput;
+  "connections.reauthorize prepare": ConnectionInput;
+  "connections.edit prepare": ConnectionInput;
+  "connections.add_tool_source prepare": ConnectionInput;
+  "connections.add_agentcard prepare": ConnectionInput;
+  "connections.disconnect prepare": ConnectionInput;
+  "connections.select_model prepare": ConnectionInput;
+  "connections.configure_model_route prepare": ConnectionInput;
   "agents.attach prepare": AgentCommandV1;
   "agents.progress query": Fields<"repair_progress">;
   "agents.update prepare": Without<Extract<AgentCommandV1, { readonly kind: "update" }>, "kind">;

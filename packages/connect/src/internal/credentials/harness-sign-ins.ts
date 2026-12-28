@@ -53,25 +53,7 @@ const SOURCES: Readonly<Record<string, Source>> = {
       return { accessToken, ...(jwtExpiry(accessToken) === undefined ? {} : { expiresAt: jwtExpiry(accessToken) }), ...(text(tokens!.account_id) ? { accountId: text(tokens!.account_id) } : {}), ...(text(plan) ? { planLabel: text(plan) } : {}) };
     },
   },
-  claude: {
-    harness: "Claude Code", plan: "claude_subscription",
-    files: () => [join(home("CLAUDE_CONFIG_DIR", ".claude"), ".credentials.json")],
-    token: (json) => {
-      const oauth = object(json.claudeAiOauth);
-      const accessToken = text(oauth?.accessToken);
-      return accessToken === undefined ? undefined : { accessToken, ...(typeof oauth!.expiresAt === "number" ? { expiresAt: oauth!.expiresAt } : {}), ...(text(oauth!.subscriptionType) ? { planLabel: text(oauth!.subscriptionType) } : {}) };
-    },
-    keychain: () => {
-      const folder = process.env.CLAUDE_CONFIG_DIR?.trim();
-      return {
-        service: folder ? `Claude Code-credentials-${createHash("sha256").update(resolve(folder)).digest("hex").slice(0, 8)}` : "Claude Code-credentials",
-        account: process.env.USER?.trim() || userInfo().username,
-        signedIn: folder ? join(folder, ".claude.json") : join(homedir(), ".claude.json"),
-      };
-    },
-  },
   pi_codex: { harness: "Pi", plan: "codex_subscription", files: () => [join(home("PI_CODING_AGENT_DIR", ".pi", "agent"), "auth.json")], token: (json) => piToken(json["openai-codex"]) },
-  pi_claude: { harness: "Pi", plan: "claude_subscription", files: () => [join(home("PI_CODING_AGENT_DIR", ".pi", "agent"), "auth.json")], token: (json) => piToken(json.anthropic) },
   kimi: {
     harness: "Kimi CLI", plan: "kimi_code",
     files: () => [join(home("KIMI_SHARE_DIR", ".kimi"), "credentials", "kimi-code.json"), join(home("KIMI_CODE_HOME", ".kimi-code"), "credentials", "kimi-code.json")],
@@ -82,11 +64,24 @@ const SOURCES: Readonly<Record<string, Source>> = {
   },
 };
 
+/* Where Claude Code keeps its sign in. Connect borrows no Claude plan sign in: Sign in with Claude runs Claude Code's own. Only the cloud computer handover reads it. */
+const CLAUDE_CODE: Pick<Source, "files" | "keychain"> = {
+  files: () => [join(home("CLAUDE_CONFIG_DIR", ".claude"), ".credentials.json")],
+  keychain: () => {
+    const folder = process.env.CLAUDE_CONFIG_DIR?.trim();
+    return {
+      service: folder ? `Claude Code-credentials-${createHash("sha256").update(resolve(folder)).digest("hex").slice(0, 8)}` : "Claude Code-credentials",
+      account: process.env.USER?.trim() || userInfo().username,
+      signedIn: folder ? join(folder, ".claude.json") : join(homedir(), ".claude.json"),
+    };
+  },
+};
+
 const parsed = (value: string): Json | undefined => { try { return object(JSON.parse(value)); } catch { return undefined; } };
 const readJson = (path: string): Json | undefined => { try { return parsed(readFileSync(path, "utf8")); } catch { return undefined; } };
 const fromFiles = (source: Source): Token | undefined => source.files().map(readJson).map((json) => json === undefined ? undefined : source.token(json)).find((token) => token !== undefined);
 /* A Keychain item is read only on a Mac desktop, where the person is there to answer macOS. */
-const keychainOf = (source: Source) => process.platform === "darwin" && !connectEnvironment.noMacDesktop() ? source.keychain?.() : undefined;
+const keychainOf = (source: Pick<Source, "keychain">) => process.platform === "darwin" && !connectEnvironment.noMacDesktop() ? source.keychain?.() : undefined;
 
 const policyOf = (source: Source) => HARNESS_SIGN_IN_POLICY[OAUTH_SUBSCRIPTIONS[source.plan].provider];
 /** Why Connect does not offer a harness's sign in, when the provider policy says not to. */
@@ -138,7 +133,7 @@ let keychainMemo: { readonly at: number; readonly text: string | undefined } | u
  * cloud computer handover reads it, so the owner's computer in the cloud holds the same sign in. Codex and Claude Code.
  */
 export const harnessSignInText = async (key: "codex" | "claude"): Promise<string | undefined> => {
-  const source = SOURCES[key]!;
+  const source = key === "claude" ? CLAUDE_CODE : SOURCES.codex!;
   try { return readFileSync(source.files()[0]!, "utf8"); } catch { /* no file: the Keychain may hold it */ }
   const item = keychainOf(source);
   if (item === undefined) return undefined;

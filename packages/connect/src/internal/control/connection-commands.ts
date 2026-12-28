@@ -5,6 +5,8 @@ import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
 import { AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
 import { parseModelRouteFailover } from "../persistence/model-route-store.js";
+import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 /**
  * The one request-to-command boundary.
@@ -38,13 +40,23 @@ const authorizationParameters = (value: unknown): OAuthAuthorizationParametersV1
 const ownApp = (value: Record<string, unknown>): { readonly clientId?: string; readonly clientSecret?: string } | undefined =>
   value.clientId === undefined && value.clientSecret === undefined ? {} : text(value.clientId) && value.clientId.trim().length > 0 && value.clientId.length <= 512 && (value.clientSecret === undefined || text(value.clientSecret) && value.clientSecret.length > 0 && value.clientSecret.length <= 512) ? { clientId: value.clientId.trim(), ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }) } : undefined;
 
+/** The plan a {kind:"plan"} credential names. Connect starts no Claude plan sign in: Sign in with Claude runs Claude Code's own. */
+const namedPlan = (value: Record<string, unknown>) =>
+  value.kind === "plan" && text(value.profile) && Object.hasOwn(OAUTH_SUBSCRIPTIONS, value.profile) ? OAUTH_SUBSCRIPTIONS[value.profile as keyof typeof OAUTH_SUBSCRIPTIONS] : undefined;
+const signInAt = (address: string): string => { const standIn = connectEnvironment.scratchPlanSignIn(); if (standIn === undefined) return address; const at = new URL(address); return `${standIn}${at.pathname}${at.search}`; };
+
 export const parseConnectionCredential = (value: unknown): ConnectionCredentialInputV1 | undefined => {
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
+  if (value.kind === "plan") {
+    // A plan by name: Connect fills the rest from its own table, the same as the full sign in the window sends.
+    const plan = namedPlan(value);
+    return plan === undefined || Object.keys(value).length !== 2 ? undefined : parseConnectionCredential({ kind: "oauth", provider: plan.provider, subscriptionProfile: plan.profile, authorizationEndpoint: signInAt(plan.authorizationEndpoint), tokenEndpoint: signInAt(plan.tokenEndpoint), clientId: plan.publicClientId, scopes: plan.scopes, authorizationParameters: plan.authorizationParameters, ...(plan.clientSecret === undefined ? {} : { clientSecret: plan.clientSecret }), ...(plan.grant === undefined ? {} : { grant: plan.grant }) });
+  }
   if (value.kind === "detect") { const app = ownApp(value); return app === undefined ? undefined : { kind: "detect", ...app }; }
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
   if (value.kind === "agentcard_user_token" && text(value.value)) return { kind: "agentcard_user_token", value: value.value };
-  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && (value.revocationEndpoint === undefined || text(value.revocationEndpoint)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile)) && (value.grant === undefined || value.grant === "device_code")) {
+  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && (value.revocationEndpoint === undefined || text(value.revocationEndpoint)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile) && value.subscriptionProfile !== "claude_subscription") && (value.grant === undefined || value.grant === "device_code")) {
     const parameters = authorizationParameters(value.authorizationParameters);
     if (parameters === undefined) return undefined;
     const credential: ConnectionCredentialInputV1 = { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, subscriptionProfile: value.subscriptionProfile === undefined ? "generic_oauth" : value.subscriptionProfile };
@@ -109,15 +121,18 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
     }
     case "add_model": {
       const credential = parseConnectionCredential(value.credential);
+      const plan = record(value.credential) ? namedPlan(value.credential) : undefined;
+      // A plan by name may leave out the provider, address and dialect: Connect knows them.
+      const provider = value.provider ?? plan?.provider, endpoint = value.endpoint ?? plan?.modelEndpoint, asked = value.wireProfile ?? plan?.wireProfile;
       // A harness's sign in is on this Mac, so only this Mac's Connect can use it.
-      if (!text(value.provider) || !text(value.endpoint) || credential === undefined || credential.kind === "harness_sign_in" && value.authorityId === "enclavis") return undefined;
+      if (!text(provider) || !text(endpoint) || credential === undefined || credential.kind === "harness_sign_in" && value.authorityId === "enclavis") return undefined;
       if (value.label !== undefined && !text(value.label)) return undefined;
       if (value.modelKey !== undefined && !text(value.modelKey)) return undefined;
-      const wireProfile = value.wireProfile === undefined ? undefined : text(value.wireProfile) ? parseModelWireProfile(value.wireProfile) : undefined;
-      if (value.wireProfile !== undefined && wireProfile === undefined) return undefined;
+      const wireProfile = asked === undefined ? undefined : text(asked) ? parseModelWireProfile(asked) : undefined;
+      if (asked !== undefined && wireProfile === undefined) return undefined;
       const base = value.label === undefined
-        ? { kind: "add_model" as const, provider: value.provider, endpoint: value.endpoint, credential }
-        : { kind: "add_model" as const, provider: value.provider, endpoint: value.endpoint, label: value.label, credential };
+        ? { kind: "add_model" as const, provider, endpoint, credential }
+        : { kind: "add_model" as const, provider, endpoint, label: value.label, credential };
       return { ...base, ...authority, ...(value.modelKey === undefined ? {} : { modelKey: value.modelKey }), ...(wireProfile === undefined ? {} : { wireProfile }) };
     }
     case "add_tool_source": {

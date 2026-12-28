@@ -1,4 +1,5 @@
 import { allowedBy, type Asks } from "./lan-dashboard.js";
+import { AGENT_PLANS as AGENT_PLAN_IDS } from "../../contracts/model-providers.js";
 
 const always: Asks = () => true;
 const only = (input: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean => Object.keys(input).every((key) => keys.includes(key));
@@ -66,15 +67,16 @@ export const linkSeatAllows = (raw: string): boolean => {
   return !(actionId === "tokens.change" && (sent.input?.op === "allow_sign_in" || sent.input?.op === "deny_sign_in"));
 };
 
-const AGENT_PLANS = new Set(["codex_subscription", "claude_subscription"]);
+const AGENT_PLANS = new Set<string>(Object.values(AGENT_PLAN_IDS));
 /**
  * Whether the link asks Connect to sign in to a ChatGPT or Claude plan. Those plans sign in through the
  * agent's own login, which Connect reads, so the link never starts one. A harness sign in borrow still runs.
  */
 export const linkSignsInAgentPlan = (raw: string, planOf: (connectionId: string) => string | undefined): boolean => {
   const agentPlan: Asks = (_operation, input) => {
-    const credential = input.credential as { kind?: unknown; subscriptionProfile?: unknown } | null | undefined;
+    const credential = input.credential as { kind?: unknown; subscriptionProfile?: unknown; profile?: unknown } | null | undefined;
     if (credential?.kind === "oauth") return AGENT_PLANS.has(String(credential.subscriptionProfile));
+    if (credential?.kind === "plan") return AGENT_PLANS.has(String(credential.profile));
     return input.kind === "reauthorize" && AGENT_PLANS.has(String(planOf(String(input.connectionId))));
   };
   return allowedBy({ "connections.add": agentPlan, "connections.reauthorize": agentPlan }, raw);

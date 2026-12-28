@@ -4,6 +4,8 @@ import { addToShell, commandLine, linkCommand, unlinkCommand } from "../cli/comm
 import type { Catalogue } from "../../catalogue/index.js";
 import { digest, freshHarnessRefusals } from "../../catalogue/local-owner-parts.js";
 import { createApprovalResume } from "../../contracts/validation.js";
+import { MODEL_PROVIDERS } from "../../contracts/model-providers.js";
+import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import type { Connections } from "../../connections/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { Toolkits } from "../../toolkits/index.js";
@@ -164,7 +166,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     return { status: 200, body: JSON.stringify({ ...account, roomWake, hostedImpact: impact }) };
   };
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined, delivery?: DesktopDelivery): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/agents/claude-sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/lan/query", "/lan/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/agents/claude-sign-in", "/providers/read", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/lan/query", "/lan/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
     if (internal && path === "/approvals/options") {
       if (database === undefined || catalogue === undefined) return unavailable("approvals_unavailable");
       const asked = JSON.parse(raw) as { invocationId: string; continuationId: string; authorityId?: "local" | "enclavis"; decision: "approve" | "deny"; remember?: true | "session"; via?: "notification" };
@@ -302,6 +304,12 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     }
     if (path === "/enclavis/cancel-sign-in") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); enclavis.cancelSignIn(); return accountAnswer(enclavis); }
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return accountAnswer(enclavis); }
+    if (path === "/providers/read") {
+      // A plan behind an owner switch says whether the switch is on, so the caller can say why it cannot sign in yet.
+      const switchOn = (ownerSwitch: Parameters<typeof trustOn>[1] | undefined) => ownerSwitch === undefined || database !== undefined && trustOn(database, ownerSwitch);
+      const providers = MODEL_PROVIDERS.map((provider) => ({ ...provider, ways: provider.ways.map((way) => { if (way.kind !== "plan") return way; const { product, ownerSwitch } = OAUTH_SUBSCRIPTIONS[way.profile]; return { ...way, product, ...(ownerSwitch === undefined ? {} : { ownerSwitch }), switchOn: switchOn(ownerSwitch) }; }) }));
+      return { status: 200, body: JSON.stringify({ providers }) };
+    }
     if (path === "/agents/claude-sign-in") { const { code } = JSON.parse(raw) as { code?: string }; return { status: 200, body: JSON.stringify(await claudeSignIn(code)) }; }
     if (path === "/agents/start-in-terminal") { const { agentId } = JSON.parse(raw) as { agentId: string }; const attached = (await agents.snapshot({})).agents.some((agent) => agent.agentId === agentId && agent.attached); return { status: 200, body: JSON.stringify(await startInTerminal(agentId, attached)) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);

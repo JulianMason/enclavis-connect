@@ -24,6 +24,7 @@ const NAMES = {
   scratchKeychain: "ENCLAVIS_CONNECT_SCRATCH_KEYCHAIN",
   scratchPairing: "ENCLAVIS_CONNECT_SCRATCH_PAIRING_MS",
   scratchWebSockets: "ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS",
+  scratchPlanSignIn: "ENCLAVIS_CONNECT_SCRATCH_PLAN_SIGN_IN",
   runner: "ENCLAVIS_CONNECT_RUNNER",
   testRunnerPin: "ENCLAVIS_CONNECT_TEST_RUNNER_PIN",
   testTeamListStale: "ENCLAVIS_CONNECT_TEST_TEAM_LIST_STALE_MS",
@@ -85,6 +86,11 @@ export const connectEnvironment = {
       if (at !== undefined && paths.length > 0) targets[name] = { port: at, paths };
     }
     return targets;
+  },
+  /** A loopback address that stands in for every plan's own sign in address, for a scratch Connect only, so a test signs in to a plan by its name without the provider. */
+  scratchPlanSignIn: (): string | undefined => {
+    if (read("dataDirectory") === undefined || read("dataDirectory") === defaultDataDirectory()) return undefined;
+    try { const address = new URL(read("scratchPlanSignIn") ?? ""); return address.protocol === "http:" && address.hostname === "127.0.0.1" ? address.origin : undefined; } catch { return undefined; }
   },
   /**
    * The Enclavis runner a Connect on a named data folder reaches, as JSON: {"command":"/path/enclavis","baseDir":"/path/home"}.

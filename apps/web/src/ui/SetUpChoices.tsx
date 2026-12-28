@@ -6,12 +6,12 @@ import type { Option } from "../flows/types";
 import { ChoiceTile, needsReconnect } from "./SetUpTile";
 
 /* The plan sign in this page may offer: one that waits on no Trust switch and that the sign in
-   policy does not refuse, or a Claude plan, which signs in through Claude Code's own sign in.
-   Any other plan provider is added here with a key. */
+   policy does not refuse. A Claude plan signs in through Claude Code's own sign in. Any other
+   plan provider is added here with a key. */
 const PLANS = PROVIDERS.flatMap((place) => {
   if (place.unavailable || !place.signIn || !place.plan) return [];
   const subscription = OAUTH_SUBSCRIPTIONS[place.signIn];
-  const plan = subscription && !subscription.ownerSwitch && (subscription.profile === "claude_subscription" || HARNESS_SIGN_IN_POLICY[subscription.provider]?.offered !== false) ? subscription : undefined;
+  const plan = subscription && !subscription.ownerSwitch && HARNESS_SIGN_IN_POLICY[subscription.provider]?.offered !== false ? subscription : undefined;
   return plan || !place.noKey ? [{ place: plan ? place : { ...place, signIn: undefined }, plan, provider: subscription?.provider }] : [];
 });
 

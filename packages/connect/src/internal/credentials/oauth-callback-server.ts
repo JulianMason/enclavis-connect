@@ -16,7 +16,7 @@ interface CallbackPair { readonly origin: string; readonly close: () => Promise<
 interface ActiveCallback { readonly token: symbol; readonly pair: CallbackPair; readonly expiry: NodeJS.Timeout }
 /** Also what `sign-in finish` prints for the same refusal. */
 export const otherServerText = "Connect did not use this sign in. The answer did not come from the sign in server Connect asked. Start the sign in again in Connect.";
-const callbackPath = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "/auth/callback" : profile === "claude_subscription" ? "/callback" : "/";
+const callbackPath = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "/auth/callback" : "/";
 
 const startLoopbackPair = async (operations: OAuthOperations, port: number, profile: OAuthSubscriptionProfile, onOutcome: (outcome: Awaited<ReturnType<OAuthOperations["completeByState"]>>) => Promise<void>): Promise<CallbackPair> => {
   let origin = "";
@@ -29,9 +29,8 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
       const loopbackIp = profile === "generic_oauth" && validPath && request.headers.host === `127.0.0.1:${new URL(origin).port}`;
       if (request.method !== "GET" || request.headers.host !== new URL(origin).host && !loopbackIp) { response.writeHead(400, headers); response.end("Invalid OAuth callback."); return; }
       if (!validPath || address.search.length > 4096) { response.writeHead(404, headers); response.end("Not found."); return; }
-      let state = address.searchParams.get("state");
-      let code = address.searchParams.get("code") ?? undefined;
-      if (profile === "claude_subscription" && code !== undefined) { const fragments = code.split("#"); code = fragments[0]; if (fragments[1]) state = fragments[1]; }
+      const state = address.searchParams.get("state");
+      const code = address.searchParams.get("code") ?? undefined;
       const error = address.searchParams.get("error") ?? undefined;
       if (!state || (!code && !error)) { response.writeHead(400, headers); response.end("OAuth callback is incomplete."); return; }
       const callback: { state: string; code?: string; error?: string; iss?: string } = { state };
@@ -60,7 +59,7 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
   return { origin, close: async () => { await Promise.all([close(ipv4), close(ipv6)]); } };
 };
 
-const fixedPort = (profile: OAuthSubscriptionProfile): number | undefined => profile === "codex_subscription" ? 1455 : profile === "claude_subscription" ? 54545 : undefined;
+const fixedPort = (profile: OAuthSubscriptionProfile): number | undefined => profile === "codex_subscription" ? 1455 : undefined;
 const authorizationLifetimeMs = 10 * 60 * 1000;
 
 /** `addressFile` keeps the generic callback on one port across starts, so an app the owner registered with it keeps working. */

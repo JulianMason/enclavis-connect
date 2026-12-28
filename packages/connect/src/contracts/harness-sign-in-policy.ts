@@ -8,7 +8,6 @@ import type { HarnessSignInProblemV1, HarnessSignInV1 } from "./types.js";
 export const HARNESS_SIGN_IN_POLICY: Readonly<Record<string, { readonly offered: boolean; readonly ticked: boolean; readonly warning?: string }>> = {
   "OpenAI Codex": { offered: true, ticked: true },
   "Moonshot AI": { offered: true, ticked: true },
-  Claude: { offered: false, ticked: false, warning: "Anthropic's terms do not allow apps like Connect to use a Claude plan sign in, so Connect does not offer it." },
 };
 
 /** One line on a borrowed sign in: what it means, or why it stopped. The panel and Check again both say it. */

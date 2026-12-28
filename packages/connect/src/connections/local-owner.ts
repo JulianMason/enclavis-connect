@@ -193,7 +193,7 @@ export const createLocalConnections = ({
   const failedSignIn = async (planId: string): Promise<ConnectionResultV1 | undefined> => { const add = signInAdds.get(planId); const outcome = add === undefined ? undefined : await oauth?.status(add.operationId); const refused = add?.ownClient === true && outcome?.status === "failed" && outcome.reason === "exchange_failed"; if (outcome?.status !== "failed" || !refused && outcome.detail === undefined) return undefined; signInAdds.delete(planId); return rejectedResult(planId, refused ? "credential_rejected" : "apply_failed", outcome.detail); };
   const maintenanceParts = { database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now };
   if (sourceRefresh !== undefined) startConnectionMaintenance(sourceRefresh.clock, maintenanceParts, sourceRefresh.everyMs);
-  const oauthRedirectFor = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "http://localhost:1455/auth/callback" : profile === "claude_subscription" ? "http://localhost:54545/callback" : oauthRedirectUri ?? "";
+  const oauthRedirectFor = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "http://localhost:1455/auth/callback" : oauthRedirectUri ?? "";
 
   const currentState = (): AuthorityState => readAuthorityState(database);
 
