@@ -8,7 +8,7 @@
 // loopback stand ins: no model runs and no provider is asked. The snapshot over the link names this
 // computer as its owner named it, so the web need not say "Your computer".
 import { execFileSync } from "node:child_process";
-import { readFileSync, existsSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -54,7 +54,7 @@ const said = (answer) => `${answer.status} ${answer.body?.error?.code ?? answer.
 
 export const steps = [
   {
-    setup: "A loopback model service and a loopback plan sign in address. Connect restarts with its window beside it, the window takes its seat, Connect points at the relay with the phone remote on. Any `open` Connect would run on this Mac writes to a log.",
+    setup: "A loopback model service and a loopback plan sign in address. Pi holds a stand in ChatGPT plan sign in in its own file. Connect restarts with its window beside it, the window takes its seat, Connect points at the relay with the phone remote on. Any `open` Connect would run on this Mac writes to a log.",
     run: async (ctx, state) => {
       state.fixtures = await startFixtures();
       ctx.onStop(() => state.fixtures.stop());
@@ -66,6 +66,8 @@ export const steps = [
       ctx.env.ENCLAVIS_CONNECT_SCRATCH_PLAN_SIGN_IN = state.signIn.origin;
       state.opened = join(ctx.dir, "opened.log");
       writeFileSync(join(ctx.bin, "open"), `#!/bin/sh\necho "$@" >> '${state.opened}'\n`, { mode: 0o755 });
+      mkdirSync(join(ctx.home, ".pi/agent"), { recursive: true, mode: 0o700 });
+      writeFileSync(join(ctx.home, ".pi/agent/auth.json"), JSON.stringify({ "openai-codex": { type: "oauth", access: "ual-pi-access", expires: Date.now() + 86_400_000 } }), { mode: 0o600 });
       await ctx.stopConnect();
       const started = await ctx.start();
       state.seat = await takeSeat(ctx);
@@ -87,16 +89,21 @@ export const steps = [
     },
   },
   {
-    user: "Over the link: providers.read query. The ordinary phone sends the same.",
-    see: "The link gets the providers: Anthropic signs in through the agent Claude Code and has no plan, OpenAI through Codex, xAI has a Grok plan. The ordinary phone gets 403 connect_local_only.",
+    user: "Over the link: providers.read query, then connections.snapshot query. The ordinary phone sends the same providers.read.",
+    see: "The link gets the providers: Anthropic signs in through the agent Claude Code and has no plan, OpenAI through Codex, xAI has a Grok plan that can sign in from the web, Google Gemini an Antigravity plan that cannot. The Codex way names the plan profile of the found Pi sign in. The ordinary phone gets 403 connect_local_only.",
     run: async (ctx, state) => {
       const read = await phone(ctx, state.web.link, "link-providers", "providers.read", "query", {});
       const byId = Object.fromEntries((read.body?.providers ?? []).map((each) => [each.id, each]));
       const ways = (id) => JSON.stringify(byId[id]?.ways ?? null);
-      if (read.status !== 200 || ways("anthropic") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Claude Code" }]) || ways("openai") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Codex" }]) || ways("xai") !== JSON.stringify([{ kind: "api_key" }, { kind: "plan", profile: "xai_grok", product: "Grok", switchOn: true }]) || JSON.stringify(read.body).includes("subscription")) fail("providers.read over the link did not list the providers with their ways.", read.path);
+      const plans = (read.body?.providers ?? []).flatMap((each) => each.ways).filter((way) => way.kind === "plan");
+      if (read.status !== 200 || ways("anthropic") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Claude Code", profile: "claude_subscription", product: "Claude" }]) || ways("openai") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Codex", profile: "codex_subscription", product: "ChatGPT" }]) || ways("xai") !== JSON.stringify([{ kind: "api_key" }, { kind: "plan", profile: "xai_grok", product: "Grok", switchOn: true, overLink: true }]) || byId.google_gemini?.ways?.find((way) => way.kind === "plan")?.overLink !== false || plans.some((way) => way.profile.endsWith("_subscription"))) fail("providers.read over the link did not list the providers with their ways.", read.path);
+      const found = await phone(ctx, state.web.link, "link-found-sign-ins", "connections.snapshot", "query", {});
+      const pi = found.body?.harnessSignIns?.find((row) => row.source === "pi_codex");
+      const agent = (read.body?.providers ?? []).flatMap((each) => each.ways).find((way) => way.kind === "agent" && way.profile === pi?.profile);
+      if (found.status !== 200 || pi === undefined || agent?.harness !== "Codex" || agent.product !== pi.plan) fail("No agent way names the plan profile of the found Pi sign in.", read.path, found.path);
       const ordinary = await phone(ctx, state.phone.link, "ordinary-providers", "providers.read", "query", {});
       if (said(ordinary) !== "403 connect_local_only") fail("The ordinary phone was not refused providers.read.", ordinary.path);
-      return [read.path, ordinary.path];
+      return [read.path, found.path, ordinary.path];
     },
   },
   {

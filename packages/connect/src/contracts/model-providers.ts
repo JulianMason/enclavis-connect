@@ -8,7 +8,10 @@ export type AgentHarness = "Claude Code" | "Codex";
 /** The plan each agent signs in to. Connect never starts these sign ins: the agent does. */
 export const AGENT_PLANS: Readonly<Record<AgentHarness, PlanId>> = Object.freeze({ "Claude Code": "claude_subscription", Codex: "codex_subscription" });
 
-/** One way Connect can add a provider's models. */
+/**
+ * One way Connect can add a provider's models. providers.read adds to a plan way its product, ownerSwitch, switchOn and
+ * overLink (its sign in can finish on another device), and to an agent way the plan profile and product it signs in to.
+ */
 export type ProviderWayV1 =
   | { readonly kind: "api_key" }
   | { readonly kind: "plan"; readonly profile: PlanId }

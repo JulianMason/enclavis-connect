@@ -4,7 +4,7 @@ import { addToShell, commandLine, linkCommand, unlinkCommand } from "../cli/comm
 import type { Catalogue } from "../../catalogue/index.js";
 import { digest, freshHarnessRefusals } from "../../catalogue/local-owner-parts.js";
 import { createApprovalResume } from "../../contracts/validation.js";
-import { MODEL_PROVIDERS } from "../../contracts/model-providers.js";
+import { AGENT_PLANS, MODEL_PROVIDERS } from "../../contracts/model-providers.js";
 import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import type { Connections } from "../../connections/index.js";
 import type { Packages } from "../../packages/index.js";
@@ -307,7 +307,14 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/providers/read") {
       // A plan behind an owner switch says whether the switch is on, so the caller can say why it cannot sign in yet.
       const switchOn = (ownerSwitch: Parameters<typeof trustOn>[1] | undefined) => ownerSwitch === undefined || database !== undefined && trustOn(database, ownerSwitch);
-      const providers = MODEL_PROVIDERS.map((provider) => ({ ...provider, ways: provider.ways.map((way) => { if (way.kind !== "plan") return way; const { product, ownerSwitch } = OAUTH_SUBSCRIPTIONS[way.profile]; return { ...way, product, ...(ownerSwitch === undefined ? {} : { ownerSwitch }), switchOn: switchOn(ownerSwitch) }; }) }));
+      // overLink: a device code sign in can finish on another device; any other needs this computer's browser.
+      // An agent way names the plan profile its found sign ins carry, so the caller can match them.
+      const providers = MODEL_PROVIDERS.map((provider) => ({ ...provider, ways: provider.ways.map((way) => {
+        if (way.kind === "agent") { const { profile, product } = OAUTH_SUBSCRIPTIONS[AGENT_PLANS[way.harness]]; return { ...way, profile, product }; }
+        if (way.kind !== "plan") return way;
+        const { product, ownerSwitch, grant } = OAUTH_SUBSCRIPTIONS[way.profile];
+        return { ...way, product, ...(ownerSwitch === undefined ? {} : { ownerSwitch }), switchOn: switchOn(ownerSwitch), overLink: grant === "device_code" };
+      }) }));
       return { status: 200, body: JSON.stringify({ providers }) };
     }
     if (path === "/agents/claude-sign-in") { const { code } = JSON.parse(raw) as { code?: string }; return { status: 200, body: JSON.stringify(await claudeSignIn(code)) }; }
