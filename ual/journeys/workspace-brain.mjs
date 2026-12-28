@@ -132,20 +132,20 @@ export const steps = [
     },
   },
   {
-    user: `The cloud sends three notes with brain.apply: one in workspace ${ALPHA}, one in workspace ${BETA} and one own, and a turn from the member's own PA chat with scope own. Then it sends the ${ALPHA} note again with no scope, and two changes with a bad scope.`,
-    see: `Brain keeps each note in its scope and the PA turn as own. The note sent again keeps ${ALPHA}. Both bad changes are refused as invalid.`,
+    user: `The cloud sends three notes with brain.apply: one in workspace ${ALPHA}, one in workspace ${BETA} and one own, and a turn from the member's own PA chat with scope own. Then it sends the ${ALPHA} note again with no scope and the own note again with scope null, and two changes with a bad scope.`,
+    see: `Brain keeps each note in its scope and the PA turn as own. The notes sent again keep ${ALPHA} and own. Both bad changes are refused as invalid.`,
     run: async (ctx, state) => {
       const at = new Date(Date.now() - 3_600_000).toISOString();
       const item = (name, scope) => ({ op: "upsert", origin: "cloud", mode: "on", ...scope ? { scope } : {}, item: { itemId: `cloud:${name}`, text: notes[name], topic: "Team facts", priority: "high", project: null, happenedAt: at } });
       const first = await apply(ctx, state, "apply-scoped", [item("alpha", ALPHA), item("beta", BETA), item("own", "own"),
         { op: "turn", origin: "cloud", mode: "on", scope: "own", turnId: "pa-own-1", sessionId: "pa-chat-1", agentId: "enclavis-pa", at, user: "Book my dentist for Friday.", assistant: "Booked." }]);
       if (first.status !== 200 || first.body?.applied !== 4 || first.body.refused?.length) fail("brain.apply did not apply the four scoped changes.", first.path);
-      const again = await apply(ctx, state, "apply-no-scope", [item("alpha")]);
+      const again = await apply(ctx, state, "apply-no-scope", [item("alpha"), { ...item("own"), scope: null }]);
       const bad = await apply(ctx, state, "apply-bad-scope", [item("beta", "not a scope!"), { op: "scope_revoked", origin: "cloud", scope: "own" }]);
       const rows = readDb(ctx, "SELECT sync_item_id, scope FROM memory_items WHERE sync_item_id LIKE 'cloud:%' ORDER BY sync_item_id");
       const turn = readDb(ctx, "SELECT scope FROM memory_kept_turns WHERE turn_id = 'pa-own-1'");
       const evidence = ctx.save("applied-scopes.json", JSON.stringify({ rows, turn }, null, 2));
-      if (again.body?.applied !== 1) fail("brain.apply did not take the note sent again.", again.path);
+      if (again.body?.applied !== 2 || again.body.refused?.length) fail("brain.apply did not take both notes sent again with no scope and with scope null.", again.path);
       if (JSON.stringify(rows) !== JSON.stringify([{ sync_item_id: "cloud:alpha", scope: ALPHA }, { sync_item_id: "cloud:beta", scope: BETA }, { sync_item_id: "cloud:own", scope: "own" }])) fail("A note is not in the scope the cloud sent, or the note sent with no scope lost its scope.", evidence, first.path, again.path);
       if (turn[0]?.scope !== "own") fail("The PA's own chat turn did not land as own.", evidence);
       if (bad.body?.applied !== 0 || bad.body.refused?.map((each) => each.code).join() !== "invalid,invalid") fail("A bad scope was not refused as invalid.", bad.path);

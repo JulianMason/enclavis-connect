@@ -87,7 +87,7 @@ export const brainApply = (database: DatabaseSync, input: Input): CommandRespons
     const origin = change.origin === undefined ? "cloud" : change.origin;
     if (!text(origin, 200)) { refused.push({ index, code: "invalid" }); return; }
     if (origin === self) { ignored += 1; return; }
-    const scope = change.scope === undefined ? null : brainScope(change.scope);
+    const scope = change.scope === undefined || change.scope === null ? null : brainScope(change.scope);
     if (scope === undefined) { refused.push({ index, code: "invalid" }); return; }
     const before = top();
     let code: string | undefined;
