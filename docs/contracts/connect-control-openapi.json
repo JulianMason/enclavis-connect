@@ -445,6 +445,9 @@
                     "$ref": "#/components/schemas/agents.start_in_terminal.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/agents.claude_sign_in.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/workbench.update.prepare"
                   },
                   {
@@ -9820,6 +9823,47 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "AgentAccess"
       },
+      "agents.claude_sign_in.commit": {
+        "type": "object",
+        "title": "agents.claude_sign_in commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "agents.claude_sign_in"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "The code claude.ai shows when its page cannot send the person back by itself."
+              }
+            },
+            "title": "ClaudeSignInRequestV1",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "AgentAccess"
+      },
       "workbench.update.prepare": {
         "type": "object",
         "title": "workbench.update prepare",
@@ -12298,6 +12342,7 @@
               "workbench.open",
               "connections.recheck",
               "agents.start_in_terminal",
+              "agents.claude_sign_in",
               "workbench.update",
               "workspaces.list",
               "workspaces.open",

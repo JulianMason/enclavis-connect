@@ -30,7 +30,7 @@ const ADDS = [
   { icon: "connections", say: `Connections ${HOST} manages join your Connections list.` },
 ] as const;
 
-const fact = (value?: EnclavisAccountFactV1<string>): string | undefined => value?.status === "available" && value.value ? value.value : undefined;
+export const fact = (value?: EnclavisAccountFactV1<string>): string | undefined => value?.status === "available" && value.value ? value.value : undefined;
 const failed = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not say what happened. This page shows what is true now.";
 
 /** The account's state in one word, from the sign in and the line to Enclavis. */

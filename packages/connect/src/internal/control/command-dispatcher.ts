@@ -66,6 +66,7 @@ import { EnclavisSigningOutError } from "../adapters/enclavis/account-session.js
 import { parseRoomWakeChange } from "../adapters/enclavis/room-wake-project.js";
 import type { AppUpdater } from "../update/app-updater.js";
 import { startInTerminal } from "../agents/terminal-start.js";
+import { claudeSignIn } from "../agents/claude-sign-in.js";
 import { createAttachSkills } from "./attach-skills.js";
 import { createHeldRemovals, type HeldRemovalRequestV1 } from "./held-removals.js";
 import { handleBuiltTools, type WebhookPlace } from "./built-tool-commands.js";
@@ -163,7 +164,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     return { status: 200, body: JSON.stringify({ ...account, roomWake, hostedImpact: impact }) };
   };
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined, delivery?: DesktopDelivery): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/lan/query", "/lan/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/agents/claude-sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/lan/query", "/lan/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
     if (internal && path === "/approvals/options") {
       if (database === undefined || catalogue === undefined) return unavailable("approvals_unavailable");
       const asked = JSON.parse(raw) as { invocationId: string; continuationId: string; authorityId?: "local" | "enclavis"; decision: "approve" | "deny"; remember?: true | "session"; via?: "notification" };
@@ -301,6 +302,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     }
     if (path === "/enclavis/cancel-sign-in") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); enclavis.cancelSignIn(); return accountAnswer(enclavis); }
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return accountAnswer(enclavis); }
+    if (path === "/agents/claude-sign-in") { const { code } = JSON.parse(raw) as { code?: string }; return { status: 200, body: JSON.stringify(await claudeSignIn(code)) }; }
     if (path === "/agents/start-in-terminal") { const { agentId } = JSON.parse(raw) as { agentId: string }; const attached = (await agents.snapshot({})).agents.some((agent) => agent.agentId === agentId && agent.attached); return { status: 200, body: JSON.stringify(await startInTerminal(agentId, attached)) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);

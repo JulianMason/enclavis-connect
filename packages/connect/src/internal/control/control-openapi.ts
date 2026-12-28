@@ -34,6 +34,7 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "connections.hold_sends commit": { schema: shape({ connectionId: text(), on: { type: "boolean" } }), example: { connectionId: "connection", on: true } },
   "models.set_enabled commit": { schema: shape({ connectionId: text(), enabled: { type: "boolean" }, operationKey: { type: "string", maxLength: 256 } }, ["connectionId", "enabled"]), example: { connectionId: "connection", enabled: true, operationKey: "key" } },
   "agents.start_in_terminal commit": { schema: shape({ agentId: text() }), example: { agentId: "codex" } },
+  "agents.claude_sign_in commit": { schema: shape({ code: { type: "string", minLength: 1, maxLength: 4096, description: "The code claude.ai shows when its page cannot send the person back by itself." } }, []), example: {} },
   "workbench.open commit": { schema: shape({ agentKind: text(), folderHandle: text() }), example: { agentKind: "codex", folderHandle: "folder" } },
   "browser.setup commit": { schema: shape({ browser: { type: "string", maxLength: 64 } }), example: { browser: "Google Chrome" } },
   "browser.remove commit": { schema: shape({ connectionId: { type: ["string", "null"], minLength: 1, maxLength: 256, description: "Remove only the displayed connection. Null retries cleanup without a live source." } }, []), example: { connectionId: "connection" } },

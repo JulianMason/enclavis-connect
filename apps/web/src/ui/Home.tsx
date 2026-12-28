@@ -10,10 +10,12 @@ import { useWorkspaces } from "./workspaces-live";
 import { WorkspaceMarks } from "../product-control/Workspaces";
 import { FolderPath } from "./FolderPath";
 import { useHolds } from "../product-control/Holds";
+import { onLan } from "../product-control/transport";
 import { Recent, type RecentRead } from "./Recent";
 import { FirstRun, setUpWants } from "./FirstRun";
 import { CopyName } from "./Note";
-import { EnclavisEntry, PhoneEntry } from "./Phone";
+import { EnclavisEntry, PhoneEntry, linkedToEnclavis, usePhones } from "./Phone";
+import { LinkFirst, Linked } from "./Companion";
 import type { Option } from "../flows/types";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { checkingAccess, currentSetup, findNow, modelAttachment, reviewAttachment, setUpNow, ticked, useSetUp, waitingForAccess } from "../product-control/setup-run";
@@ -33,6 +35,12 @@ const SAMPLE = "Suggest three ways to make a meeting shorter. Use one sentence e
 /* Set when the person skips or finishes the first run, so it does not take the window again. */
 const LEFT = "connect.setup.left";
 const PROMPT_HIDDEN = "connect.setup.prompt-hidden";
+/* Set when the person chooses Connect on its own, so the first screen does not offer the link again. */
+const OWN = "connect.setup.own";
+/* Set for this window once the person asks for the full Connect while linked. */
+const FULL = "connect.companion.full";
+const kept = (store: () => Storage, key: string): boolean => { try { return store().getItem(key) === "1"; } catch { return false; } };
+const keep = (store: () => Storage, key: string): void => { try { store().setItem(key, "1"); } catch { /* kept for this visit */ } };
 
 export function Home({
   world, stage, account, wants: theirs, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onSession, onWorkspace, recent, unused, onPlace, onRefresh, onHarness,
@@ -119,6 +127,9 @@ export function Home({
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(PROMPT_HIDDEN) === "1"; } catch { return false; } });
   const hidePrompt = () => { setHidden(true); try { localStorage.setItem(PROMPT_HIDDEN, "1"); } catch { /* hidden for this visit */ } };
   const [held, setHeld] = useState(false);
+  const [phones, rereadPhones, phonesFailed] = usePhones();
+  const [own, setOwn] = useState(() => kept(() => localStorage, OWN));
+  const [full, setFull] = useState(() => kept(() => sessionStorage, FULL));
   /* A newly installed app may appear while setup is away on the Harnesses page.
      Recheck once per new set of apps, never over a run or its recovery steps. */
   const installed = agents.filter(({ pane, agentControl: app }) => pane === "certified" && app?.installed && app.supported && !app.attached && !app.needsDetach);
@@ -177,6 +188,16 @@ export function Home({
   const top = useRef<HTMLHeadingElement>(null);
   const was = useRef(welcome);
   useEffect(() => { if (was.current && !welcome && document.activeElement === document.body) top.current?.focus(); was.current = welcome; }, [welcome]);
+  /* Linked, Connect is the companion; not linked, a first run offers the link. Until Connect says which, neither shows. */
+  if (onPlace && !full && holds && !onLan() && !phonesFailed) {
+    if (phones === undefined) return <div className="panel welcome" key="link-first" />;
+    if (linkedToEnclavis(phones)) {
+      return <Linked status={phones} account={account} still={still} onReread={rereadPhones} onStart={down ? onStart : undefined}
+        problem={say ?? (down ? "Connect has stopped." : stage.health === "Ready" ? undefined : stage.because ?? stage.health)}
+        onFull={() => { keep(() => sessionStorage, FULL); setFull(true); }} />;
+    }
+    if (welcome && !own) return <LinkFirst still={still} onReread={rereadPhones} onOwn={() => { keep(() => localStorage, OWN); setOwn(true); }} />;
+  }
   if (welcome) {
     return <FirstRun view={setUp} stale={stage.stale} allow={allow} signedIn={account?.state === "ready"} hasModel={hasModel} needsProvider={needsProvider} still={still} fixes={fixes} onPlace={onPlace} onKey={() => onList("add-provider")}
       onFix={attend} onRefresh={onRefresh} onSetUp={() => { setHeld(true); void setUpNow(onRefresh); }} onLeave={leave} />;

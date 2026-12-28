@@ -46,6 +46,11 @@ export interface WorkbenchPaneRefusalV1 {
 export type AgentTerminalStartV1 =
   | { readonly schema: "AgentTerminalStartV1"; readonly status: "opened"; readonly terminalPid?: number }
   | { readonly schema: "AgentTerminalStartV1"; readonly status: "refused"; readonly reason: string; readonly cause: string; readonly fix: string };
+/** What agents.claude_sign_in did. Claude Code runs its own sign in in the browser; Connect never holds it. `code` says the page shows a code to paste back. */
+export type ClaudeSignInV1 =
+  | { readonly schema: "ClaudeSignInV1"; readonly status: "signed_in" | "not_installed" }
+  | { readonly schema: "ClaudeSignInV1"; readonly status: "link"; readonly url: string; readonly code: boolean }
+  | { readonly schema: "ClaudeSignInV1"; readonly status: "refused"; readonly cause: string };
 export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUncheckedSnapshotV1 | WorkbenchReadySnapshotV1;
 export type WorkbenchUpdatePlanV1 = {
   readonly schema: "WorkbenchUpdatePlanV1";

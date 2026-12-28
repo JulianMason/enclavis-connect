@@ -185,6 +185,10 @@ async function observe(ctx, openBrowser, { trackBrowser, exposeApps }, record) {
   const side = word => press(".side-item", word);
   const primary = word => press(".welcome-foot .main", word);
   const home = `!!document.querySelector('.home-page')`;
+  // A Connect not linked to Enclavis first offers the link; this run uses Connect on its own.
+  const footWords = `[...document.querySelectorAll('.welcome-foot button')].map(n => n.innerText.trim())`;
+  await see(`${footWords}.some(Boolean) || !!document.querySelector('.home-page')`);
+  if (await b.evaluate(`${footWords}.includes('Use Connect on its own')`)) await press(".welcome-foot button", "Use Connect on its own");
   const prompt = `document.querySelector('[aria-labelledby="first-prompt"]')`;
   const promptFor = a => `${prompt}?.innerText.includes(${JSON.stringify(`Start a new ${a.displayName} session`)}) && ${prompt}.querySelector('strong')?.innerText === ${JSON.stringify(sample)}`;
   if (hosted) {

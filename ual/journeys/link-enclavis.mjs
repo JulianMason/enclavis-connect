@@ -21,7 +21,7 @@ const linkSay = "Opens Enclavis in your browser and links this computer.";
 
 // The Enclavis web at app start: it takes the link after #connect-link=, drops it from the address,
 // reads it with readInvite and relayOf as readConnectLink does, and pairs as Enclavis web.
-const pageScript = `
+export const pageScript = `
 import { controlAction, createLink, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
 const prefix = "#connect-link=";
 const decoded = (text) => { try { return decodeURIComponent(text).trim(); } catch { return null; } };
@@ -41,7 +41,7 @@ if (invite !== undefined) {
 `;
 
 /** A tab the press opened, found by the address it holds now, with Runtime.evaluate on its own socket. */
-const tabOf = async (ctx, wanted) => {
+export const tabOf = async (ctx, wanted) => {
   const [port] = readFileSync(join(ctx.dir, "browser-profile", "DevToolsActivePort"), "utf8").split("\n");
   let page;
   for (let tries = 0; tries < 60 && !page; tries += 1) {
@@ -62,14 +62,15 @@ const tabOf = async (ctx, wanted) => {
     return (await answer).result?.result?.value;
   };
 };
-const waitFor = async (evaluate, expression, done) => {
+export const waitFor = async (evaluate, expression, done) => {
   let value;
   for (let tries = 0; tries < 100; tries += 1) { value = await evaluate(expression); if (done(value)) return value; await pause(300); }
   return value;
 };
 
 /** Each screen in light, then in dark. */
-const both = async (browser, name) => {
+export const both = async (browser, name) => {
+  await browser.send("Page.bringToFront");
   const light = await browser.shot(`${name}-light`);
   await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await pause(400);
@@ -93,16 +94,17 @@ export const steps = [
   },
   {
     user: "Opens the Connect window for the first time.",
-    see: "The first run shows Link Enclavis with one line under it: Opens Enclavis in your browser and links this computer. After Skip for now, Home shows the same line.",
+    see: "The first screen shows Link Enclavis with one line: Opens Enclavis in your browser and links this computer. Use Connect on its own opens the first run, and after Skip for now, Home shows the same line.",
     run: async (ctx, state) => {
       const link = await ctx.check("window-link", "enclavis-connect link", "This link opens Connect once");
       state.browser = await openBrowser(ctx);
       const { browser } = state;
       await browser.go(link.out.trim().split("\n").at(-1));
+      await browser.see("Use Connect on its own", { name: "no-link-first" });
+      await browser.see(linkSay, { name: "no-link-first-line" });
+      const shots = await both(browser, "link-first");
+      await browser.click("Use Connect on its own");
       await browser.see("Skip for now", { name: "no-first-run" });
-      await browser.see(linkSay, { name: "no-first-run-line" });
-      await browser.evaluate(`document.querySelector(".welcome-body [aria-label=Enclavis]")?.scrollIntoView({ block: "center" })`);
-      const shots = await both(browser, "first-run");
       await browser.click("Skip for now");
       await browser.see("Harnesses", { name: "no-home" });
       const home = await browser.see(linkSay, { name: "no-home-line" });
@@ -160,7 +162,7 @@ export const steps = [
   },
   {
     user: "Types the six digits the browser shows and clicks Confirm.",
-    see: "The window says Paired. The web pairs as Enclavis web, links over the relay and reads Connect's connections with connections.snapshot. A change only the window may make is refused. Connect lists Enclavis web, and Home no longer shows the Link Enclavis line.",
+    see: "The window says Paired. The web pairs as Enclavis web, links over the relay and reads Connect's connections with connections.snapshot. A change only the window may make is refused. Connect lists Enclavis web, and Home is the companion: Linked to Enclavis, with no Link Enclavis line.",
     run: async (ctx, state) => {
       const { browser } = state;
       await browser.click("Type the six digits your browser shows");
@@ -182,11 +184,9 @@ export const steps = [
       const done = await browser.shot("paired");
       await browser.click("Done");
       await browser.click("Home");
-      await browser.see("Harnesses", { name: "no-home" });
-      await pause(1000);
-      const home = await browser.text();
+      const home = await browser.see("Show full Connect", { name: "no-companion" });
       const homeSaved = ctx.save("home-after.txt", home);
-      if (home.includes(linkSay)) fail("Home still offers Link Enclavis after the web linked.", homeSaved, await browser.shot("home-still-offers"));
+      if (home.includes(linkSay) || !home.includes("Linked to")) fail("Home is not the companion after the web linked.", homeSaved, await browser.shot("home-not-companion"));
       return [web, listed.path, done, homeSaved, await browser.shot("home-after")];
     },
   },
@@ -206,10 +206,11 @@ export const steps = [
     },
   },
   {
-    user: "Clicks Activity.",
+    user: "Clicks Show full Connect, then Activity.",
     see: "Activity shows Turn the phone remote on, from the browser by link, and Paired a phone, Enclavis web.",
     run: async (ctx, state) => {
       const { browser } = state;
+      await browser.click("Show full Connect");
       await browser.click("Activity");
       const shown = await browser.see("Paired a phone", { name: "no-paired-row" });
       const page = ctx.save("activity-page.txt", shown);

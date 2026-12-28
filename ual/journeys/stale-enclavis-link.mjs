@@ -8,7 +8,7 @@
 // the line hidden and survives a relink, which retires only the stale web; the retired key is refused.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { openBrowser } from "../lib/browser.mjs";
+import { fullConnect, openBrowser } from "../lib/browser.mjs";
 import { pause, relay } from "../lib/phone.mjs";
 import { fail, repo } from "../lib/scratch.mjs";
 
@@ -42,11 +42,12 @@ const twoDaysPass = (ctx, name, webs) => {
 };
 /** The window reads a web's link: connections.snapshot answers 200 while the link works. */
 const reads = (link) => web.controlAction(link, { actionId: "connections.snapshot", operation: "query", input: {} }).then((answer) => answer.status, (error) => error.message);
-/** Home, opened fresh: Settings, then Home, so Home reads the paired devices again. */
+/** Home, opened fresh: Settings, then Home, so Home reads the paired devices again. Linked, Home is the companion, so it opens full Connect. */
 const home = async (browser) => {
   await settings(browser);
   await browser.click("Home");
-  await browser.see("Harnesses", { name: "no-home" });
+  await pause(1500);
+  await fullConnect(browser);
   await pause(1500);
   return browser.text();
 };
@@ -140,7 +141,7 @@ export const steps = [
       });
       await browser.root.send("Fetch.enable", { patterns: [{ urlPattern: `${site}*`, requestStage: "Request" }] });
       await browser.go(link.out.trim().split("\n").at(-1));
-      await browser.see("Skip for now", { name: "no-first-run" });
+      await fullConnect(browser);
       await browser.click("Skip for now");
       await browser.see("Harnesses", { name: "no-home" });
       const first = ctx.save("home-before.txt", await browser.see(linkSay, { name: "no-home-line" }));

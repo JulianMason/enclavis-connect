@@ -15,10 +15,15 @@ import { useOnce } from "./use-once";
 /** The relay Enclavis runs. Pairing fills it in when none is set, so the person never types an address. */
 const RELAY = "wss://relay.enclavis.io/relay";
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
+export const ENCLAVIS = "https://app.enclavis.io/";
 /** The Enclavis web takes a pairing link after #connect-link= and drops it from the address at once. */
-const ENCLAVIS_LINK = "https://app.enclavis.io/#connect-link=";
+const ENCLAVIS_LINK = `${ENCLAVIS}#connect-link=`;
 const WEB = "Enclavis web";
-const LINK_SAY = "Opens Enclavis in your browser and links this computer.";
+/** The Enclavis web links Connect marked (enclavisWebLinks in paired-device-store.ts). */
+export const webLinks = (status: PhoneStatus): PhoneStatus["devices"] => status.devices.filter((device) => device.enclavis);
+/** This computer is linked to Enclavis: an Enclavis web link that is not stale. */
+export const linkedToEnclavis = (status: PhoneStatus): boolean => webLinks(status).some((device) => !device.stale);
+export const LINK_SAY = "Opens Enclavis in your browser and links this computer.";
 
 /** A one time pairing link. The press that asks for it is the owner's yes: it sets the relay if none is set and turns the phone remote on. A Link Enclavis press marks it as the Enclavis web link. */
 const newPairing = async (holds: Holds, enclavis = false) => {
@@ -29,12 +34,16 @@ const newPairing = async (holds: Holds, enclavis = false) => {
 };
 
 /** The phone remote and the devices still paired with it, read once each time a page opens, and again after a change. */
-export function usePhones(): [PhoneStatus | undefined, () => void] {
+/* The last answer, so a page drawn again starts from it instead of from nothing. */
+let lastPhones: PhoneStatus | undefined;
+/** The paired devices, a reread, and whether Connect failed to say. */
+export function usePhones(): [PhoneStatus | undefined, () => void, boolean] {
   const holds = useHolds();
-  const [status, setStatus] = useState<PhoneStatus>();
-  const reread = () => { if (holds && !onLan()) void holds.phones().then((read) => setStatus({ ...read, devices: read.devices.filter((device) => !device.removedAt) }), () => undefined); };
+  const [status, setStatus] = useState(lastPhones);
+  const [failed, setFailed] = useState(false);
+  const reread = () => { if (holds && !onLan()) void holds.phones().then((read) => { lastPhones = { ...read, devices: read.devices.filter((device) => !device.removedAt) }; setStatus(lastPhones); setFailed(false); }, () => setFailed(true)); };
   useEffect(reread, [holds !== null]);
-  return [status, reread];
+  return [status, reread, failed];
 }
 
 /** The pairing link as a QR code, drawn here with no network call. Dark on a light tile in both themes, as a camera reads it. */
@@ -188,7 +197,7 @@ function TeamRow({ team, seen, ask, allow }: { team: NonNullable<PhoneStatus["te
 export function PhoneEntry() {
   const [status, reread] = usePhones();
   const [open, setOpen] = useState(false);
-  if (status === undefined || status.devices.some((device) => device.kind === "phone" && device.name !== WEB) && !open) return null;
+  if (status === undefined || status.devices.some((device) => device.kind === "phone" && !device.enclavis) && !open) return null;
   return (
     <>
       <p className="banner quiet">{ICONS.phone}<span>Use Connect from your phone</span>
@@ -203,7 +212,7 @@ export function PhoneEntry() {
  * Link Enclavis: one press makes a one time pairing link and opens the Enclavis web with it in the
  * person's browser. The web then shows six digits, and the sheet here takes them.
  */
-function useLinkEnclavis(reread: () => void): { press: () => void; working: boolean; refused?: string; sheet: ReactNode } {
+export function useLinkEnclavis(reread: () => void): { press: () => void; working: boolean; refused?: string; sheet: ReactNode } {
   const holds = useHolds();
   const [waiting, setWaiting] = useState(false);
   const [refused, setRefused] = useState<string>();
@@ -224,7 +233,7 @@ function useLinkEnclavis(reread: () => void): { press: () => void; working: bool
 }
 
 /** When the Enclavis web link last reached this computer: now while it holds its link, else when its link last ended or it paired. */
-const lastReached = (device: PhoneStatus["devices"][number]): number => Math.max(Date.parse(device.pairedAt), Date.parse(device.linkedAt ?? device.pairedAt));
+export const lastReached = (device: PhoneStatus["devices"][number]): number => Math.max(Date.parse(device.pairedAt), Date.parse(device.linkedAt ?? device.pairedAt));
 
 /**
  * One quiet line on Home and the first run until the Enclavis web is linked, and again once Connect counts
@@ -233,8 +242,8 @@ const lastReached = (device: PhoneStatus["devices"][number]): number => Math.max
 export function EnclavisEntry({ group = false }: { group?: boolean }) {
   const [status, reread] = usePhones();
   const linking = useLinkEnclavis(reread);
-  const web = status?.devices.filter((device) => device.name === WEB) ?? [];
-  if (status === undefined || web.some((device) => !device.stale) && !linking.sheet) return null;
+  if (status === undefined || linkedToEnclavis(status) && !linking.sheet) return null;
+  const web = webLinks(status);
   const say = web.length ? `Enclavis has not reached this computer since ${dayName(Math.max(...web.map(lastReached)))}. Link again to reconnect.` : LINK_SAY;
   const line = (
     <p className="banner quiet">{ICONS.enclavis}<span>{linking.refused ?? say}</span>

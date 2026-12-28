@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { openBrowser } from "../lib/browser.mjs";
+import { fullConnect, openBrowser } from "../lib/browser.mjs";
 import { fail, harnesses } from "../lib/scratch.mjs";
 
 export const title = "Discover installed harnesses and resume setup without a model";
@@ -63,6 +63,7 @@ const openGuide = async (ctx, browser, origin) => {
   if (link.code || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !link.out.startsWith(`${origin}/#ticket=`) || !/^http:\/\/127\.0\.0\.1:\d+\/#ticket=[\w-]{43}$/.test(link.out.trim())) fail("No scratch window link.");
   await browser.go(link.out.trim());
   if (await browser.evaluate('location.origin') !== origin) fail('Wrong discovery origin.');
+  await fullConnect(browser);
   await browser.see("Set up Enclavis Connect");
 };
 

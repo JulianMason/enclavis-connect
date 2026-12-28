@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync
 import { networkInterfaces, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { openBrowser } from "../lib/browser.mjs";
+import { fullConnect, openBrowser } from "../lib/browser.mjs";
 import { fail, repo } from "../lib/scratch.mjs";
 
 export const title = "Recover authenticated Browser setup and verify removal across restarts";
@@ -42,7 +42,7 @@ export const waitFor = async (read, why, timeout = 20_000) => {
 };
 
 export const signedIn = async (browser, desktop = false) => {
-  const text = await browser.see(/Skip for now|Harnesses/);
+  const text = await fullConnect(browser);
   if (text.includes("Skip for now")) await browser.click("Skip for now");
   await browser.see(desktop ? "Permissions" : "This tab can add and attach");
   if (!await browser.evaluate(`location.hash === '' && !!sessionStorage.getItem('enclavis-connect-surface')`)) fail("The one-use link was not consumed.");

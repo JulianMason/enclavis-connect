@@ -58,7 +58,7 @@ const refusedText = JSON.stringify({ error: { message: "This needs the Connect w
 // As the phone door answers (phone-door.ts), so a device can tell the remote is off from a runner that does not answer.
 const remoteOffText = JSON.stringify({ error: { code: "phone_remote_off", message: "The phone remote is off on this Mac." }, message: "The phone remote is off on this Mac." });
 
-export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly (PairedDevice & { readonly stale: boolean })[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined; readonly team?: TeamStateV1 }
+export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly (PairedDevice & { readonly stale: boolean; readonly enclavis: boolean })[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined; readonly team?: TeamStateV1 }
 
 export interface MacLink {
   status(): MacLinkStatus;
@@ -718,7 +718,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   void startListening().catch(() => undefined);
 
   return {
-    status: () => ({ relayUrl: identity()?.relay_url ?? undefined, listening: listener?.listening ?? false, pairingUntil: pairing === undefined || pairing.until < Date.now() ? undefined : new Date(pairing.until).toISOString(), devices: listPairedDevices(database).map(seen).map((device) => ({ ...device, stale: linkIsStale(device) })), phone: options.phone?.on() ?? false, phoneAwake: options.phone?.awake() ?? false, phonePending: waiting === undefined ? undefined : { name: waiting.name, until: new Date(waiting.until).toISOString() }, team: options.members?.status() }),
+    status: () => { const web = new Set(enclavisWebLinks(database).map((device) => device.deviceId)); return { relayUrl: identity()?.relay_url ?? undefined, listening: listener?.listening ?? false, pairingUntil: pairing === undefined || pairing.until < Date.now() ? undefined : new Date(pairing.until).toISOString(), devices: listPairedDevices(database).map(seen).map((device) => ({ ...device, stale: linkIsStale(device), enclavis: web.has(device.deviceId) })), phone: options.phone?.on() ?? false, phoneAwake: options.phone?.awake() ?? false, phonePending: waiting === undefined ? undefined : { name: waiting.name, until: new Date(waiting.until).toISOString() }, team: options.members?.status() }; },
     setRelay: async (url) => {
       if (url !== undefined && !/^wss:\/\/[^\s]{1,2040}$/.test(url)) throw new Error("The relay address must start with wss://.");
       await root();

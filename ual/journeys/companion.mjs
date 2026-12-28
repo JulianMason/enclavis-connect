@@ -166,6 +166,8 @@ const typeCode = async (browser, code) => {
   await browser.click("Confirm");
 };
 const pairedText = "Your phone now shows your sessions";
+/* The window's first screen: the link offer, or the companion once a web is linked. */
+const firstScreen = /Use Connect on its own|Show full Connect/;
 /** Closes a browser of the step's own and waits for all its processes, so none outlives the run. */
 const closeBrowser = async (browser, profile) => {
   await browser.root.send("Browser.close");
@@ -566,7 +568,7 @@ export const steps = [
   },
   {
     user: "Asked before the window loads. The app starts with no arguments. A browser holds the app's window: first opened on a fresh profile with nothing asked. Then the app asks for the code in the window, and the window loads while the ask arrives, before its page can draw a sheet. The person types the six digits and Confirm, then Done.",
-    see: "With nothing asked the window shows the first run, Skip for now (control). With the ask, the window shows Your browser waits to link straight away, with no first run, and the code links the web client. After Done the first run is back. Before the fix the ask was lost and the web client waited until its code ran out.",
+    see: "With nothing asked the window shows its first screen: Use Connect on its own, or Show full Connect once a web is linked (control). With the ask, the window shows Your browser waits to link straight away, with no first screen, and the code links the web client. After Done the first screen is back. Before the fix the ask was lost and the web client waited until its code ran out.",
     run: async (ctx, state) => {
       launch(ctx, state, []);
       await seated(ctx, "Early ask");
@@ -574,7 +576,7 @@ export const steps = [
       const browser = await openBrowser(ctx, { profile, log: join(ctx.dir, "early-browser.log") });
       const first = await ctx.check("early-link-1", "enclavis-connect link", "This link opens Connect once");
       await browser.go(first.out.trim().split("\n").at(-1));
-      const plain = await browser.see("Skip for now", { name: "early-no-first-run" });
+      const plain = await browser.see(firstScreen, { name: "early-no-first-run" });
       const code = await askInWindow(ctx, state, "Early one");
       const second = await ctx.check("early-link-2", "enclavis-connect link", "This link opens Connect once");
       // The ask reaches each page as it starts to load, before the app has drawn anything: the app asks again
@@ -588,9 +590,9 @@ export const steps = [
       await browser.see(pairedText, { name: "early-not-paired" });
       const paired = await state.browser.evaluate("settled(15000)");
       await browser.click("Done");
-      const after = await browser.see("Skip for now", { name: "early-no-first-run-after" });
+      const after = await browser.see(firstScreen, { name: "early-no-first-run-after" });
       const seen = ctx.save("early.txt", `--- with nothing asked\n${plain}\n\n--- the ask\n${asked}\n\n--- web: ${paired}\n\n--- after Done\n${after}\n`);
-      if (/Skip for now|Looking at/.test(asked)) fail("The window showed the first run with the code ask.", seen, shot);
+      if (/Skip for now|Use Connect on its own|Show full Connect|Looking at/.test(asked)) fail("The window showed the first run with the code ask.", seen, shot);
       if (paired !== "paired") fail("The code typed in the window did not link the web client.", seen);
       await closeBrowser(browser, profile);
       return [first.path, second.path, seen, shot];

@@ -15,6 +15,7 @@ import { useHolds } from "./Holds";
 import { useOnce } from "../ui/use-once";
 import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
+import { ClaudeSignIn } from "./ClaudeSignIn";
 import { HarnessQuestion } from "./HarnessQuestion";
 import { ApprovalCard } from "./ApprovalCard";
 import type { KeychainSaid } from "./keychain";
@@ -249,7 +250,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     if (reason === "credential_rejected" && fixed !== undefined) pasteKey();
     if (outcome.url !== undefined) await opened(outcome.url);
   };
-  const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
+  /* A Claude plan signs in only through Claude Code's own sign in, never through Connect. */
+  const viaClaudeCode = intent.kind === "add_model" && intent.signIn?.profile === "claude_subscription" && way === "plan";
+  const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" && !viaClaudeCode ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
   /* A tool source over http may sign in machine to machine with a client ID and secret instead of a key. */
   const signsIn = intent.kind === "add_tool_source" && ["mcp", "openapi", "graphql"].includes(protocol);
   /* A Google Discovery source sends only a sign in, never an API key, so it asks for none. */
@@ -512,7 +515,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     return picked && [picked.names, picked.always ?? []].some(list => list.length > 500 || list.some(name => !name.length || name.length > 256));
   });
   const emptyAccess = intent.kind === "access_change" && (tooManyRules || invalidScope || intent.access.targets.some(noReads));
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && !working && valid && !missingKey && !emptyAccess && !blocked && !spent) once(primary); };
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!viaClaudeCode && !busy && !going && !working && valid && !missingKey && !emptyAccess && !blocked && !spent) once(primary); };
   const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
@@ -581,8 +584,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       </section> : <form className="scroll" onSubmit={submit}>
         {keychainSay ? <WarnNote role="status" fix={keychainSay.open && transport.openApp ? fixButton(keychainSay.open, () => transport.openApp?.("Keychain Access")) : undefined}><strong>{keychainSay.what}</strong> {keychainSay.todo}</WarnNote> : null}
         {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
-          {intent.signIn || intent.serviceAccount ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{(intent.signIn ? [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const : [["key", "API key"], ["account", "Service account key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
-          {way === "account" ? <ServiceAccountFields draft={keyFile} onDraft={setKeyFile} /> : signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on ${THIS_MAC}.`) : <>
+          {intent.signIn || intent.serviceAccount ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{(intent.signIn ? [["plan", intent.signIn.profile === "claude_subscription" ? "Sign in with Claude" : `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const : [["key", "API key"], ["account", "Service account key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
+          {way === "account" ? <ServiceAccountFields draft={keyFile} onDraft={setKeyFile} /> : viaClaudeCode ? <ClaudeSignIn transport={transport} refresh={refresh} onDone={leave} /> : signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on ${THIS_MAC}.`) : <>
             {keyFirst}
             {unfolded ? <>
               <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
@@ -590,7 +593,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             </> : null}
           </>}
           {signIn || way === "account" ? moreRow : null}
-          {(signIn || way === "account" ? more : unfolded) ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
+          {!viaClaudeCode && (signIn || way === "account" ? more : unfolded) ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
         </> : intent.kind === "add_tool_source" ? <>
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
             {own ? <OwnClientStep own={own} onOwn={setOwn} open={(address) => void opened(address)} source={source} /> : keyFirst}
@@ -657,11 +660,11 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
               ["rollback_original_generation", "Put it back as it was before the change"],
             ]) : null}
           </>}
-        {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
+        {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined && !viaClaudeCode) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
           {unfolded && account ? select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", THIS_MAC_UP], ["enclavis", "Your Enclavis account"]]) : null}
           {listed || own ? null : credentialBox}
         </> : null}
-        <div className="note-acts">
+        {viaClaudeCode ? null : <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
           {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid || missingKey || emptyAccess}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused || retry ? "Try again" : actLabel(intent, signIn && intent.kind === "add_model" ? intent.signIn?.profile : undefined))}</button>}
           {/* Always allow on a harness's own ask covers that kind of call for that harness, and says so. */}
@@ -678,7 +681,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           {intent.kind === "resume_approval" && intent.card?.outside !== true ? <button className="pill" type="button" onClick={() => { const access = intent.card?.access; leave(); if (access) openScope(access.agentId, access.connection, intent.card?.harness); else openTrust(); }}>Edit permissions</button> : null}
           {/* An approval has three answers. Closing it is not one, so the way out shows only once Connect says why an answer did not land. */}
           {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
-        </div>
+        </div>}
       </form>}
       </>}
     </div>

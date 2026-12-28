@@ -158,12 +158,21 @@ const connect = async (url, name, hear = () => {}) => {
   return { send, on: (method, handler) => { listeners.set(method, handler); }, close: () => socket.close() };
 };
 
+/** A Connect not linked to Enclavis first offers the link, and a linked one shows the companion. A journey that tests neither uses full Connect. */
+export const fullConnect = async (browser) => {
+  const shown = await browser.see(/Harnesses|Skip for now|Use Connect on its own|Show full Connect/, { name: "window-not-open" });
+  const way = ["Use Connect on its own", "Show full Connect"].find((words) => shown.includes(words));
+  if (way === undefined) return shown;
+  await browser.click(way);
+  return await browser.see(/Harnesses|Skip for now/, { name: "window-not-open" });
+};
+
 /** Opens the Connect window the way a headless owner does: enclavis-connect link, then the link. */
 export const openWindow = async (ctx, state, { welcome = false } = {}) => {
   const link = await ctx.check("window-link", "enclavis-connect link", "This link opens Connect once");
   state.browser ??= await openBrowser(ctx);
   await state.browser.go(link.out.trim().split("\n").at(-1));
-  const shown = await state.browser.see(/Harnesses|Skip for now/, { name: "window-not-open" });
+  const shown = await fullConnect(state.browser);
   // A new browser profile with nothing waiting is greeted once with the setup guide. A Connect
   // with no model shows only the guide; a journey that does not test the guide skips it.
   if (welcome) { await state.browser.see("Skip for now", { name: "no-welcome" }); await state.browser.click("Skip for now"); }

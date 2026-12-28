@@ -50,6 +50,7 @@ import { startBrowserServer, type BrowserServer } from "../control/browser-serve
 import { askForRoom } from "../control/browser-access.js";
 import { holdCredentials } from "../credentials/held-credentials.js";
 import { borrowHarnessSignIns, withHarnessSignIns } from "../credentials/harness-sign-ins.js";
+import { stopClaudeSignIn, withHarnessModels } from "../agents/claude-sign-in.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
 import { createFileCredentialStore } from "../credentials/file-credential-store.js";
 import { inspectCredentialStore, watchCredentialStore } from "../credentials/store-status.js";
@@ -242,7 +243,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       const deployment = normalizeEnclavisDeployment(process.env.ENCLAVIS_CONNECT_DEPLOYMENT?.trim() || DEFAULT_ENCLAVIS_DEPLOYMENT);
       hosted = { deployment, signInOrigin: enclavisSignInOrigin(deployment, process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN) };
     } catch {}
-    const localConnections = withHarnessSignIns(createLocalConnections({
+    lifetime.own("Claude Code sign in", stopClaudeSignIn);
+    const localConnections = withHarnessModels(withHarnessSignIns(createLocalConnections({
       database: database.database,
       credentials,
       executableIntegrations,
@@ -260,7 +262,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       artifacts,
       verifyDatabaseIdentity: () => database.verifyIdentity(),
       sourceRefresh: { clock, everyMs: 5 * 60 * 1000 },
-    }), credentials);
+    }), credentials));
     const grants = createGrantRegister(undefined, undefined, () => trustAmount(database.database, "pass_lifetime") ?? TRUST.pass_lifetime.value, projectRunCleanup(database.database));
     const stopping = new AbortController();
     let authorityCatalogue: Catalogue | undefined;

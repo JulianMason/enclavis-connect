@@ -379,6 +379,8 @@ export interface AppliedToolkitResultV1 { readonly schema: "ToolkitResultV1"; re
 export interface RejectedToolkitResultV1 { readonly schema: "ToolkitResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "invalid_confirmation" | "owner_denied" | "plan_expired" | "generation_conflict" | "attached" | "apply_failed"; }
 export type ToolkitResultV1 = AppliedToolkitResultV1 | RejectedToolkitResultV1;
 
+/** A harness signed in on its own, with the models it offers. The sign in stays with the harness, so only that harness's agents use these models. */
+export interface HarnessModelsV1 { readonly agentId: string; readonly harness: string; readonly provider: string; readonly models: readonly string[] }
 export interface EmptyConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
   readonly authorityId: AuthorityIdV1;
@@ -388,6 +390,7 @@ export interface EmptyConnectionSnapshotV1 {
   readonly generation: 0;
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
   readonly harnessSignIns?: readonly HarnessSignInV1[];
+  readonly harnessModels?: readonly HarnessModelsV1[];
 }
 export interface AvailableConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -398,6 +401,7 @@ export interface AvailableConnectionSnapshotV1 {
   readonly generation: number;
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
   readonly harnessSignIns?: readonly HarnessSignInV1[];
+  readonly harnessModels?: readonly HarnessModelsV1[];
 }
 export interface DegradedConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -409,6 +413,7 @@ export interface DegradedConnectionSnapshotV1 {
   readonly degradation: "source_unavailable" | "verification_required" | "stale_projection";
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
   readonly harnessSignIns?: readonly HarnessSignInV1[];
+  readonly harnessModels?: readonly HarnessModelsV1[];
 }
 export type ConnectionSnapshotV1 = EmptyConnectionSnapshotV1 | AvailableConnectionSnapshotV1 | DegradedConnectionSnapshotV1;
 
