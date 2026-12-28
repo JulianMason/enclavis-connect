@@ -57,7 +57,7 @@ export const phoneAsksChange = (raw: string): boolean => allowedBy(CHANGES, raw)
  */
 const LINK_LOCAL_FAMILIES = /^(devices|sets|team|enclavis|presentation)\./;
 const LINK_OPEN_IN_FAMILIES = new Set(["devices.read", "enclavis.room_wake"]);
-const LINK_LOCAL = new Set(["product.network", "product.api", "product.lan", "product.command_line", "product.lifecycle", "workbench.open", "agents.start_in_terminal", "browser.open_store", "mcp_apps.open", "browser_access.change"]);
+const LINK_LOCAL = new Set(["product.network", "product.api", "product.lan", "product.command_line", "product.lifecycle", "workbench.open", "agents.start_in_terminal", "browser.open_store", "mcp_apps.open", "browser_access.change", "agents.claude_sign_in"]);
 export const linkSeatAllows = (raw: string): boolean => {
   let sent: { actionId?: unknown; input?: { op?: unknown } | null };
   try { sent = JSON.parse(raw) as typeof sent; } catch { return false; }
