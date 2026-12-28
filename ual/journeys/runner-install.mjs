@@ -224,7 +224,7 @@ export const steps = [
   },
   {
     user: "Set up this computer with the right pin. The runner's home already pins 0.1.0-standin with a t3 from an older install elsewhere. Connect restarts, the window asks devices.runner, presses devices.runner_repair, and asks devices.runner until it says ready. Connect is not restarted after the press.",
-    see: "missing before. The press downloads once, checks the sha256, unpacks into <data>/runner/0.1.0-standin/enclavis-runner and links ~/.local/bin/enclavis to its bin/enclavis. The old t3 does not name that folder, so Connect runs service uninstall, renames versions/0.1.0-standin aside with the old t3 kept, then runs service install --base-dir <home>/.enclavis. The new t3 names Connect's folder. Then ready with the same Connect process, and the runner answers its description.",
+    see: "missing before. The press downloads once, checks the sha256, unpacks into <data>/runner/0.1.0-standin/enclavis-runner and links ~/.local/bin/enclavis to its bin/enclavis. The old t3 does not name that folder, so Connect runs service uninstall, renames versions/0.1.0-standin aside with the old t3 kept, then runs service install --allow-downgrade --base-dir <home>/.enclavis, as Connect put it. The new t3 names Connect's folder. Then ready with the same Connect process, and the runner answers its description.",
     run: async (ctx, state) => {
       await restart(ctx, state);
       const facts = writePin(state, state.good);
@@ -250,7 +250,7 @@ export const steps = [
       if (before.body.state !== "missing" || pressed.status !== 200 || after === undefined) fail("The press did not take the runner from missing to ready.", evidence);
       if (state.requests.length !== asked + 1 || linkFacts(state.link) !== `link to ${target}`) fail("The press did not download once and link ~/.local/bin/enclavis to Connect's runner.", evidence);
       const home = join(ctx.home, ".enclavis");
-      if (read(state.argv) !== `service uninstall --base-dir ${home}\nservice install --base-dir ${home}\n`) fail("The runner did not get service uninstall, then one service install, with the default home.", evidence);
+      if (read(state.argv) !== `service uninstall --base-dir ${home}\nservice install --allow-downgrade --base-dir ${home}\n`) fail("The runner did not get service uninstall, then one service install, with the default home.", evidence);
       if (!newT3.includes(join(ctx.data, "runner", state.good.version, "enclavis-runner", "dist")) || keptT3 !== oldT3) fail("The new t3 does not name Connect's folder, or the old one was not kept aside.", evidence);
       if (!described.includes("ual-standin-runner") || (read(daemonLog).match(/connectd ready/g) ?? []).length !== starts) fail("The runner does not answer, or Connect restarted.", evidence);
       return evidence;
@@ -258,7 +258,7 @@ export const steps = [
   },
   {
     user: "A Connect update moves the pin. The runner Connect put here, 0.1.0-standin, runs and answers, and the runner's home holds the member's data. The pin file now names 0.1.1-standin, as a new Connect build does, and Connect restarts. Nobody presses anything: the window sends no repair.",
-    see: "With no press, Connect downloads once, links ~/.local/bin/enclavis to <data>/runner/0.1.1-standin and runs service install from it, with no uninstall. The service file names versions/0.1.1-standin/t3, that t3 names the new folder, and serve answers 0.1.1-standin. The 0.1.0-standin folder, its t3 and the member's data stay.",
+    see: "With no press, Connect downloads once, links ~/.local/bin/enclavis to <data>/runner/0.1.1-standin and runs service install --allow-downgrade from it, with no uninstall. The service file names versions/0.1.1-standin/t3, that t3 names the new folder, and serve answers 0.1.1-standin. The 0.1.0-standin folder, its t3 and the member's data stay.",
     run: async (ctx, state) => {
       const home = join(ctx.home, ".enclavis");
       const versions = join(home, "runtime", "versions");
@@ -286,7 +286,7 @@ export const steps = [
       if (moved === undefined || after.body.state !== "ready") fail("With no press, the link and serve did not move to the new pin.", evidence);
       if (state.requests.length !== asked + 1) fail("Connect did not download the new runner exactly once.", evidence);
       if (now.service !== join(versions, to, "t3") || !newT3.includes(join(ctx.data, "runner", to, "enclavis-runner", "dist"))) fail("The service does not run the new version's t3 from Connect's new folder.", evidence);
-      if (serviceLines(state, argvFrom) !== `service install --base-dir ${home}`) fail("The runner did not get one service install and no other service command.", evidence);
+      if (serviceLines(state, argvFrom) !== `service install --allow-downgrade --base-dir ${home}`) fail("The runner did not get one service install and no other service command.", evidence);
       if (!oldT3.includes(join(ctx.data, "runner", from)) || !existsSync(join(ctx.data, "runner", from, "enclavis-runner", "bin", "enclavis")) || read(data) !== "the member's threads\n") fail("The old version folder, its t3 or the member's data did not stay.", evidence);
       return evidence;
     },

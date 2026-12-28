@@ -387,7 +387,8 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
         const put = puts ? await installRunner(log) : undefined;
         const place = await findRunner();
         if (place !== undefined && put !== undefined) await setAsideOther(place.baseDir, put, () => runner(place, ["service", "uninstall"]), log).catch(() => log({ event: "runner_setup", outcome: "set_aside_failed" }));
-        const started = place !== undefined && await runner(place, ["service", "install"]) !== undefined;
+        // The pin is the authority over a runner Connect put, so a pin moved back replaces the newer service.
+        const started = place !== undefined && await runner(place, ["service", "install", ...(put !== undefined ? ["--allow-downgrade"] : [])]) !== undefined;
         if (place !== undefined) log({ event: "runner_install", outcome: started ? "ok" : "failed" });
         // The service starts the runner just after its install returns, so the setup ends when the runner answers.
         for (let wait = 0; started && wait < 60 && await state() !== "ready"; wait += 1) await sleep(250);

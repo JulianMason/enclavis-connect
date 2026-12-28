@@ -7,7 +7,8 @@
 // setuid, runs outside it). A Node import put in through NODE_OPTIONS sends each launchctl the runner asks for
 // to a stand in that starts the service's program itself, on a free loopback port, in the scratch HOME.
 // The service pin runs <runner>/bin/enclavis, so serve has its updates folder and service status reads current.
-// A restart of Connect keeps <runner>.updates. A bootout, timed, ends node and OpenCode within launchd's 90 s. Run it as:
+// A restart of Connect keeps <runner>.updates. The pin then moves back to an older runner (a rollback release) and up
+// again, each at Connect's start with no press. A bootout, timed, ends node and OpenCode within launchd's 90 s. Run it as:
 //   node --input-type=module -e 'process.stdout.write((await import("./ual/journeys/runner-pin-wrapper.mjs")).sandbox)' > <scratch>/runner-pin.sb
 //   sandbox-exec -D HOME="$HOME" -f <scratch>/runner-pin.sb pnpm ual runner-pin-wrapper --dir <short folder>
 import { execFileSync, spawnSync } from "node:child_process";
@@ -131,6 +132,9 @@ if (verb === "bootstrap") {
 process.exit(1);
 `;
 
+// An older runner the pin moves back to, from its own url: any release older than the shipped pin.
+const older = { version: "0.1.30", url: "https://app.enclavis.io/downloads/enclavis-runner-darwin-arm64-0.1.30-8bcc52dea0.tar.gz", sha256: "de08845827479be9a5cf54c29e33fe7d6e3a4e4cb7bfbcf4f76e9f860c61d677" };
+
 const win = async (ctx, state, name, actionId, operation) => {
   const answer = await asWindow(ctx, state.seat, actionId, operation, {});
   let body; try { body = JSON.parse(answer.text); } catch { body = answer.text; }
@@ -203,6 +207,35 @@ export const beforeStart = async (ctx, state) => {
     await until(() => left.every((pid) => { try { process.kill(pid, 0); return false; } catch { return true; } }), 10_000);
   });
 };
+
+/** The pin file moves to another runner and Connect restarts: Connect moves its own runner with no press. */
+const move = (way, target) => ({
+  user: `The pin moves ${way}, as a Connect update does, and Connect restarts. Nobody presses anything.`,
+  see: "Connect links the moved pin's folder, runs its service install, logs runner_install ok, and the runner is ready from a new serve. service status reads installed at the moved pin's version, its pin t3 runs that folder's bin/enclavis, and VERSION holds the version.",
+  run: async (ctx, state) => {
+    const to = target(state), from = runtime(state).pid, logFrom = read(join(ctx.dir, "daemon.log")).length;
+    const app = join(ctx.data, "runner", to.version, "enclavis-runner");
+    writeFileSync(state.pinFile, J({ url: to === state.pin ? state.served ?? to.url : to.url, sha256: to.sha256, version: to.version }));
+    state.seat?.release?.();
+    await ctx.stopConnect({ graceful: true });
+    await ctx.start();
+    await seat(ctx, state);
+    const installed = await until(() => setupLines(ctx, logFrom).find((line) => line.includes('"runner_install"')), 480_000);
+    const now = installed?.includes('"ok"') ? await ready(ctx, state, `move-${way}`, 60_000) : undefined;
+    const status = spawnSync(join(app, "bin", "enclavis"), ["service", "status", "--base-dir", state.base], { encoding: "utf8", env: ctx.env, timeout: 60_000 });
+    const pinPath = join(state.base, "runtime", "versions", to.version, "t3");
+    // On a failed install the runner's own words say why: Connect never reads its output.
+    const why = installed?.includes('"ok"') ? undefined : spawnSync(join(app, "bin", "enclavis"), ["service", "install", "--base-dir", state.base], { encoding: "utf8", env: ctx.env, timeout: 180_000 });
+    const saved = ctx.save(`move-${way}.txt`, `pin: ${J(to)}\nserve before: ${from}, after: ${runtime(state).pid}\nConnect log lines:\n${setupLines(ctx, logFrom).join("\n") || "(none)"}\n--- service status (exit ${status.status})\n${status.stdout}${status.stderr}\n--- pin ${pinPath}\n${read(pinPath)}--- VERSION: ${J(read(join(app, "VERSION")))}\n${why ? `--- plain service install from the moved pin (exit ${why.status})\n${why.stdout}${why.stderr}\n` : ""}--- launchctl stand in\n${read(state.launchdLog)}`);
+    const evidence = [saved, ...(now ? [now.path] : [])];
+    if (to.version === state.pin.version && way === "back") fail("The older runner is the shipped pin: name an older release.", saved);
+    if (!installed?.includes('"ok"')) fail(`Connect did not install the runner the pin moved ${way} to.`, evidence);
+    if (!now || runtime(state).pid === from) fail("The runner is not ready from a new serve.", evidence);
+    if (status.status !== 0 || !status.stdout.includes(`Status: installed · t3@${to.version}`)) fail("service status does not read installed at the moved pin's version.", evidence);
+    if (!read(pinPath).includes(`${realpathSync(app)}/bin/enclavis`) || read(join(app, "VERSION")) !== `${to.version}\n`) fail("The pin t3 does not run the moved folder's bin/enclavis, or VERSION is wrong.", evidence);
+    return evidence;
+  },
+});
 
 export const steps = [
   {
@@ -308,6 +341,8 @@ console.log(JSON.stringify([said(spawnSync("launchctl", ["print-disabled", "gui/
       return saved;
     },
   },
+  move("back", () => older),
+  move("up", (state) => state.pin),
   {
     user: "Boot out the runner's service as launchd does on a stop (the stand in: SIGTERM, up to 90 s, then SIGKILL of the group), and time it.",
     see: "The runner's node and its OpenCode end inside 90 s with no SIGKILL needed, and no runner or OpenCode process is left in the scratch HOME.",
