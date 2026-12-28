@@ -418,8 +418,8 @@ export interface DegradedConnectionSnapshotV1 {
   readonly harnessModels?: readonly HarnessModelsV1[];
   readonly computer?: ConnectionComputerV1;
 }
-/** The computer this Connect runs on, by the name its owner gave it. */
-export interface ConnectionComputerV1 { readonly name: string }
+/** The computer this Connect runs on, by the name its owner gave it, and its runner: installing while Connect sets it up. */
+export interface ConnectionComputerV1 { readonly name: string; readonly runner?: "ready" | "not_ready" | "missing" | "installing" }
 export type ConnectionSnapshotV1 = EmptyConnectionSnapshotV1 | AvailableConnectionSnapshotV1 | DegradedConnectionSnapshotV1;
 
 export interface PendingConnectionAuthorizationV1 { readonly schema: "PendingConnectionAuthorizationV1"; readonly connectionId: string; readonly provider: string; readonly label: string; readonly planId: string; readonly planDigest: string; readonly state: "authorization_pending" | "authorized"; }

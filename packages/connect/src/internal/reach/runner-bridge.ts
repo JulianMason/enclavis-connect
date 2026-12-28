@@ -94,9 +94,23 @@ export interface RunnerBridge {
    * Connect's own runner at a version other than the pin moves to the pin the same way, ready or not.
    */
   installOnce(): Promise<{ readonly state: RunnerState; readonly note?: string }>;
+  /** As state, but installing while installOnce runs, so a wait can say the runner is being set up. */
+  shown(): Promise<RunnerShown>;
 }
 
 export type RunnerState = "ready" | "not_ready" | "missing";
+export type RunnerShown = RunnerState | "installing";
+
+/** A Connect linked to Enclavis sets up a missing runner with no press. It never throws: a failed try is logged and a repair press stays. */
+export const setUpMissingRunner = async (runner: Pick<RunnerBridge, "state" | "installOnce">): Promise<void> => {
+  try {
+    if (await runner.state() !== "missing") return;
+    const done = await runner.installOnce();
+    console.error(JSON.stringify({ event: "runner_setup", outcome: "linked_auto", state: done.state, ...(done.note === undefined ? {} : { note: done.note }) }));
+  } catch (error) {
+    console.error(JSON.stringify({ event: "runner_setup", outcome: "linked_auto_failed", message: error instanceof Error ? error.message : String(error) }));
+  }
+};
 
 /**
  * The home an installed enclavis command runs in. The runner's install writes the command as a
@@ -357,6 +371,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
     end: () => void end(),
     activity: () => ({ open: sockets.size }),
     state,
+    shown: async () => trying !== undefined ? "installing" : await state(),
     installOnce: async () => {
       const now = await state();
       // Only a Connect that finds the runner where it is installed puts one there, or moves its own to a new pin.

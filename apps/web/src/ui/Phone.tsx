@@ -92,18 +92,20 @@ export function PairPhone({ onClose, onPaired, waiting = false }: { onClose: () 
   };
   const close = () => { if (holds && (pairing || waiting) && !paired) void holds.changePhone({ op: "cancel" }).catch(() => undefined); onClose(); };
   const expired = pairing !== undefined && pairing.until <= now;
+  /* A waiting browser is the Enclavis web linking this computer, not a phone. */
+  const title = waiting ? `Link ${THIS_MAC} to Enclavis` : "Pair your phone";
   return (
-    <Sheet label="Pair your phone" onClose={close}>
+    <Sheet label={title} onClose={close}>
       <div className="panel phone-pair">
-        <div className="body-top"><h3>{paired ? "Paired" : "Pair your phone"}</h3></div>
+        <div className="body-top"><h3>{paired ? waiting ? "Linked" : "Paired" : title}</h3></div>
         {paired ? (
           <>
-            <p className="acct-say">Your phone now shows your sessions on {THIS_MAC} and can answer what waits for you.</p>
+            <p className="acct-say">{waiting ? `Enclavis is linked to ${THIS_MAC}. Chats from Enclavis can now run here.` : `Your phone now shows your sessions on ${THIS_MAC} and can answer what waits for you.`}</p>
             <div className="note-acts"><button type="button" className="cta" data-first onClick={onClose}>Done</button></div>
           </>
         ) : (
           <form onSubmit={(event) => { event.preventDefault(); once(confirm); }}>
-            {waiting ? <p className="acct-say">Your browser waits to link to {THIS_MAC}. If you did not start this, close this sheet.</p> : <>
+            {waiting ? <p className="acct-say">Enclavis is open in your browser and shows six digits. Type them here to link {THIS_MAC}. If you did not start this, close this sheet.</p> : <>
               <p className="acct-say">Scan this code with your iPhone camera, then open the link in Safari.</p>
               <div className="phone-qr-seat">
                 {pairing ? <Qr text={pairing.link} /> : <span className="phone-qr phone-qr-wait" aria-label="Making the code" />}

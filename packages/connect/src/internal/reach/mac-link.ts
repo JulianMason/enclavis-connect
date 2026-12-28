@@ -22,7 +22,7 @@ import type { MemberKeys, TeamStateV1 } from "./member-keys.js";
 import type { PhoneDoor } from "./phone-door.js";
 import { coseP256 } from "./phone-presence.js";
 import { onWake } from "../wake-clock.js";
-import { runnerBytesRoute, type BytesRequest, type RunnerBridge } from "./runner-bridge.js";
+import { runnerBytesRoute, setUpMissingRunner, type BytesRequest, type RunnerBridge } from "./runner-bridge.js";
 import { recordPhoneAction, savePhonePasskey, type PhonePasskeyV1 } from "../persistence/phone-action-store.js";
 
 const oneTryEveryMs = 1_000;
@@ -701,7 +701,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         const { id, publicKey } = offered.passkey ?? {};
         const passkey = typeof id === "string" && /^[A-Za-z0-9_-]{1,1366}$/.test(id) && typeof publicKey === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(publicKey) && coseP256(Buffer.from(publicKey, "base64url")) !== undefined ? { credentialId: id, publicKey } : undefined;
         waiting = { name: name ?? plain(offered.name) ?? "Phone", key, enclavis, passkey, code: phoneMatchingCode(finished.handshakeHash), route: own.route, until, told, timer: setTimeout(dropWaiting, Math.max(0, until - Date.now())), wrong: 0 };
-        log({ event: "reach_phone_waiting" });
+        log({ event: enclavis ? "reach_link_waiting" : "reach_phone_waiting" });
         return;
       }
       const at = new Date().toISOString();
@@ -752,8 +752,8 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       // A refused pairing ends the waiting link, so the phone stops waiting for Connect.
       try { deviceId = addPairedDevice(database, held.name, held.key, at, undefined, "phone"); } catch (error) { held.told.end(); throw error; }
       if (held.passkey !== undefined) savePhonePasskey(database, deviceId, held.passkey, at);
-      // A Link Enclavis press links again: the stale web links paired before it are retired. A web that still reaches this Mac stays.
-      if (held.enclavis) { markEnclavisLink(database, deviceId, at); for (const old of enclavisWebLinks(database)) if (old.deviceId !== deviceId && linkIsStale(seen(old))) removeDevice(old.deviceId, "owner"); }
+      // A Link Enclavis press retires stale web links paired before it, and sets up a missing runner with no press: Enclavis runs chats here.
+      if (held.enclavis) { markEnclavisLink(database, deviceId, at); for (const old of enclavisWebLinks(database)) if (old.deviceId !== deviceId && linkIsStale(seen(old))) removeDevice(old.deviceId, "owner"); if (options.runner !== undefined) void setUpMissingRunner(options.runner); }
       held.told.send(Frame.Hello, 0, Buffer.from(JSON.stringify({ deviceId, route: held.route })));
       held.told.end();
       log({ event: "reach_device_paired" });

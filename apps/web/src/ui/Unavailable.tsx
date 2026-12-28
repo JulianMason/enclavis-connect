@@ -17,10 +17,11 @@ const WAIT_LIMIT_MS = 60_000;
 
 const ACT_WORDS: Record<Act, string> = { retry: "Try again", start: "Start the service", restart: "Restart the service", reset: "Reset data", log: "Open the log", relaunch: "Quit and reopen", quit: "Quit" };
 
+/* A normal step shows no code: a person quotes a code only for a real failure. */
 const WAITING: Readonly<Record<string, Said>> = {
-  starting: { what: "The Connect service is starting.", todo: "Wait. This window shows Connect when the service is ready.", code: "CONNECT_SVC_START", wait: true },
+  starting: { what: "The Connect service is starting.", todo: "Wait. This window shows Connect when the service is ready.", wait: true },
   crashed: { what: "The Connect service stopped because of an error.", todo: "Wait. The service starts again on its own in a few seconds.", code: "CONNECT_SVC_CRASH", wait: true },
-  answering: { what: "The Connect service answers.", todo: "Wait. This window loads Connect on its own.", code: "CONNECT_APP_LOAD", wait: true },
+  answering: { what: "The Connect service answers.", todo: "Wait. This window loads Connect on its own.", wait: true },
 };
 
 const LATE: Readonly<Record<string, Said>> = {

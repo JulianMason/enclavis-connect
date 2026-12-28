@@ -21,12 +21,12 @@ export const needs = [];
 const notAvailable = "The Enclavis runner is not available for this Mac yet.";
 const leftAlone = "An enclavis command of your own is in ~/.local/bin, so Connect left it alone.";
 const desktop = join(repo, "apps/desktop/src-tauri/target/debug/enclavis-connect-desktop");
-const read = (path) => existsSync(path) ? readFileSync(path, "utf8") : "";
+export const read = (path) => existsSync(path) ? readFileSync(path, "utf8") : "";
 const until = async (test, ms = 20_000) => { for (const deadline = Date.now() + ms; Date.now() < deadline; await pause(300)) { const found = await test(); if (found) return found; } return undefined; };
 const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 /** Every name under a folder, two levels down, or that there is none. */
-const tree = (folder) => !existsSync(folder) ? "(no folder)" : readdirSync(folder, { recursive: true }).filter((name) => name.split("/").length <= 2).sort().join("\n") || "(empty)";
-const linkFacts = (path) => { try { const facts = lstatSync(path); return facts.isSymbolicLink() ? `link to ${readlinkSync(path)}` : `file, mode ${(facts.mode & 0o777).toString(8)}`; } catch { return "nothing there"; } };
+export const tree = (folder) => !existsSync(folder) ? "(no folder)" : readdirSync(folder, { recursive: true }).filter((name) => name.split("/").length <= 2).sort().join("\n") || "(empty)";
+export const linkFacts = (path) => { try { const facts = lstatSync(path); return facts.isSymbolicLink() ? `link to ${readlinkSync(path)}` : `file, mode ${(facts.mode & 0o777).toString(8)}`; } catch { return "nothing there"; } };
 
 // The stand in runner's program: each call is a line in argv.log. Service install pins the version as the runner
 // does, in <home>/runtime/versions/<version>/t3, but keeps a t3 that is already there. As the runner's LaunchAgent
@@ -62,7 +62,7 @@ if (args[0] === "serve") {
 `;
 
 /** One stand in tarball: the runner's layout, with an inner link that stays inside, plus what the variant adds. */
-const tarball = (state, name, version, extra) => {
+export const tarball = (state, name, version, extra) => {
   const stage = join(state.stage, name);
   const top = join(stage, "enclavis-runner");
   for (const folder of ["bin", "dist", "node/bin", "node_modules/standin/bin", "node_modules/.bin"]) mkdirSync(join(top, folder), { recursive: true });

@@ -82,13 +82,13 @@ pub(crate) fn refresh() {
     let phone = read.as_ref().and_then(|read| read.get("phone")?.as_bool());
     let texts = [
         match linked.as_slice() { [] => "Not linked yet".to_string(), [name] => format!("Linked as {name}"), many => format!("Linked: {} devices", many.len()) },
-        match (read.is_some(), state) { (false, _) => "Connect is not answering", (_, Some("ready")) => "Computer ready", _ => said.as_deref().unwrap_or("Set up this computer") }.to_string(),
+        match (read.is_some(), state) { (false, _) => "Connect is not answering", (_, Some("ready")) => "Computer ready", (_, Some("installing")) => "Setting up the Enclavis runner", _ => said.as_deref().unwrap_or("Set up this computer") }.to_string(),
         if set_up { "Link to Enclavis" } else { "Enclavis not set up" }.to_string(),
         if phone == Some(false) { "Resume phone remote" } else { "Pause phone remote" }.to_string(),
         "Open Enclavis".to_string(),
     ];
     for (row, text) in [&rows.linked, &rows.computer, &rows.link, &rows.phone, &rows.enclavis].into_iter().zip(&texts) { let _ = row.set_text(text); }
-    let _ = rows.computer.set_enabled(read.is_some() && state != Some("ready") && said.as_deref() != Some(SETTING_UP));
+    let _ = rows.computer.set_enabled(read.is_some() && !matches!(state, Some("ready" | "installing")) && said.as_deref() != Some(SETTING_UP));
     let _ = rows.link.set_enabled(set_up);
     let _ = rows.phone.set_enabled(phone.is_some());
     let _ = rows.enclavis.set_enabled(set_up);

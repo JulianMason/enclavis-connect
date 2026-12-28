@@ -139,7 +139,7 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
       if (input.op === "trust") await reach.members.trust(); else if (input.op === "untrust") await reach.members.untrust(); else reach.members.allow(String(input.keyId));
       return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
     }
-    if (path === "/devices/runner") return answer({ schema: "RunnerStateV1", state: await reach.runner?.state() ?? "missing" });
+    if (path === "/devices/runner") return answer({ schema: "RunnerStateV1", state: await reach.runner?.shown() ?? "missing" });
     if (path === "/devices/runner-repair") return answer({ schema: "RunnerStateV1", ...await reach.runner?.installOnce() ?? { state: "missing" } });
     if (path === "/devices/handover-take") return reach.guest === undefined ? refused("This Connect has no store.") : answer({ schema: "HandoverTakenV1", ...await reach.guest.take(input.handover as unknown as HandoverTake, confirmationContext) });
     if (path === "/devices/handover-wipe") return reach.guest === undefined ? refused("This Connect has no store.") : answer({ schema: "HandoverTakenV1", missing: [], ...await reach.guest.wipe(confirmationContext) });

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { hostname } from "node:os";
 import type { ConnectionSnapshotV1 } from "../../contracts/types.js";
+import type { RunnerBridge } from "../reach/runner-bridge.js";
 
 const KEEP_MS = 5 * 60_000;
 const tidy = (text: string): string => Array.from(text.replace(/\p{C}/gu, "").replace(/\s+/g, " ").trim()).slice(0, 64).join("").trim();
@@ -18,11 +19,11 @@ export const computerName = (): Promise<string | undefined> => {
   return kept.name;
 };
 
-/** Adds this computer's name to the snapshot, so a linked web can say which computer it reads. */
-export const withComputerName = <Owner extends { snapshot(query: never): Promise<ConnectionSnapshotV1> }>(owner: Owner): Owner => ({
+/** Adds this computer's name and its runner state to the snapshot, so a linked web can say which computer it reads and whether chats can run on it. */
+export const withComputerName = <Owner extends { snapshot(query: never): Promise<ConnectionSnapshotV1> }>(runner: Pick<RunnerBridge, "shown">, owner: Owner): Owner => ({
   ...owner,
   snapshot: async (query: never) => {
-    const [snapshot, name] = await Promise.all([owner.snapshot(query), computerName()]);
-    return name === undefined ? snapshot : { ...snapshot, computer: { name } };
+    const [snapshot, name, shown] = await Promise.all([owner.snapshot(query), computerName(), runner.shown()]);
+    return name === undefined ? snapshot : { ...snapshot, computer: { name, runner: shown } };
   },
 });

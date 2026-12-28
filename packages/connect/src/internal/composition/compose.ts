@@ -32,7 +32,7 @@ import { createMacLink } from "../reach/mac-link.js";
 import { createHandover } from "../reach/sign-in-handover.js";
 import { createGuestHandover } from "../reach/handover-take.js";
 import { createMemberKeys } from "../reach/member-keys.js";
-import { createRunnerBridge } from "../reach/runner-bridge.js";
+import { createRunnerBridge, setUpMissingRunner } from "../reach/runner-bridge.js";
 import { runnerBehind } from "../reach/runner-install.js";
 import { createPhoneDoor } from "../reach/phone-door.js";
 import { createPhonePresence } from "../reach/phone-presence.js";
@@ -41,6 +41,7 @@ import { createSharedSets } from "../reach/shared-sets.js";
 import { createTeam, type Team } from "../reach/team.js";
 import { createTeamSso, type TeamSso } from "../reach/team-sso.js";
 import { compactOwnerDatabase } from "../persistence/owner-database-compaction.js";
+import { enclavisWebLinks } from "../persistence/paired-device-store.js";
 import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -245,7 +246,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       hosted = { deployment, signInOrigin: enclavisSignInOrigin(deployment, process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN) };
     } catch {}
     lifetime.own("Claude Code sign in", stopClaudeSignIn);
-    const localConnections = withComputerName(withHarnessModels(withHarnessSignIns(createLocalConnections({
+    const runner = createRunnerBridge({ paused: () => connectPaused(database.database) });
+    const localConnections = withComputerName(runner, withHarnessModels(withHarnessSignIns(createLocalConnections({
       database: database.database,
       credentials,
       executableIntegrations,
@@ -386,7 +388,6 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     let browser: BrowserServer | undefined;
     const phone = createPhoneDoor({ database: database.database, serve: createOpenCodeServe(dataDirectory()), dataDirectory: dataDirectory(), presence: createPhonePresence(database.database, dataDirectory()), control: async (deviceId, raw) => await browser?.phoneAction(raw, deviceId) ?? { status: 503, body: JSON.stringify({ error: "connect_starting" }) } });
     lifetime.own("phone door", () => phone.close());
-    const runner = createRunnerBridge({ paused: () => connectPaused(database.database) });
     const members = createMemberKeys({ database: database.database, credentials, dataDirectory: dataDirectory(), end: (deviceId, code) => macLink.end(deviceId, code), linked: (deviceId) => macLink.linked(deviceId), log: (line) => console.error(JSON.stringify(line)) });
     lifetime.own("member keys", () => members.close());
     const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body), webSockets: connectEnvironment.scratchWebSockets(), runner, members, handover: createHandover(database.database, credentials, toolkits) });
@@ -395,7 +396,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     sso = createTeamSso({ database: database.database, credentials, link: macLink });
     const reach = { link: macLink, team, sso, runner, members, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }), guest: createGuestHandover({ database: database.database, credentials, toolkits, agentAccess, dataDirectory: dataDirectory() }) };
     // A Connect update can move the runner pin: Connect's own older runner moves to it with no press.
-    void runnerBehind().then((behind) => behind ? runner.installOnce() : undefined).catch((error: unknown) => console.error(JSON.stringify({ event: "runner_setup", outcome: "move_failed", message: error instanceof Error ? error.message : String(error) })));
+    // A Mac already linked to Enclavis sets up a missing runner at start, as it does when the link is made.
+    void runnerBehind().then(async (behind) => { if (behind) await runner.installOnce(); else if (enclavisWebLinks(database.database).length > 0) await setUpMissingRunner(runner); }).catch((error: unknown) => console.error(JSON.stringify({ event: "runner_setup", outcome: "move_failed", message: error instanceof Error ? error.message : String(error) })));
     // Only saves the first call a keychain read, so a stop never waits for it: the exit ends a read in flight.
     void warmModelCredentials(database.database, credentials).catch((error: unknown) => console.error(JSON.stringify({ event: "credential_warm_up_failed", message: error instanceof Error ? error.message : String(error) })));
     // An agent holds this address in its own configuration file. If another
