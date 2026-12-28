@@ -119,8 +119,13 @@ export interface RuntimeIdentitySource {
 /** The Connect version this process runs: the one the installed service names, else this build's release. */
 export const connectVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? connectProductControlCompatibilityV1.releaseId;
 
+/** This build's source commit and executable digest. A run from source has no identity asset and gives neither. */
+export const connectBuild = (): { readonly sourceCommit?: string; readonly executableDigest?: string } => {
+  try { const build = readBuildIdentity(); return { sourceCommit: build.source_commit, ...(build.executable_digest === undefined ? {} : { executableDigest: build.executable_digest }) }; } catch { return {}; }
+};
+
 /** The commit this build came from, or "unknown" for a build with no identity asset. */
-export const connectCommit = (): string => { try { return readBuildIdentity().source_commit; } catch { return "unknown"; } };
+export const connectCommit = (): string => connectBuild().sourceCommit ?? "unknown";
 
 export const createRuntimeIdentity = (controlSocket: string): RuntimeIdentitySource => {
   const portOverride = configuredPort();

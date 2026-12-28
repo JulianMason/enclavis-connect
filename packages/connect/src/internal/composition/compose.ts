@@ -97,7 +97,7 @@ import { createProductState, type ProductState } from "../control/product-state.
 import { createProductControlQuery } from "../control/product-control.js";
 import { createLocalChannelDelivery } from "../../channels/local-owner.js";
 import type { ChannelDelivery } from "../../channels/index.js";
-import { connectVersion, createRuntimeIdentity } from "../host/runtime-identity.js";
+import { connectBuild, connectVersion, createRuntimeIdentity } from "../host/runtime-identity.js";
 import { readConnectionSecret } from "../credentials/connection-secret.js";
 import { createEmptyCatalogue } from "../../catalogue/empty-owner.js";
 import { createFederatedCatalogue } from "../../catalogue/federated-owner.js";
@@ -192,6 +192,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   const runtimeIdentity = createRuntimeIdentity(controlSocketPath());
   const daemonStartedAt = new Date().toISOString();
   const daemonVersion = connectVersion();
+  const daemonBuild = connectBuild();
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
@@ -487,7 +488,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     enclavis?.startCatalogueServe({ clock, database: database.database, catalogue: localCatalogue, artifacts });
     enclavis?.startWebhooks({ clock, database: database.database, credentials });
-    const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, reach, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, planLimits, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
+    const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, reach, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, planLimits, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, ...daemonBuild, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
     lifetime.own("control server", () => startedControl.close());
     lifetime.own("grants", () => grants.revokeAll());
     // After a stop no further step starts.

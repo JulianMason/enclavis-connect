@@ -93,22 +93,25 @@ export const startDetached = async (register?: (pid: number) => Promise<void>, b
   return 1;
 };
 
-/** Windows sends no signal another program can catch, so stop asks over the owner pipe. Elsewhere it sends SIGTERM to the process the socket names. */
+/**
+ * Stop asks the running Connect over its owner socket or pipe. The process id health reports can name
+ * nothing here, as in another process namespace, so SIGTERM to it is only the fallback when the ask fails.
+ */
 export const stopDetached = async (): Promise<number> => {
   const health = await readHealth(controlSocketPath());
   if (health === undefined) {
     if (ownerLockIsHeld(dataDirectory())) { console.error("Connect still owns this data folder and did not answer."); return 1; }
     process.stdout.write("Connect is not running.\n"); return 0;
   }
-  if (process.platform !== "win32") process.kill(health.processId, "SIGTERM");
-  else await new Promise<void>((done) => {
+  const accepted = await new Promise<boolean>((done) => {
     const asked = request({ socketPath: controlEndpoint(controlSocketPath()), path: "/v1/control/stop", method: "POST", headers: { host: "connectd" }, agent: false }, (res) => {
-      res.on("error", () => done()); res.on("end", done); res.resume();
+      done(res.statusCode === 202); res.on("error", () => undefined); res.resume();
     });
-    const deadline = setTimeout(() => { asked.destroy(); done(); }, 5_000);
-    asked.once("close", () => { clearTimeout(deadline); done(); });
-    asked.on("error", () => done()); asked.end();
+    const deadline = setTimeout(() => { asked.destroy(); done(false); }, 5_000);
+    asked.once("close", () => { clearTimeout(deadline); done(false); });
+    asked.on("error", () => done(false)); asked.end();
   });
+  if (!accepted && process.platform !== "win32") { try { process.kill(health.processId, "SIGTERM"); } catch { /* the wait below reports it */ } }
   for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((done) => setTimeout(done, 250))) {
     if (await readHealth(controlSocketPath()) === undefined && !ownerLockIsHeld(dataDirectory())) { process.stdout.write("Connect stopped.\n"); return 0; }
   }

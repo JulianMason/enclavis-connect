@@ -18,7 +18,7 @@ export const controlEndpoint = (socketPath: string): string => process.platform 
 const sessionGrantTimeoutMs = 12_000;
 
 /** Who is answering, read without waiting for anything status gathers. */
-export interface ConnectHealth { readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number; readonly environment?: readonly { readonly name: string; readonly used: boolean }[] }
+export interface ConnectHealth { readonly status: "running"; readonly startedAt: string; readonly version: string; readonly sourceCommit?: string; readonly executableDigest?: string; readonly processId: number; readonly environment?: readonly { readonly name: string; readonly used: boolean }[] }
 
 // Each request opens its own connection (agent: false). A kept alive one can outlive a daemon restart and fail the next ask.
 export const readHealth = (socketPath: string): Promise<ConnectHealth | undefined> => new Promise((resolve) => {
