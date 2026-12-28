@@ -10,6 +10,7 @@ import { execFile } from "node:child_process";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { request as httpRequest, type ClientRequest } from "node:http";
 import { homedir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { basename, dirname, join } from "node:path";
 import type WebSocket from "ws";
 import { onPath } from "../agents/adapters/agent-binary.js";
@@ -205,7 +206,7 @@ const ticketFor = async (port: number, token: string): Promise<string | 401 | un
   return typeof said?.ticket === "string" && said.ticket.length > 0 ? said.ticket : undefined;
 };
 
-export const createRunnerBridge = (options: { readonly paused: () => boolean; readonly log?: (line: Record<string, string>) => void }): RunnerBridge => {
+export const createRunnerBridge = (options: { readonly paused: () => boolean; readonly log?: (line: Record<string, string>) => void; readonly changed?: () => void }): RunnerBridge => {
   const log = options.log ?? ((line) => console.error(JSON.stringify(line)));
   const sockets = new Set<WebSocket>();
   let held: { readonly place: RunnerPlace; readonly token: string; readonly expiresAt: number } | undefined;
@@ -386,10 +387,15 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
         const put = puts ? await installRunner(log) : undefined;
         const place = await findRunner();
         if (place !== undefined && put !== undefined) await setAsideOther(place.baseDir, put, () => runner(place, ["service", "uninstall"]), log).catch(() => log({ event: "runner_setup", outcome: "set_aside_failed" }));
-        if (place !== undefined) log({ event: "runner_install", outcome: await runner(place, ["service", "install"]) === undefined ? "failed" : "ok" });
+        const started = place !== undefined && await runner(place, ["service", "install"]) !== undefined;
+        if (place !== undefined) log({ event: "runner_install", outcome: started ? "ok" : "failed" });
+        // The service starts the runner just after its install returns, so the setup ends when the runner answers.
+        for (let wait = 0; started && wait < 60 && await state() !== "ready"; wait += 1) await sleep(250);
         return state();
       })();
-      try { return { state: await trying }; } finally { trying = undefined; }
+      // A linked web waits on product changes: the shown state wakes it when the setup starts and ends.
+      options.changed?.();
+      try { return { state: await trying }; } finally { trying = undefined; options.changed?.(); }
     },
     close: async () => {
       closed = true;

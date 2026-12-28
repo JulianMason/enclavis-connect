@@ -246,7 +246,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       hosted = { deployment, signInOrigin: enclavisSignInOrigin(deployment, process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN) };
     } catch {}
     lifetime.own("Claude Code sign in", stopClaudeSignIn);
-    const runner = createRunnerBridge({ paused: () => connectPaused(database.database) });
+    const runner = createRunnerBridge({ paused: () => connectPaused(database.database), changed: () => projectionChanged(database.database) });
     const localConnections = withComputerName(runner, withHarnessModels(withHarnessSignIns(createLocalConnections({
       database: database.database,
       credentials,

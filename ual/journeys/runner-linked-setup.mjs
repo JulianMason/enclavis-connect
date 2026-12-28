@@ -96,25 +96,30 @@ export const steps = [
     },
   },
   {
-    user: "The window presses Link Enclavis, the web pairs over the relay and the owner types its six digits. The web reads connections.snapshot over the link every half second, and the window reads devices.runner.",
-    see: "With no press, computer.runner goes from missing to installing to ready; devices.runner says installing during the download; one download; ~/.local/bin/enclavis links into Connect's data folder",
+    user: "The window presses Link Enclavis, the web pairs over the relay and the owner types its six digits. The web waits on product.changes over the link and reads connections.snapshot each time it wakes, and the window reads devices.runner.",
+    see: "With no press, computer.runner goes from missing to installing to ready, and product.changes wakes the web for each move; devices.runner says installing during the download; one download; ~/.local/bin/enclavis links into Connect's data folder",
     run: async (ctx, state) => {
       const before = await win(ctx, state, "link-before", "connections.snapshot", "query");
       state.web = await linkEnclavis(ctx, state);
       const seen = [before.body?.computer?.runner];
+      const unwoken = [];
       let during;
-      for (let tries = 0; tries < 80 && seen.at(-1) !== "ready"; tries += 1) {
+      let cursor;
+      // The web marks where it is with a first product.changes, then waits on it and reads the snapshot only when it wakes, as Enclavis does.
+      for (let tries = 0; tries < 40 && seen.at(-1) !== "ready"; tries += 1) {
+        const woke = await phone(ctx, state.web.link, `link-changes-${tries}`, "product.changes", "query", cursor === undefined ? {} : { after: cursor });
+        cursor = { boot: woke.body?.boot, revision: woke.body?.revision };
         const read = await phone(ctx, state.web.link, `link-snapshot-${tries}`, "connections.snapshot", "query", {});
         const runner = read.body?.computer?.runner ?? `status ${read.status}`;
-        if (runner !== seen.at(-1)) seen.push(runner);
+        if (runner !== seen.at(-1)) { seen.push(runner); if (tries > 0 && woke.body?.changed !== true) unwoken.push(runner); }
         if (runner === "installing" && during === undefined) during = await win(ctx, state, "link-runner-during", "devices.runner", "query");
-        await pause(500);
       }
       const after = await phone(ctx, state.web.link, "link-snapshot-after", "connections.snapshot", "query", {});
       const target = join(ctx.data, "runner", state.good.version, "enclavis-runner", "bin", "enclavis");
       const saved = ctx.save("link.txt", `computer.runner seen over the link, in order: ${seen.join(" > ")}\ndevices.runner while installing: ${during?.body?.state ?? "(never installing)"}\nrequests to the test server: ${state.requests.join(", ")}\n~/.local/bin/enclavis: ${linkFacts(state.link)}\n--- runner folder\n${tree(join(ctx.data, "runner"))}\nConnect log lines:\n${setupLines(ctx).join("\n")}\n`);
       const evidence = [before.path, ...state.web.paths, ...(during ? [during.path] : []), after.path, saved];
       if (seen.join(">") !== "missing>installing>ready") fail(`computer.runner went ${seen.join(" > ")}, not missing > installing > ready.`, evidence);
+      if (unwoken.length) fail(`product.changes did not wake the web when computer.runner moved to ${unwoken.join(" and ")}.`, evidence);
       if (during?.body?.state !== "installing") fail("devices.runner did not say installing during the download.", evidence);
       if (after.body?.computer?.runner !== "ready" || typeof after.body?.computer?.name !== "string") fail("The snapshot after the setup does not name the computer with its runner ready.", evidence);
       if (state.requests.length !== 1 || linkFacts(state.link) !== `link to ${target}`) fail("The setup did not download once and link ~/.local/bin/enclavis into Connect's data folder.", evidence);

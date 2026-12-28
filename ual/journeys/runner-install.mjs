@@ -274,7 +274,8 @@ export const steps = [
       await restart(ctx, state);
       const target = join(ctx.data, "runner", to, "enclavis-runner", "bin", "enclavis");
       const moved = await until(async () => linkFacts(state.link) === `link to ${target}` && (await served(state)).includes(`"${to}"`), 30_000);
-      const after = await runnerState(ctx, state, "pin-move-after");
+      // The setup ends when the new runner answers, so the state reads ready a moment after serve does.
+      const after = await until(async () => { const said = await runnerState(ctx, state, "pin-move-after"); return said.body.state === "ready" ? said : undefined; }, 20_000) ?? await runnerState(ctx, state, "pin-move-after");
       const now = { link: linkFacts(state.link), serve: await served(state), service: read(join(home, "standin-service")) };
       const newT3 = read(join(versions, to, "t3"));
       const oldT3 = read(join(versions, from, "t3"));
