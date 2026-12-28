@@ -19,7 +19,7 @@ import { LinkFirst, Linked } from "./Companion";
 import type { Option } from "../flows/types";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { checkingAccess, currentSetup, findNow, modelAttachment, reviewAttachment, setUpNow, ticked, useSetUp, waitingForAccess } from "../product-control/setup-run";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 /** The four sets you own, in the order the sidebar lists them. */
 const CIRCLES: readonly { key: SectionKey; label: string }[] = [
@@ -43,7 +43,7 @@ const kept = (store: () => Storage, key: string): boolean => { try { return stor
 const keep = (store: () => Storage, key: string): void => { try { store().setItem(key, "1"); } catch { /* kept for this visit */ } };
 
 export function Home({
-  world, stage, account, wants: theirs, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onSession, onWorkspace, recent, unused, onPlace, onRefresh, onHarness,
+  world, stage, account, wants: theirs, still, onList, onAct, onAttend, onStart, onUpdate, updates, onBench, onSession, onWorkspace, recent, unused, onPlace, onRefresh, onHarness,
 }: {
   world: World;
   stage: Stage;
@@ -55,6 +55,8 @@ export function Home({
   onAttend: (item: Attend) => void;
   onStart: () => void;
   onUpdate: () => void;
+  /** The Settings Updates row, for the companion. */
+  updates?: ReactNode;
   onBench: () => void;
   onSession?: (thing: Thing) => void;
   onWorkspace?: (view: "new" | "all" | "resume", workspaceId?: string) => void;
@@ -192,7 +194,7 @@ export function Home({
   if (onPlace && !full && holds && !onLan() && !phonesFailed) {
     if (phones === undefined) return <div className="panel welcome" key="link-first" />;
     if (linkedToEnclavis(phones)) {
-      return <Linked status={phones} account={account} still={still} onReread={rereadPhones} onStart={down ? onStart : undefined}
+      return <Linked status={phones} account={account} still={still} updates={updates} onReread={rereadPhones} onStart={down ? onStart : undefined}
         problem={say ?? (down ? "Connect has stopped." : stage.health === "Ready" ? undefined : stage.because ?? stage.health)}
         onFull={() => { keep(() => sessionStorage, FULL); setFull(true); }} />;
     }

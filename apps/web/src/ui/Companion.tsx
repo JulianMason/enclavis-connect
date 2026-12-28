@@ -1,7 +1,6 @@
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { THIS_MAC_UP } from "../data/platform";
-import { clock, dayName } from "../data/say";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { useHolds, type PhoneStatus } from "../product-control/Holds";
 import { fact } from "./Account";
@@ -9,12 +8,10 @@ import { Confirm } from "./AccountSheets";
 import { ICONS } from "./icons";
 import { Mark } from "./Mark";
 import { WarnNote } from "./Note";
-import { ENCLAVIS, LINK_SAY, lastReached, useLinkEnclavis, webLinks } from "./Phone";
+import { ENCLAVIS, LINK_SAY, lastReached, useLinkEnclavis, webLinks, when } from "./Phone";
 
 /* Without a link, Connect first offers the link, and Connect on its own as the quiet way out. Linked, Connect
    is the companion that keeps the link: Enclavis web does the rest. Both take the whole window, as the first run does. */
-
-const when = (at: number): string => `${dayName(at)} at ${clock(at)}`;
 
 /** The first screen of a Connect not linked to Enclavis. */
 export function LinkFirst({ still, onReread, onOwn }: { still: boolean; onReread: () => void; onOwn: () => void }) {
@@ -38,12 +35,14 @@ export function LinkFirst({ still, onReread, onOwn }: { still: boolean; onReread
 }
 
 /** The companion: what it is linked to, whether this computer is ready, and the four presses it needs. */
-export function Linked({ status, account, problem, still, onReread, onStart, onFull }: {
+export function Linked({ status, account, problem, still, updates, onReread, onStart, onFull }: {
   status: PhoneStatus;
   account?: EnclavisAccountSnapshotV1;
   /** What stops this computer now, in one line, or nothing when it is ready. */
   problem?: string;
   still: boolean;
+  /** The Updates row from Settings. */
+  updates?: ReactNode;
   onReread: () => void;
   /** Present while Connect has stopped. */
   onStart?: () => void;
@@ -76,6 +75,7 @@ export function Linked({ status, account, problem, still, onReread, onStart, onF
           <div className="set" role="status">{problem ? ICONS.warn : ICONS.done}<span>{THIS_MAC_UP}<small>{problem ?? "Ready."}</small></span>
             {onStart ? <button type="button" className="btn sm" onClick={onStart}>Start Connect</button> : null}
           </div>
+          {updates}
         </div>
         {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
       </div>

@@ -47,7 +47,7 @@ import { ICONS } from "./icons";
 import { HITS, type Place } from "./nav";
 import { Sheet } from "./Sheet";
 import { Sidebar } from "./Sidebar";
-import { Settings } from "./Settings";
+import { Settings, Updates } from "./Settings";
 import { Search, type SearchLands } from "./Search";
 import { commandsFor } from "./connect-commands";
 import { seek as seekRow } from "./seek";
@@ -522,6 +522,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             onAttend={onAttend}
             onStart={onStart}
             onUpdate={() => start(updateFlow(stage))}
+            updates={<Updates actions={actions} onAction={runAction} />}
             onBench={() => { if (readOnly) openWorkspace("new"); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
             onSession={readOnly && desktop && onProductIntent ? openWorkbench : undefined}
             onWorkspace={readOnly && desktop && onProductIntent ? openWorkspace : undefined}

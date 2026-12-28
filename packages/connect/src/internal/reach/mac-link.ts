@@ -278,10 +278,10 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     let held: ReturnType<GrantRegister["issueHeld"]> | undefined;
     try { held = device.kind !== "device" ? undefined : grants.issueHeld(device.deviceId); } catch { socket.close(1013, "busy"); return; }
     const requests = new Map<number, Stream>();
-    let idle: NodeJS.Timeout | undefined;
+    let idle: NodeJS.Timeout | undefined, noted = Date.now(); // A hard stop skips the end note: a live link notes itself each minute.
     const link: SealedLink = sealedLink(socket, finished, early, (type, stream, payload) => {
-      clearTimeout(idle);
-      idle = setTimeout(() => link.end(), idleMs);
+      clearTimeout(idle); idle = setTimeout(() => link.end(), idleMs);
+      if (Date.now() - noted >= 60_000) { noted = Date.now(); notePairedDeviceLinked(database, device.deviceId); }
       // A cloud computer hears in each Pong which handover this Mac holds, so it asks again when that changes.
       if (type === Frame.Ping) {
         const copy = device.kind === "device" ? options.handover?.digest(device.deviceId) : undefined;

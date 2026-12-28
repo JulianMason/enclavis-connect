@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import type { CommandLineV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { clock, dayName } from "../data/say";
@@ -194,8 +194,12 @@ function HarnessUpdates() {
 
 /** Everything the old corner menu held, as one page of settings. Each row runs
  *  the same action the menu row ran, so its guards and its flows are unchanged. */
-/** The Updates row: what Connect kept from before updates, and one step to the other service version it keeps. */
-function Updates({ off, hostOff, check }: { off?: string; hostOff?: string; check: ReactNode }) {
+/** The Updates row: Check for updates, what Connect kept from before updates, and one step to the other service
+ *  version it keeps. Settings and the companion both show it, so one check leads to one update sheet. */
+export function Updates({ actions, onAction }: { actions: readonly Action[]; onAction: (action: Action) => void }) {
+  const update = actions.find((a) => a.update === true);
+  const off = update?.off;
+  const hostOff = actions.find((a) => a.run === "Restart Connect")?.off;
   const holds = useHolds();
   const [state, setState] = useState<Awaited<ReturnType<NonNullable<typeof holds>["updates"]>>>();
   const [asking, setAsking] = useState<string>();
@@ -210,7 +214,7 @@ function Updates({ off, hostOff, check }: { off?: string; hostOff?: string; chec
   return (
     <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{line ? <small>{line}</small> : null}</span>
       <span className="act-row">{other ? <button type="button" className="btn" aria-disabled={blocked ? true : undefined} title={blocked} onClick={() => { if (!blocked) setAsking(other.version); }}>{go}</button> : null}
-        {check}</span>
+        {update ? <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) onAction(update); }}>Check for updates</button> : null}</span>
       {asking && asking === other?.version && !blocked ? <Confirm title={`${go}?`} say={`The background service restarts on version ${asking}. Work in progress may stop. This keeps the installed app and uses your current data. A newer service may upgrade the database and prevent switching back.`} act={go} onConfirm={async () => { setRefused(await holds?.switchVersion(asking)); setAsking(undefined); reread(); }} onClose={() => setAsking(undefined)} /> : null}
     </div>
   );
@@ -227,7 +231,6 @@ export function Settings({ actions, health, onAction }: {
   const account = find((a) => a.go === "account");
   const power = find((a) => a.start === true || a.run === "Stop Connect");
   const restart = find((a) => a.run === "Restart Connect");
-  const update = find((a) => a.update === true);
   const touch = find((a) => a.touchId === true);
   const diagnostics = find((a) => a.go === "diagnostics");
   const remove = find((a) => a.run === "Remove Connect");
@@ -283,7 +286,7 @@ export function Settings({ actions, health, onAction }: {
           <CommandLine off={off} />
           <ControlApi />
           <LanDashboard off={off} />
-          <Updates off={update?.off} hostOff={restart?.off} check={button(update, "Check for updates")} />
+          <Updates actions={actions} onAction={onAction} />
           <HarnessUpdates />
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from {THIS_MAC}</span><span className="act-row">{button(remove, "Remove Connect", "danger")}</span></div> : null}
         </div>

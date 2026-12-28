@@ -33,7 +33,7 @@ const newPairing = async (holds: Holds, enclavis = false) => {
   return holds.changePhone(enclavis ? { op: "pair", enclavis: true } : { op: "pair" });
 };
 
-/** The phone remote and the devices still paired with it, read once each time a page opens, and again after a change. */
+/** The phone remote and the devices still paired with it, read each time a page opens, after a change, and every 30 seconds while it shows, so when a link last reached this computer moves while it is in use. */
 /* The last answer, so a page drawn again starts from it instead of from nothing. */
 let lastPhones: PhoneStatus | undefined;
 /** The paired devices, a reread, and whether Connect failed to say. */
@@ -42,7 +42,7 @@ export function usePhones(): [PhoneStatus | undefined, () => void, boolean] {
   const [status, setStatus] = useState(lastPhones);
   const [failed, setFailed] = useState(false);
   const reread = () => { if (holds && !onLan()) void holds.phones().then((read) => { lastPhones = { ...read, devices: read.devices.filter((device) => !device.removedAt) }; setStatus(lastPhones); setFailed(false); }, () => setFailed(true)); };
-  useEffect(reread, [holds !== null]);
+  useEffect(() => { reread(); const tick = setInterval(reread, 30_000); return () => clearInterval(tick); }, [holds !== null]);
   return [status, reread, failed];
 }
 
@@ -148,7 +148,9 @@ export function PhoneSettings() {
     setAsking(undefined); reread();
   };
   const listed = status.devices.filter((device) => device.kind === "phone" || device.kind === "cloud");
-  const seen = (at: string) => `${dayName(Date.parse(at))} at ${clock(Date.parse(at))}`;
+  const seen = (at: string) => when(Date.parse(at));
+  /* The companion's own test of the link, so Settings and the companion never disagree. */
+  const linked = linkedToEnclavis(status);
   return (
     <section className="act-col">
       <h2>Phone</h2>
@@ -164,7 +166,7 @@ export function PhoneSettings() {
             </span>
           ))}
         </div>
-        <div className="set wrap" data-find="set-enclavis">{ICONS.enclavis}<span>{WEB}<small>{LINK_SAY}</small></span>
+        <div className="set wrap" data-find="set-enclavis">{ICONS.enclavis}<span>{WEB}<small>{linked ? `Linked to Enclavis. Last reached ${when(Math.max(...webLinks(status).map(lastReached)))}.` : LINK_SAY}</small></span>
           <span className="act-row"><button type="button" className="btn" disabled={linking.working} onClick={linking.press}>Link Enclavis</button></span>
           {linking.refused ? <span className="changed quiet"><span className="grow">{linking.refused}</span></span> : null}
         </div>
@@ -234,6 +236,8 @@ export function useLinkEnclavis(reread: () => void): { press: () => void; workin
   return { press, working, refused, sheet: waiting ? <PairPhone waiting onClose={() => { setWaiting(false); reread(); }} onPaired={reread} /> : null };
 }
 
+/** A moment as the window says it: day and time. */
+export const when = (at: number): string => `${dayName(at)} at ${clock(at)}`;
 /** When the Enclavis web link last reached this computer: now while it holds its link, else when its link last ended or it paired. */
 export const lastReached = (device: PhoneStatus["devices"][number]): number => Math.max(Date.parse(device.pairedAt), Date.parse(device.linkedAt ?? device.pairedAt));
 
