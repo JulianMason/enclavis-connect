@@ -37,7 +37,7 @@ const window = async (ctx, state, name, actionId, operation, input) => {
   return { ...answer, path: ctx.save(`${name}.txt`, `window: ${actionId} ${operation} ${JSON.stringify(input)}\n${answer.status}\n${answer.text}`) };
 };
 /** The window presses Link Enclavis: a pairing marked as the Enclavis link. The web pairs and the owner types its six digits in the window. */
-const linkEnclavis = async (ctx, state) => {
+export const linkEnclavis = async (ctx, state) => {
   const own = web.newKeyPair();
   const asked = await window(ctx, state, "link-pair", "devices.phone", "commit", { op: "pair", enclavis: true });
   const invite = web.readInvite(new URL(JSON.parse(asked.text).link).hash);
@@ -60,7 +60,7 @@ const linkEnclavis = async (ctx, state) => {
   return { link, deviceId: done.deviceId, paths: [asked.path, confirmed.path, path] };
 };
 /** What Connect keeps, read only: Activity's change rows, the phone actions and the waiting asks. */
-const kept = (ctx, name) => {
+export const kept = (ctx, name) => {
   const db = new DatabaseSync(join(ctx.data, "connect.sqlite"), { readOnly: true });
   try {
     const found = {

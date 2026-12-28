@@ -34,7 +34,8 @@ import { connectionKeys } from "./connection-keys.js";
 import { cloudSource } from "./cloud-source.js";
 import { brainSync } from "./brain-sync.js";
 import { loosensMemoryMode } from "./memory-commands.js";
-import { linkSeatChange, phoneAllows, phoneAnswersOneCall, phoneAsksChange, phonePairsCloud, phonePairsComputer } from "./phone-actions.js";
+import { linkSeatAllows, linkSeatChange, linkSignsInAgentPlan, phoneAllows, phoneAnswersOneCall, phoneAsksChange, phonePairsCloud, phonePairsComputer } from "./phone-actions.js";
+import { listModelConnections } from "../persistence/model-connection-store.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
@@ -394,11 +395,13 @@ export const startBrowserServer = async (projection: ProductProjection, database
         if (paired.status === 200) noteCloudPaired(database.database, pairedDeviceName(database.database, deviceId) ?? "A phone");
         return paired;
       }
-      if (!phoneAllows(raw) && !(linked && linkSeatChange(raw))) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
+      if (linked ? !linkSeatAllows(raw) : !phoneAllows(raw)) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
+      if (linked && linkSignsInAgentPlan(raw, (connectionId) => listModelConnections(database.database).find((row) => row.connectionId === connectionId)?.subscriptionProfile)) return { status: 409, body: JSON.stringify({ error: "sign_in_through_agent", message: "Sign in through the agent instead. Connect reads the agent's own sign in." }) };
       const sent = JSON.parse(raw) as { actionId: string; input: { askId?: unknown } & Readonly<Record<string, unknown>> };
       if (sent.actionId === "remote_change.read") return remoteChangeAnswer(sent.input.askId, deviceId);
       if (phoneAsksChange(raw) || linkSeatChange(raw) || sent.actionId === "memory.change" && loosensMemoryMode(database.database, sent.input)) return await change("A paired device");
-      if (phoneAnswersOneCall(raw)) return await commands.executeEnvelope(raw, "desktop-window", { kind: "local-control", window: true });
+      // The rest of what the link sends runs as the window would, with no press on the Mac.
+      if (linked || phoneAnswersOneCall(raw)) return await commands.executeEnvelope(raw, "desktop-window", { kind: "local-control", window: true });
       phoneSurface ??= presentation.register();
       return await commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: phoneSurface.surfaceSessionId, generation: phoneSurface.generation, identity: phoneSurface.surfaceSessionId }) ?? { status: 404, body: JSON.stringify({ error: "not_found" }) };
     },

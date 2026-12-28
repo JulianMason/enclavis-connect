@@ -49,7 +49,38 @@ export const phonePairsComputer = (raw: string): boolean => allowedBy({ "devices
 /** Whether this allowed envelope is a settings change, which goes to the owner as an ask. The Enclavis web link runs it with no ask. */
 export const phoneAsksChange = (raw: string): boolean => allowedBy(CHANGES, raw);
 
-/** What only the Enclavis web link may send too, as the window would: a Brain import, session reading, learning from past sessions, and a model delegation issued or revoked. Any other phone gets connect_local_only. */
+/**
+ * What the Enclavis web link may not send. The link is the owner's seat, so it runs every other action
+ * as the window does: pairing, reach and the relay, shared sets, the team and the Enclavis account
+ * stay on the Mac, as do a harness's sign in, where and how Connect listens and runs, anything shown on
+ * the Mac's own screen, and the window's answer to a program's ask, which the link gives with a passkey.
+ */
+const LINK_LOCAL_FAMILIES = /^(devices|sets|team|enclavis|presentation)\./;
+const LINK_OPEN_IN_FAMILIES = new Set(["devices.read", "enclavis.room_wake"]);
+const LINK_LOCAL = new Set(["product.network", "product.api", "product.lan", "product.command_line", "product.lifecycle", "workbench.open", "agents.start_in_terminal", "browser.open_store", "mcp_apps.open", "browser_access.change"]);
+export const linkSeatAllows = (raw: string): boolean => {
+  let sent: { actionId?: unknown; input?: { op?: unknown } | null };
+  try { sent = JSON.parse(raw) as typeof sent; } catch { return false; }
+  const { actionId } = sent;
+  if (typeof actionId !== "string" || LINK_LOCAL.has(actionId) || LINK_LOCAL_FAMILIES.test(actionId) && !LINK_OPEN_IN_FAMILIES.has(actionId)) return false;
+  return !(actionId === "tokens.change" && (sent.input?.op === "allow_sign_in" || sent.input?.op === "deny_sign_in"));
+};
+
+const AGENT_PLANS = new Set(["codex_subscription", "claude_subscription"]);
+/**
+ * Whether the link asks Connect to sign in to a ChatGPT or Claude plan. Those plans sign in through the
+ * agent's own login, which Connect reads, so the link never starts one. A harness sign in borrow still runs.
+ */
+export const linkSignsInAgentPlan = (raw: string, planOf: (connectionId: string) => string | undefined): boolean => {
+  const agentPlan: Asks = (_operation, input) => {
+    const credential = input.credential as { kind?: unknown; subscriptionProfile?: unknown } | null | undefined;
+    if (credential?.kind === "oauth") return AGENT_PLANS.has(String(credential.subscriptionProfile));
+    return input.kind === "reauthorize" && AGENT_PLANS.has(String(planOf(String(input.connectionId))));
+  };
+  return allowedBy({ "connections.add": agentPlan, "connections.reauthorize": agentPlan }, raw);
+};
+
+/** What the Enclavis web link sends as an ask any other phone would make: it runs now, and Activity names the change in Connect's words. */
 export const linkSeatChange = (raw: string): boolean => allowedBy({
   "memory.change": (operation, input) => operation === "commit" && ["import", "sessions", "backfill_start", "backfill_resume"].includes(String(input.op)),
   "tokens.change": (operation, input) => operation === "commit" && input.agentId === "delegation" && (input.op === "delegate" || input.op === "revoke"),
