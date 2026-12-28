@@ -265,7 +265,9 @@ jobs:
             import -window root artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png
             tesseract artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png - > artifacts/smoke/screen.txt 2>/dev/null || true
             grep -q Models artifacts/smoke/screen.txt && grep -q Connections artifacts/smoke/screen.txt && grep -q Running artifacts/smoke/screen.txt && break
-            # A new machine opens on the welcome page. Keep its picture, then skip it.
+            # A new machine opens on the link first page, then the welcome page. Keep the picture of
+            # each as the welcome proof, then press past it.
+            if grep -q "Use Connect on its own" artifacts/smoke/screen.txt; then cp artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png artifacts/smoke/connect-desktop-welcome-linux-${{ matrix.arch }}.png; /usr/bin/python3 scripts/press-window-control.py "Use Connect on its own" || true; fi
             if grep -q "Skip for now" artifacts/smoke/screen.txt; then cp artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png artifacts/smoke/connect-desktop-welcome-linux-${{ matrix.arch }}.png; /usr/bin/python3 scripts/press-window-control.py "Skip for now" || true; fi
             sleep 2
           done
@@ -304,8 +306,8 @@ jobs:
                       if node.get_name() == name and node.get_action_iface() is not None and node.get_action_iface().get_n_actions() > 0: return node
                   except Exception: pass
 
-          # A new machine opens on the welcome page, so skip it. Then the Settings page, then its API
-          # port switch, each pressed as a screen reader presses it.
+          # A new machine opens on the link first page, then the welcome page, so press past each. Then
+          # the Settings page, then its API port switch, each pressed as a screen reader presses it.
           until = time.time() + 60
           while time.time() < until:
               found = control("API port")
@@ -314,8 +316,10 @@ jobs:
                   print("API port:", found.get_role_name(), [action.get_action_name(index) for index in range(action.get_n_actions())])
                   sys.exit(0 if action.do_action(0) else 1)
               settings = control("Settings")
+              own = control("Use Connect on its own")
               skip = control("Skip for now")
               if settings is not None: settings.get_action_iface().do_action(0)
+              elif own is not None: own.get_action_iface().do_action(0)
               elif skip is not None: skip.get_action_iface().do_action(0)
               time.sleep(2)
           with open(sys.argv[1], "w") as out:
@@ -366,6 +370,8 @@ jobs:
             import -window root "$shot"
             tesseract "$shot" - > artifacts/smoke/appimage-screen.txt 2>/dev/null || true
             grep -q Models artifacts/smoke/appimage-screen.txt && grep -q Connections artifacts/smoke/appimage-screen.txt && grep -q Running artifacts/smoke/appimage-screen.txt && break
+            # A new machine opens on the link first page, then the welcome page. Press past each.
+            if grep -q "Use Connect on its own" artifacts/smoke/appimage-screen.txt; then /usr/bin/python3 scripts/press-window-control.py "Use Connect on its own" || true; fi
             if grep -q "Skip for now" artifacts/smoke/appimage-screen.txt; then /usr/bin/python3 scripts/press-window-control.py "Skip for now" || true; fi
             sleep 2
           done
