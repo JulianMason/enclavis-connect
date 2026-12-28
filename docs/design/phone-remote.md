@@ -116,6 +116,29 @@ longer one. Its answer carries the token once. The answer is `{"state":"approved
 `remote_change.read`. Activity writes the usual row, "<change>. Asked by <link name>, approved by you
 over the Enclavis link <device id>", and the `phone_actions` row keeps the device id.
 
+Every other action the link sends runs as the window would, with no press on the Mac: models,
+agents, workspaces, connections, skills, packages, schedules, approvals that remember, Brain, logins,
+updates, feedback and settings. `linkSeatAllows` (`phone-actions.ts`) keeps a short list on the Mac,
+answered `403` `connect_local_only`: every `devices.*` action except `devices.read` (pairing, the
+relay, reach, removal, the runner), `sets.*`, `team.*`, every `enclavis.*` action except
+`enclavis.room_wake`, `presentation.*`, `tokens.change` `allow_sign_in` and `deny_sign_in`,
+`product.network`, `product.api`, `product.lan`, `product.command_line`, `product.lifecycle`, the
+actions that open something on the Mac's own screen (`workbench.open`, `agents.start_in_terminal`,
+`browser.open_store`, `mcp_apps.open`) and `browser_access.change`. Any other phone keeps its own
+list.
+
+`logins.read` gives names and sites only, never a secret. `logins.change` over the link needs a fresh
+passkey answer, as `invocations.resume` does, bound to the device and to the exact input: `428`
+`phone_presence_required` with the challenge, or `403` `phone_passkey_missing` for a link paired
+without a passkey.
+
+A plan sign in over the link answers what the web needs and opens nothing on the Mac. The
+`connections.add` commit gives `authorization_pending` with `authorizationUrl`, and for a device code
+plan the `userCode` to type there. The web commits the same plan again to follow it until it is
+applied or fails. A ChatGPT or Claude plan (`codex_subscription`, `claude_subscription`) signs in
+through the agent's own login, which Connect reads, so the link gets `409` `sign_in_through_agent`
+for an `oauth` add or a reauthorize of one. A `harness_sign_in` add still runs.
+
 ## The phone door
 
 A phone link carries HTTP shaped requests in sealed frames, as every paired device link does:

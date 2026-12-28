@@ -3,6 +3,7 @@
  * wire, the one harness neutral API; a Connect control envelope goes to the phone's own list. Every
  * other path stays in the Connect window. See docs/design/phone-remote.md.
  */
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { noteOpenCodeAllowed, openCodeAskAllowed } from "../agents/harness-tool-gate.js";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
@@ -16,6 +17,7 @@ import { createProgramDriver } from "./phone-program.js";
 import { createWaitingDriver } from "./phone-waiting.js";
 import { createPhoneWire, withinBound, type PhoneReply, type WireItem } from "./phone-wire.js";
 import { watchPhone } from "../control/browser-access.js";
+import { linkedToEnclavis } from "../persistence/paired-device-store.js";
 import { phoneCanAnswer, phoneKeepAwake, phoneRemoteOn, phoneWantsAwake, recordPhoneAction, setPhoneKeepAwake, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
 
 export type { PhoneReply } from "./phone-wire.js";
@@ -62,13 +64,16 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
     const action = { deviceId, operation: `control:${actionId}${sent.presence === undefined ? "" : " with passkey"}`, target: invocationId === "" ? actionId : `${actionId} ${invocationId}`, body };
     const answered = (status: number, value: unknown): { readonly status: number; readonly body: string } => { recordPhoneAction(database, action, "answered", status); return { status, body: JSON.stringify(value) }; };
     recordPhoneAction(database, action, "asked");
-    if (actionId === "invocations.resume" && input.decision === "approve" && options.presence.needed(invocationId)) {
+    // A saved login changed over the Enclavis link needs the same fresh passkey, bound to exactly what it changes.
+    const bound = actionId === "invocations.resume" && input.decision === "approve" && options.presence.needed(invocationId) ? [invocationId, continuationId] as const
+      : actionId === "logins.change" && linkedToEnclavis(database, deviceId) ? [actionId, createHash("sha256").update(JSON.stringify(sent.input ?? null)).digest("hex")] as const : undefined;
+    if (bound !== undefined) {
       if (sent.presence === undefined) {
-        const asked = options.presence.ask(deviceId, invocationId, continuationId);
+        const asked = options.presence.ask(deviceId, ...bound);
         if (asked === undefined) return answered(403, { error: { code: "phone_passkey_missing", message: "This phone has no passkey on this Mac. Pair it again." } });
         return answered(428, { error: { code: "phone_presence_required", message: "Confirm it's you with Face ID on the phone." }, presence: asked });
       }
-      if (!options.presence.check(deviceId, invocationId, continuationId, sent.presence)) return answered(403, { error: { code: "phone_presence_refused", message: "That Face ID answer does not check. Try again." } });
+      if (!options.presence.check(deviceId, ...bound, sent.presence)) return answered(403, { error: { code: "phone_presence_refused", message: "That Face ID answer does not check. Try again." } });
     }
     try {
       // The assertion is for the door only: the control action gets the envelope without it.
