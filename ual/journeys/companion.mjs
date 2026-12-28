@@ -165,7 +165,9 @@ const typeCode = async (browser, code) => {
   await browser.send("Input.insertText", { text: code });
   await browser.click("Confirm");
 };
-const pairedText = "Your phone now shows your sessions";
+/* The window's sheet when a web client waits for its code, and once it is linked. */
+const askText = "Enclavis is open in your browser and shows six digits";
+const pairedText = "Enclavis is linked to";
 /* The window's first screen: the link offer, or the companion once a web is linked. */
 const firstScreen = /Use Connect on its own|Show full Connect/;
 /** Closes a browser of the step's own and waits for all its processes, so none outlives the run. */
@@ -568,7 +570,7 @@ export const steps = [
   },
   {
     user: "Asked before the window loads. The app starts with no arguments. A browser holds the app's window: first opened on a fresh profile with nothing asked. Then the app asks for the code in the window, and the window loads while the ask arrives, before its page can draw a sheet. The person types the six digits and Confirm, then Done.",
-    see: "With nothing asked the window shows its first screen: Use Connect on its own, or Show full Connect once a web is linked (control). With the ask, the window shows Your browser waits to link straight away, with no first screen, and the code links the web client. After Done the first screen is back. Before the fix the ask was lost and the web client waited until its code ran out.",
+    see: "With nothing asked the window shows its first screen: Use Connect on its own, or Show full Connect once a web is linked (control). With the ask, the window shows Link this Mac to Enclavis straight away, with no first screen, and the code links the web client. After Done the first screen is back. Before the fix the ask was lost and the web client waited until its code ran out.",
     run: async (ctx, state) => {
       launch(ctx, state, []);
       await seated(ctx, "Early ask");
@@ -583,7 +585,7 @@ export const steps = [
       // whenever its window finishes a load, and this stands in for that.
       const { identifier } = await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: askScript });
       await browser.go(second.out.trim().split("\n").at(-1));
-      const asked = await browser.see("Your browser waits to link", { name: "early-not-asked", timeoutMs: 30_000 });
+      const asked = await browser.see(askText, { name: "early-not-asked", timeoutMs: 30_000 });
       await browser.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
       const shot = await browser.shot("early-ask");
       await typeCode(browser, code);
@@ -599,8 +601,8 @@ export const steps = [
     },
   },
   {
-    user: "Asked twice in the window. The app still runs. The Connect window is open in a browser, which holds the app's window here. The app asks for the code in the window; the person types the six digits and Confirm, and leaves the Paired sheet open, as a hidden window does. Then a second web client does the same.",
-    see: "Each ask shows Your browser waits to link and each code links its web client. Just before the second ask the first Paired sheet is still open (control); the ask takes its place. Before the fix the second ask never showed, and the web client waited until its code ran out.",
+    user: "Asked twice in the window. The app still runs. The Connect window is open in a browser, which holds the app's window here. The app asks for the code in the window; the person types the six digits and Confirm, and leaves the Linked sheet open, as a hidden window does. Then a second web client does the same.",
+    see: "Each ask shows Link this Mac to Enclavis and each code links its web client. Just before the second ask the first Linked sheet is still open (control); the ask takes its place. Before the fix the second ask never showed, and the web client waited until its code ran out.",
     run: async (ctx, state) => {
       const profile = join(ctx.dir, "mp");
       const mac = { browser: await openBrowser(ctx, { profile, log: join(ctx.dir, "mac-browser.log") }) };
@@ -609,13 +611,13 @@ export const steps = [
         const code = await askInWindow(ctx, state, name);
         const before = await mac.browser.text();
         await mac.browser.evaluate(askScript);
-        const asked = await mac.browser.see("Your browser waits to link", { name: `ask-${round}-not-shown`, timeoutMs: 10_000 });
+        const asked = await mac.browser.see(askText, { name: `ask-${round}-not-shown`, timeoutMs: 10_000 });
         evidence.push(await mac.browser.shot(`ask-${round}`));
         await typeCode(mac.browser, code);
         await mac.browser.see(pairedText, { name: `paired-${round}-not-shown` });
         const paired = await state.browser.evaluate("settled(15000)");
         evidence.push(ctx.save(`ask-${round}.txt`, `before the ask:\n${before}\n\n--- the ask:\n${asked}\n\n--- web: ${paired}\n`));
-        if (round === 2 && !before.includes(pairedText)) fail("The first Paired sheet was not open before the second ask.", ...evidence);
+        if (round === 2 && !before.includes(pairedText)) fail("The first Linked sheet was not open before the second ask.", ...evidence);
         if (asked.includes(pairedText) || paired !== "paired") fail(`Ask ${round} did not take the six digits and link the web client.`, ...evidence);
       }
       const listed = await ctx.check("ask-devices", "enclavis-connect devices list");
