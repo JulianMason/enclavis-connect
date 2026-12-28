@@ -266,7 +266,6 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     }
     const pinned = interacting ? madeOn(database, principal, asked.previous_interaction_id) : undefined;
     const session = modelSessionFor(request, asked, attachmentId);
-    // The owner's Brain stays with the owner: a delegated call neither reads nor feeds it.
     // A shared prompt cache key is not a conversation ID. Match the harness
     // transcript for privacy and backfill without changing upstream affinity.
     const conversation = principal.agentId === "opencode" ? request.headers["x-opencode-session"]
@@ -286,7 +285,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       send(response, 403, failure("Linked context cannot use a substitute model.", "model_not_delegated"));
       return;
     }
-    const memory = ownEndpoint(path) !== undefined || principal.kind === "delegation" ? undefined : memoryCallFor(database, {
+    const memory = ownEndpoint(path) !== undefined ? undefined : memoryCallFor(database, {
       asked, projectId, agentId: principal.agentId ?? "local", header: request.headers["x-enclavis-memory"], workspace: request.headers["x-enclavis-workspace"],
       linkedContext,
       sessionKey: typeof conversation === "string" && affinityPattern.test(conversation) ? conversation : session.key, cacheKey: session.key,
@@ -394,7 +393,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           const outboundAsked = withUpstreamModel(targetPath, withMemory ? remembered!.request : targetAsked, upstreamModelId) as WireObject;
           const usageKey = `${targetConnection.connectionId}:${targetConnection.generation}`;
           const streaming = targetGeminiAnswer === undefined ? targetAsked.stream === true : targetGeminiAnswer.method === "streamGenerateContent";
-          const plan = translationFor(targetConnection, targetPath, principal.agentId, targetGeminiCall !== undefined, targetGeminiAnswer !== undefined, outboundAsked);
+          const plan = translationFor(targetConnection, targetPath, targetGeminiCall !== undefined, targetGeminiAnswer !== undefined, outboundAsked);
           const passthrough = plan === undefined ? passthroughFor(targetConnection, targetPath, targetAsked, outboundAsked, session.key) : undefined;
           let upstreamRequest: WireObject;
           let oneCall = false;

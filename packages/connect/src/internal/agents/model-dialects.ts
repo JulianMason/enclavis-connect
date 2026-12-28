@@ -423,7 +423,7 @@ export interface DialectPlanV1 {
 
 /**
  * OpenCode's compatible endpoint speaks Chat Completions, while current Codex
- * speaks Responses. Direct OpenAI can also serve Claude Code's Messages route
+ * speaks Responses. Direct OpenAI can also serve a Messages call
  * through that same target dialect. These are explicit provider seams; other
  * providers retain their approved wire bytes unchanged.
  */
@@ -431,7 +431,6 @@ export interface DialectPlanV1 {
 export const translationFor = (
   connection: ModelConnectionRow,
   path: string,
-  agentId: string | undefined,
   geminiCall: boolean,
   geminiAnswer: boolean,
   outbound: WireObject,
@@ -442,7 +441,7 @@ export const translationFor = (
   if (connection.wireProfile === "gemini_api") return { askedIn, answeredIn, upstream: gemini };
   if (speaksMessagesOnly(connection) && translatedToMessages(path)) return { askedIn, answeredIn, upstream: messages };
   const codex = connection.subscriptionProfile === "codex_subscription"
-    && (path === "/v1/chat/completions" || path === "/v1/messages" && agentId === "claude-code");
+    && (path === "/v1/chat/completions" || path === "/v1/messages");
   if (codex) return { askedIn, answeredIn, upstream: responses };
   const compatible = geminiAnswer || needsChatCompatibility(connection.provider, path, outbound, connection.endpoint);
   if (!speaksMessagesOnly(connection) && compatible) return { askedIn, answeredIn, upstream: chat };

@@ -5,7 +5,8 @@
 // remote pair and remote run standing in for its side, sends items and turns with their scope through
 // brain.apply, pulls them back with their scope through brain.changes, and sends scope_revoked when the member
 // leaves a workspace: Connect drops that workspace's rows and does not send the deletions back. A loopback stand
-// in writes the notes, one per person turn, from its first sentence. Positive controls: each check is also run on
+// in writes the notes, one per person turn, from its first sentence. A model delegation's call reads Brain the same
+// way. Positive controls: each check is also run on
 // a case where its condition is broken, and must fail there.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -65,10 +66,10 @@ const standIn = (sent) => {
   return `<observations>\n${bullets.join("\n")}\n</observations>`;
 };
 
-/** One OpenCode model call through Connect, as a harness launched in a workspace (or with none) makes it. */
-const session = async (ctx, state, name, key, workspace, said) => {
-  const pass = (await ctx.type("enclavis-connect token opencode")).out.trim();
-  if (!/^[A-Za-z0-9_-]{43}$/.test(pass)) fail("Connect gave no pass for OpenCode.");
+/** One OpenCode model call through Connect, as a harness launched in a workspace (or with none) makes it. Given a pass, the call carries it instead. */
+const session = async (ctx, state, name, key, workspace, said, given) => {
+  const pass = given ?? (await ctx.type("enclavis-connect token opencode")).out.trim();
+  if (!given && !/^[A-Za-z0-9_-]{43}$/.test(pass)) fail("Connect gave no pass for OpenCode.");
   secrets.push(pass);
   const url = `http://127.0.0.1:${ctx.env.ENCLAVIS_CONNECT_HARNESS_PORT}/v1/chat/completions`;
   const headers = { authorization: `Bearer ${pass}`, "content-type": "application/json", "x-opencode-session": key, ...workspace ? { "x-enclavis-workspace": workspace } : {} };
@@ -170,6 +171,23 @@ export const steps = [
       if (landed(ctx, own.hash, ALPHA)) fail(`Control: the check that a turn landed in ${ALPHA} passed on the own turn.`, evidence);
       Object.assign(state, { alpha, own });
       return [alpha.path, own.path, beta.path, evidence];
+    },
+  },
+  {
+    user: `The owner issues a model delegation with --confirm. Another program sends a model call with it and X-Enclavis-Workspace: ${ALPHA}, then one with no workspace.`,
+    see: `The delegated ${ALPHA} call gets the ${ALPHA} note and the own note, never the ${BETA} note. The delegated call with no workspace gets only the own note.`,
+    run: async (ctx, state) => {
+      const line = `enclavis-connect control tokens.change commit '${JSON.stringify({ op: "delegate", agentId: "delegation", name: "Workspace brain" })}' --confirm`;
+      const issued = await ctx.type(line);
+      let token; try { token = JSON.parse(issued.out).token; } catch { /* checked below */ }
+      if (typeof token === "string") secrets.push(token);
+      const path = ctx.save("issue-delegation.txt", hide(`$ ${line}\nexit ${issued.code}\n--- stdout\n${issued.out}\n--- stderr\n${issued.err}`));
+      if (!/^ecd_[A-Za-z0-9_-]{43}$/.test(token ?? "")) fail("The delegation was not issued.", path);
+      const alpha = await session(ctx, state, "delegated-alpha", `ual-wsbrain-${state.run}-delegated-alpha`, ALPHA, "Which server do we deploy from? Reply with the single word ok", token);
+      const own = await session(ctx, state, "delegated-own", `ual-wsbrain-${state.run}-delegated-own`, undefined, "Which server do we deploy from? Reply with the single word ok", token);
+      if (!holds(alpha, ["alpha", "own"])) fail(`The delegated ${ALPHA} call did not get exactly the ${ALPHA} and own notes.`, alpha.path);
+      if (!holds(own, ["own"])) fail("The delegated call with no workspace did not get exactly the own note.", own.path);
+      return [path, alpha.path, own.path];
     },
   },
   {

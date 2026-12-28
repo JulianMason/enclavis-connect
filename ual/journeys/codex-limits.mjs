@@ -1,7 +1,8 @@
 // A harness that reaches its Codex plan only through Connect asks Connect for the plan's limits: GET /v1/limits on
 // the model door, with the same key it sends for model calls. Connect answers the windows it recorded from the
 // plan's own answer headers, for the plans the caller's models run on, with no secret, address or account.
-// chatgpt.com is a stand in here: Connect reaches it through a loopback proxy that ends TLS with a scratch CA.
+// A model delegation asks the plan in the Messages dialect too. chatgpt.com is a stand in here: Connect reaches it
+// through a loopback proxy that ends TLS with a scratch CA.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -224,7 +225,21 @@ export const steps = [
       if (limitsOf(keyView)?.connections.length !== 0) fail("The key model's delegation sees a plan none of its models runs on.", keyView.path);
       const plan = limitsOf(planView)?.connections;
       if (plan?.length !== 1 || JSON.stringify(plan) !== JSON.stringify(limitsOf(codexView)?.connections)) fail("The plan model's delegation does not see the plan Codex sees.", planView.path, codexView.path);
+      state.planOnly = planOnly.token;
       return paths;
+    },
+  },
+  {
+    user: "With the plan model's delegation, another program asks the plan model in the Messages dialect: POST /v1/messages.",
+    see: "Connect carries the call to the plan as Responses and answers a Messages reply that says ok.",
+    run: async (ctx, state) => {
+      const before = state.plan.seen.calls.length;
+      const asked = await call(ctx, "delegation-messages", `${state.door}/v1/messages`, { token: state.planOnly, method: "POST", body: { model: state.planModel, max_tokens: 64, messages: [{ role: "user", content: "Reply with the single word ok" }] } });
+      expect(asked, 200, "The delegated Messages call");
+      let answer; try { answer = JSON.parse(asked.text); } catch { /* checked below */ }
+      if (answer?.type !== "message" || answer.content?.[0]?.text !== "ok") fail("The delegated Messages call did not get a Messages reply that says ok.", asked.path);
+      if (state.plan.seen.calls.length !== before + 1) fail("The delegated Messages call did not reach the plan.", asked.path);
+      return asked.path;
     },
   },
   {
