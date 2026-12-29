@@ -148,7 +148,12 @@ const write = async (agentId, out) => {
   if (!text.includes(anchor)) fail("the registry has no Pi record to insert before");
   writeFileSync(join(root, registryPath), text.replace(anchor, `\n}, {\n${added.join("\n}, {\n")}${anchor}`));
   if (pinnedVersion(agentId) !== inRange) fail("the registry does not pin the new version");
-  const docs = run("git", ["grep", "-l", "-F", from, "--", "docs"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
+  let docs = [];
+  try {
+    docs = run("git", ["grep", "-l", "-F", from, "--", "docs"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
+  } catch (error) {
+    if (error.status !== 1 || error.stdout) throw error;
+  }
   const body = [
     `${harness.title} ${from} to ${inRange}, the newest release inside the proven range ${range.text}. Found at ${harness.where}.${newer(latest, inRange) ? ` The newest release overall is ${latest}; that one needs the adapter proved first.` : ""}`,
     "",
