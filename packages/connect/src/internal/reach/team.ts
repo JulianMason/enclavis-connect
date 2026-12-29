@@ -24,6 +24,7 @@ import { SkillSourceRefusal } from "../../packages/skill-fetch.js";
 import { createOwnSkill } from "../../packages/skill-library.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
 import type { GrantRegister } from "../agents/grants.js";
+import { parseModelWireProfile } from "../agents/model-wire-profile.js";
 import { isWireObject, isWireText, type WireObject, type WireValue } from "../agents/wire-value.js";
 import { listModelConnections } from "../persistence/model-connection-store.js";
 import { addClientKey, listPairedDevices, revokeClientKey } from "../persistence/paired-device-store.js";
@@ -162,7 +163,9 @@ export const createTeam = ({ database, link, connections, grants, resume, dataDi
     if (action === "add_model") {
       need("admin");
       const key = optional(input.key, 8192);
-      const ready = await connections.prepare({ kind: "add_model", authorityId: "local", provider: text(input.provider, 64), endpoint: text(input.endpoint, 2048), ...(input.label === undefined ? {} : { label: text(input.label, 120) }), credential: key === undefined ? { kind: "none" } : { kind: "api_key", value: key } }, undefined);
+      const asked = optional(input.wireProfile, 32);
+      const wireProfile = asked === undefined ? undefined : parseModelWireProfile(asked) ?? refuse("A wire profile is openai_compatible, anthropic_api or gemini_api.");
+      const ready = await connections.prepare({ kind: "add_model", authorityId: "local", provider: text(input.provider, 64), endpoint: text(input.endpoint, 2048), ...(input.label === undefined ? {} : { label: text(input.label, 120) }), ...(wireProfile === undefined ? {} : { wireProfile }), credential: key === undefined ? { kind: "none" } : { kind: "api_key", value: key } }, undefined);
       const applied = ready.status === "ready" ? await connections.apply(ready.planId, confirm(context)(ready)) : undefined;
       if (applied?.status !== "applied") refuse("Connect could not add that model connection.");
       return { schema: "TeamChangedV1", done: "The model connection was added for the whole team." };

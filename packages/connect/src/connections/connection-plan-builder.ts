@@ -3,6 +3,7 @@ import type { ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionCreden
 import { normalizeOAuthAudience, oauthAccountLabel, isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition, planOf } from "../internal/credentials/oauth-profile.js";
 import { OAUTH_SUBSCRIPTIONS, planSigningIn, type OAuthSubscriptionDefinition } from "../contracts/oauth-subscriptions.js";
+import { MODEL_PROVIDERS } from "../contracts/model-providers.js";
 import { closedSignIn } from "../internal/trust/trust-settings.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
@@ -249,7 +250,7 @@ export const buildConnectionPlan = async ({ database, protocolRegistry, state, c
     const modelKey = command.modelKey?.trim();
     const signInPlan = command.credential.kind === "oauth" ? planSigningIn(command.credential.tokenEndpoint, command.credential.clientId) : undefined;
     // A plan that speaks one dialect is added in it, whatever the caller named.
-    const wireProfile: ModelWireProfile = signInPlan?.wireProfile ?? command.wireProfile ?? "openai_compatible";
+    const wireProfile: ModelWireProfile = signInPlan?.wireProfile ?? command.wireProfile ?? MODEL_PROVIDERS.find((entry) => entry.endpoint === endpoint)?.wireProfile ?? "openai_compatible";
     const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
     const subscription = profile === undefined ? undefined : oauthSubscriptionDefinition(profile);
     if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "agentcard_user_token" || command.credential.kind === "harness_sign_in" || command.credential.kind === "client_credentials" && (command.credential.deliveryAudience !== undefined || carriesSecret(command.credential.clientSecret, [provider, endpoint, label, command.credential.tokenEndpoint, command.credential.clientId, ...command.credential.scopes])) || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (provider !== subscription.provider || endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint || command.credential.clientId !== subscription.publicClientId)))) return { reason: "invalid_command" };
