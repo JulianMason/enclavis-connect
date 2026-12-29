@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 143 covered, 56 missing, 7 pending live evidence.
+Totals: 144 covered, 56 missing, 7 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -254,6 +254,7 @@ The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.
 | Problem report to fix loop | hosted service | none | missing |
 | Local HTTP API | HTTP | none | missing |
 | A Send press in Enclavis approves one call | Enclavis socket | today-press | covered |
+| Enclavis ends the socket: a handshake refused for room-wake.binding.v1 is not asked again on later connects, each close after ready leaves the ready status at once and writes one remote_channel_closed line with its code, who closed and the protocol.error code, and the channel reconnects to ready | Enclavis socket | enclavis-channel-recovery | covered |
 | A signed webhook wakes Enclavis chat's Built tool with no model | public webhook | today-webhook | covered |
 | Gmail pushes new mail to a Built tool trigger, and the watch is made again | public webhook | today-gmail | covered |
 | Microsoft Graph tells a Built tool trigger about new mail, and the subscription is made again | public webhook | today-microsoft | covered |

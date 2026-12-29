@@ -7,6 +7,10 @@
 //   A POST with a validationToken query answers the token as text, as the backend spec asks for Microsoft.
 // gmail and graph: the provider calls Connect makes with the owner's connection key. Each call is kept in calls.
 // projects: given, the socket also offers room wake and lists these Projects, so the Account page shows them.
+// refuse: given, a handshake that asks for any of these capabilities gets protocol.error and a 1002 close, as the
+//   production box does for one it does not support. Each handshake's capabilities are kept in handshakes.
+// failReads: while above 0, each catalogue.search takes one off and gets protocol.error request_failed and a 1002
+//   close in place of its answer, as the production box did on 2026-12-29.
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -23,8 +27,8 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 // Connect's canonical JSON: keys sorted, no spaces.
 export const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(",")}]` : value !== null && typeof value === "object" ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}` : JSON.stringify(value);
 
-export const startEnclavis = ({ projects } = {}) => new Promise((resolve) => {
-  const state = { sockets: [], kinds: [], consents: [], exchanges: [], routes: new Map(), gmail: { calls: [], historyId: 5000, added: [] }, graph: { calls: [], subscriptions: new Map() } };
+export const startEnclavis = ({ projects, refuse = [] } = {}) => new Promise((resolve) => {
+  const state = { sockets: [], kinds: [], handshakes: [], failReads: 0, consents: [], exchanges: [], routes: new Map(), gmail: { calls: [], historyId: 5000, added: [] }, graph: { calls: [], subscriptions: new Map() } };
   const authorizations = new Map();
   // Each code names the attempt it was issued for; the exchange spends it.
   const codes = new Map();
@@ -144,7 +148,10 @@ export const startEnclavis = ({ projects } = {}) => new Promise((resolve) => {
       state.kinds.push(frame.kind);
       const { requestId, kind, payload } = frame;
       if (kind === "response") { socket.asks.get(requestId)?.(payload); socket.asks.delete(requestId); return; }
+      const refusal = (code, message) => { ws.send(JSON.stringify({ schema: "RemoteAuthorityServerEnvelopeV1", protocolVersion, socketGeneration: socket.generation, requestId, kind: "protocol.error", payload: { schema: "RemoteAuthorityErrorV1", status: "error", code, message } })); ws.close(1002, code); };
       if (kind === "handshake") {
+        state.handshakes.push(payload.capabilities);
+        if (refuse.some((each) => payload.capabilities.includes(each))) return refusal("unsupported_capabilities", "requested capabilities are unsupported");
         socket.generation = frame.socketGeneration;
         socket.readyAt = Date.now() + 1_000;
         return reply(requestId, "response", { schema: "RemoteAuthorityHandshakeResultV1", protocolVersion, principal: account.account_id, accountSessionGeneration: account.security_generation, capabilities: projects ? [...capabilities, "room-wake.v1", "room-wake.project.v1"] : capabilities, maximumInflight: 16, heartbeatMs: 15_000, maximumFrameBytes: 1_048_576 });
@@ -152,6 +159,7 @@ export const startEnclavis = ({ projects } = {}) => new Promise((resolve) => {
       if (kind === "projects.list" && projects) return reply(requestId, "response", { schema: "RoomWakeProjectsV1", projects });
       // Connect's own reads of the hosted side: an account with no hosted connections yet.
       if (kind === "connections.snapshot") return reply(requestId, "response", { schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "empty", generation: 0, models: [], toolSources: [] });
+      if (kind === "catalogue.search" && state.failReads > 0) { state.failReads -= 1; return refusal("request_failed", "request failed"); }
       if (kind === "catalogue.search") return reply(requestId, "response", { schema: "SearchPageV1", status: "empty", total: 0, authorityRevision: 0, nextCursor: null, items: [] });
       if (kind === "ping") return reply(requestId, "pong", { schema: "RemoteAuthorityPongV1", sentAt: payload.sentAt });
       if (kind === "registration.declare") return reply(requestId, "response", { schema: "RemoteAuthorityRegistrationResultV1", attachmentId: payload.attachmentId, referenceCount: 1 });
