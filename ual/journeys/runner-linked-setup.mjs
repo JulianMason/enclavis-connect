@@ -42,7 +42,7 @@ export const beforeStart = async (ctx, state) => {
   // The stand in tarballs and the pin file live in this run's own folder.
   const folder = join(ctx.dir, "standin");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  Object.assign(state, { stage: join(folder, "stage"), served: join(folder, "served"), argv: join(folder, "argv.log"), pin: join(folder, "pin.json"), link: join(ctx.home, ".local", "bin", "enclavis"), runtime: join(ctx.home, ".enclavis", "userdata", "server-runtime.json"), requests: [] });
+  Object.assign(state, { stage: join(folder, "stage"), served: join(folder, "served"), argv: join(folder, "argv.log"), calls: join(folder, "calls.log"), pin: join(folder, "pin.json"), link: join(ctx.home, ".local", "bin", "enclavis"), runtime: join(ctx.home, ".enclavis", "userdata", "server-runtime.json"), requests: [] });
   mkdirSync(state.served, { recursive: true });
   state.good = tarball(state, "good", "0.1.0-standin");
   // The test server: loopback http, every request counted, each answer held so the setup takes a while.

@@ -93,8 +93,9 @@ export interface RunnerBridge {
    * Runs the runner's service install once for each time it is not ready, then gives the state. With no
    * runner, that one try first puts the pinned runner here; a note says in plain words why it cannot.
    * Connect's own runner at a version other than the pin moves to the pin the same way, ready or not.
+   * again runs it for Connect's own ready runner too, so a service installed before gets a new model door.
    */
-  installOnce(): Promise<{ readonly state: RunnerState; readonly note?: string }>;
+  installOnce(again?: boolean): Promise<{ readonly state: RunnerState; readonly note?: string }>;
   /** As state, but installing while installOnce runs, so a wait can say the runner is being set up. */
   shown(): Promise<RunnerShown>;
 }
@@ -165,9 +166,9 @@ const running = async (place: RunnerPlace): Promise<{ readonly port: number; rea
  * logs go into problem reports. A service command waits for the runner to stop (the service manager
  * allows it up to 90 s, which the runner gives 120 s), so it gets more time than that.
  */
-const runner = (place: RunnerPlace, args: readonly string[], failed?: (why: Record<string, string>) => void): Promise<string | undefined> => new Promise((resolve) => {
+const runner = (place: RunnerPlace, args: readonly string[], failed?: (why: Record<string, string>) => void, environment?: Record<string, string>): Promise<string | undefined> => new Promise((resolve) => {
   const timeout = args[0] === "service" ? 180_000 : 60_000;
-  execFile(place.command, [...args, "--base-dir", place.baseDir], { timeout, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+  execFile(place.command, [...args, "--base-dir", place.baseDir], { timeout, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, ...environment } }, (error, stdout, stderr) => {
     const reason = error === null ? undefined : stderr.split("\n").map((line) => line.trim()).filter(Boolean).at(-1)?.split(homedir()).join("~").slice(0, 200);
     if (error !== null) failed?.({ exit: error.killed ? "timeout" : error.signal ?? String(error.code), ...(reason === undefined ? {} : { reason }) });
     resolve(error === null ? stdout : undefined);
@@ -211,7 +212,8 @@ const ticketFor = async (port: number, token: string): Promise<string | 401 | un
   return typeof said?.ticket === "string" && said.ticket.length > 0 ? said.ticket : undefined;
 };
 
-export const createRunnerBridge = (options: { readonly paused: () => boolean; readonly log?: (line: Record<string, string>) => void; readonly changed?: () => void }): RunnerBridge => {
+/** environment: what the runner's service install is given, the model door's origin and pass file path. */
+export const createRunnerBridge = (options: { readonly paused: () => boolean; readonly log?: (line: Record<string, string>) => void; readonly changed?: () => void; readonly environment?: () => Record<string, string> }): RunnerBridge => {
   const log = options.log ?? ((line) => console.error(JSON.stringify(line)));
   const sockets = new Set<WebSocket>();
   let held: { readonly place: RunnerPlace; readonly token: string; readonly expiresAt: number } | undefined;
@@ -378,13 +380,14 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
     activity: () => ({ open: sockets.size }),
     state,
     shown: async () => trying !== undefined ? "installing" : await state(),
-    installOnce: async () => {
+    installOnce: async (again = false) => {
       const now = await state();
       // Only a Connect that finds the runner where it is installed puts one there, or moves its own to a new pin.
-      const puts = connectEnvironment.runner() === undefined && (now === "missing" || await runnerBehind());
+      const own = connectEnvironment.runner() === undefined;
+      const puts = own && (now === "missing" || await runnerBehind());
       const note = puts ? await runnerNote(log) : undefined;
       if (note !== undefined) return { state: now, note };
-      if (now !== "not_ready" && !puts) return { state: now };
+      if (now !== "not_ready" && !puts && !(again && own && now === "ready")) return { state: now };
       // A press while the one try still runs waits for it, so a slow download is not cut short.
       if (installTried || trying !== undefined) return { state: await trying ?? now };
       installTried = true;
@@ -399,7 +402,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
         if (place !== undefined && put !== undefined) await setAsideOther(place.baseDir, put, () => runner(place, ["service", "uninstall"]), log).catch(() => log({ event: "runner_setup", outcome: "set_aside_failed" }));
         // The pin is the authority over a runner Connect put, so a pin moved back replaces the newer service.
         let why: Record<string, string> = {};
-        const started = place !== undefined && await runner(place, ["service", "install", ...(put !== undefined ? ["--allow-downgrade"] : [])], (said) => { why = said; }) !== undefined;
+        const started = place !== undefined && await runner(place, ["service", "install", ...(put !== undefined ? ["--allow-downgrade"] : [])], (said) => { why = said; }, options.environment?.()) !== undefined;
         if (place !== undefined) log({ event: "runner_install", outcome: started ? "ok" : "failed", ...why });
         // The service starts the runner just after its install returns, so the setup ends when the runner answers.
         for (let wait = 0; started && wait < 60 && await state() !== "ready"; wait += 1) await sleep(250);
