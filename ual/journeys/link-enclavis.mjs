@@ -3,11 +3,14 @@
 // The opened address never reaches the real site: it gets a page that reads it as the web does
 // (connectLinkDelivery.ts, readConnectLink) and pairs as Enclavis web with sealed-link-web over the
 // real relay. The owner types the six digits it shows. The web links and reads Connect, the same
-// link cannot pair twice, and Activity says what the press did.
+// link cannot pair twice, and Activity says what the press did. Once linked, the web signs this Connect
+// in to the member's Enclavis account with no press on the Mac: Connect begins the sign in, the team
+// cloud consents for its member at a stand in Enclavis on loopback, and the web hands the code back.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { openBrowser } from "../lib/browser.mjs";
+import { startEnclavis } from "../lib/enclavis.mjs";
 import { csp, pause, relay } from "../lib/phone.mjs";
 import { fail, repo } from "../lib/scratch.mjs";
 
@@ -78,6 +81,14 @@ export const both = async (browser, name) => {
   await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await pause(400);
   return [light, dark];
+};
+const account = async (ctx, name) => { const read = await ctx.check(name, "enclavis-connect control enclavis.account query '{}'", "EnclavisAccountSnapshotV1"); return { ...JSON.parse(read.out), path: read.path }; };
+
+/** Connect signs in to a stand in Enclavis on loopback, which also plays the team cloud's consent. */
+export const beforeStart = async (ctx, state) => {
+  state.enclavis = await startEnclavis();
+  ctx.onStop(() => state.enclavis.stop());
+  Object.assign(ctx.env, { ENCLAVIS_CONNECT_DEPLOYMENT: state.enclavis.origin, ENCLAVIS_CONNECT_SIGN_IN_ORIGIN: state.enclavis.origin });
 };
 const enclavisRow = (browser) => browser.evaluate(`(() => { const row = document.querySelector("[data-find=set-enclavis]"); row?.scrollIntoView({ block: "center" }); return row?.innerText ?? ""; })()`);
 
@@ -188,6 +199,48 @@ export const steps = [
       const homeSaved = ctx.save("home-after.txt", home);
       if (home.includes(linkSay) || !home.includes("Linked to")) fail("Home is not the companion after the web linked.", homeSaved, await browser.shot("home-not-companion"));
       return [web, listed.path, done, homeSaved, await browser.shot("home-after")];
+    },
+  },
+  {
+    user: "The linked web signs this Connect in to the member's Enclavis account. The team cloud consents for its signed in member, and the web hands back the code.",
+    see: "Before, the account is signed out and the channel to Enclavis is idle. No browser opens on the Mac. A code returned with a state that is not the attempt's is refused and nothing is signed in. With the attempt's own state the account is ready, the channel opens and Enclavis gets its handshake, with no second press.",
+    run: async (ctx, state) => {
+      const { enclavis } = state;
+      const before = await account(ctx, "account-before");
+      if (before.state !== "signed_out" || before.channel?.socketGeneration !== 0) fail("The account was not signed out with an idle channel before the web signed in.", before.path);
+      const early = await state.tab(`control("enclavis.finish_sign_in", "commit", { code: "code_guess", state: "not-begun" })`);
+      const afterEarly = await account(ctx, "account-after-early");
+      const started = await state.tab(`control("enclavis.sign_in", "commit", {})`);
+      const challenge = started?.status === 200 ? started.body : {};
+      const page = URL.parse(challenge.authorizationUrl ?? "");
+      const tabs = await (await fetch(`http://127.0.0.1:${readFileSync(join(ctx.dir, "browser-profile", "DevToolsActivePort"), "utf8").split("\n")[0]}/json/list`, { redirect: "error" })).json();
+      const openedOnMac = tabs.filter((each) => each.url.startsWith(enclavis.origin)).length;
+      const consent = page === null ? { status: "no page" } : await fetch(`${enclavis.origin}/internal/connect/native-consent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ member_id: "member_ual", name: "Ada Owner", authorization_id: page.searchParams.get("authorization_id"), state: page.searchParams.get("state"), assurance: "team_cloud_session" }) }).then(async (answer) => ({ status: answer.status, ...await answer.json() }));
+      const back = URL.parse(consent.redirect_url ?? "");
+      const code = back?.searchParams.get("code") ?? ""; const returned = back?.searchParams.get("state") ?? "";
+      const wrong = await state.tab(`control("enclavis.finish_sign_in", "commit", ${JSON.stringify({ code, state: `${returned}x` })})`);
+      const afterWrong = await account(ctx, "account-after-wrong-state");
+      const exchangedAfterWrong = enclavis.exchanges.length;
+      const finished = await state.tab(`control("enclavis.finish_sign_in", "commit", ${JSON.stringify({ code, state: returned })})`);
+      const socket = await enclavis.waitReady();
+      for (let tries = 0; tries < 40; tries += 1) { const read = JSON.parse((await ctx.type("enclavis-connect control enclavis.account query '{}'")).out || "{}"); if (read.state === "ready" && read.channel?.socketGeneration > 0) break; await pause(250); }
+      const after = await account(ctx, "account-after");
+      const saved = ctx.save("web-sign-in.json", JSON.stringify({
+        before: { state: before.state, socketGeneration: before.channel?.socketGeneration },
+        early: { status: early?.status, body: early?.body, state: afterEarly.state, principal: afterEarly.principal ?? null },
+        signIn: { status: started?.status, page: page === null ? null : `${page.origin}${page.pathname}`, openedOnMac },
+        consent: { status: consent.status, redirect: back === null ? null : `${back.origin}${back.pathname}`, consents: enclavis.consents.length },
+        wrongState: { status: wrong?.status, body: wrong?.body, state: afterWrong.state, principal: afterWrong.principal ?? null, socketGeneration: afterWrong.channel?.socketGeneration, exchanges: exchangedAfterWrong },
+        finish: { status: finished?.status },
+        after: { state: after.state, principal: after.principal ?? null, socketGeneration: after.channel?.socketGeneration, channel: after.channel?.state, handshake: enclavis.kinds.includes("handshake"), socketReady: socket, exchanges: enclavis.exchanges.length },
+      }, null, 2));
+      if (early?.status !== 409 || afterEarly.state !== "signed_out" || afterEarly.principal !== undefined) fail("A code with no sign in begun was not refused, or the account left signed out.", saved);
+      if (started?.status !== 200 || page === null || page.origin !== enclavis.origin || page.pathname !== "/connect/authorize") fail("The linked web could not begin the Enclavis sign in.", saved);
+      if (openedOnMac !== 0) fail("The sign in opened a browser page on the Mac.", saved);
+      if (consent.status !== 200 || back === null || !code) fail("The team cloud consent gave no code back.", saved);
+      if (wrong?.status !== 409 || afterWrong.state === "ready" || afterWrong.principal !== undefined || afterWrong.channel?.socketGeneration !== 0 || exchangedAfterWrong !== 0) fail("A code with the wrong state was not refused, or it signed in.", saved);
+      if (finished?.status !== 200 || after.state !== "ready" || after.principal !== "acct_ual_owner" || !(after.channel?.socketGeneration > 0) || !enclavis.kinds.includes("handshake") || !socket) fail("The web finished the sign in, but the account is not ready with an open channel and a handshake.", saved);
+      return [before.path, afterEarly.path, afterWrong.path, after.path, saved];
     },
   },
   {

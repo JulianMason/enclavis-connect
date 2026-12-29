@@ -178,6 +178,9 @@
                     "$ref": "#/components/schemas/enclavis.sign_in.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/enclavis.finish_sign_in.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/enclavis.cancel_sign_in.commit"
                   },
                   {
@@ -2166,6 +2169,22 @@
           }
         },
         "title": "ScheduleChangeV1"
+      },
+      "EnclavisFinishSignInV1": {
+        "type": "object",
+        "required": [
+          "code",
+          "state"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "title": "EnclavisFinishSignInV1"
       },
       "CommunityQueryV1": {
         "type": "object",
@@ -6329,6 +6348,34 @@
             "examples": [
               {}
             ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "enclavis.finish_sign_in.commit": {
+        "type": "object",
+        "title": "enclavis.finish_sign_in commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "enclavis.finish_sign_in"
+          },
+          "input": {
+            "$ref": "#/components/schemas/EnclavisFinishSignInV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -12370,6 +12417,7 @@
               "invocations.plan_limits",
               "invocations.tool_calls",
               "enclavis.sign_in",
+              "enclavis.finish_sign_in",
               "enclavis.cancel_sign_in",
               "enclavis.sign_out",
               "enclavis.retry",

@@ -283,6 +283,13 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       try { return { status: 200, body: JSON.stringify(await enclavis.beginSignIn()) }; }
       catch (error) { if (error instanceof EnclavisSigningOutError) return { status: 409, body: JSON.stringify({ error: "enclavis_signing_out" }) }; console.error(`Enclavis sign in failed: ${error instanceof Error ? error.message : String(error)}`); return { status: 502, body: JSON.stringify({ error: "enclavis_unreachable" }) }; }
     }
+    if (path === "/enclavis/finish-sign-in") {
+      if (enclavis === undefined) return unavailable("enclavis_unavailable");
+      const { code, state } = JSON.parse(raw) as { code: string; state: string };
+      const outcome = await enclavis.finishSignIn(code, state);
+      if (outcome === "completed") return accountAnswer(enclavis);
+      return outcome === "invalid" ? { status: 409, body: JSON.stringify({ error: "enclavis_sign_in_not_pending" }) } : { status: 502, body: JSON.stringify({ error: outcome === "store_failed" ? "enclavis_store_failed" : "enclavis_unreachable" }) };
+    }
     if (path === "/enclavis/room-wake") {
       if (enclavis === undefined) return unavailable("enclavis_unavailable");
       const asked = JSON.parse(raw) as { change: unknown; window?: boolean };

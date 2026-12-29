@@ -47,6 +47,7 @@ export type ControlInputTypesV1 = {
   "tokens.change commit": Fields<"tokens_change">["change"];
   "schedules.change commit": ScheduleChangeV1;
   "enclavis.room_wake commit": RoomWakeChangeV1;
+  "enclavis.finish_sign_in commit": Fields<"enclavis_finish_sign_in">;
   "community.read query": Fields<"community_read">;
   "community.change commit": CommunityChangeV1;
   "feedback.preview query": Fields<"feedback_preview">;

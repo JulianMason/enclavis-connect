@@ -52,12 +52,14 @@ export const phoneAsksChange = (raw: string): boolean => allowedBy(CHANGES, raw)
 
 /**
  * What the Enclavis web link may not send. The link is the owner's seat, so it runs every other action
- * as the window does: pairing, reach and the relay, shared sets, the team and the Enclavis account
- * stay on the Mac, as do a harness's sign in, where and how Connect listens and runs, anything shown on
- * the Mac's own screen, and the window's answer to a program's ask, which the link gives with a passkey.
+ * as the window does: pairing, reach and the relay, shared sets, the team and the Enclavis account,
+ * all but its sign in, stay on the Mac, as do a harness's sign in, where and how Connect listens and
+ * runs, anything shown on the Mac's own screen, and the window's answer to a program's ask, which the
+ * link gives with a passkey.
  */
 const LINK_LOCAL_FAMILIES = /^(devices|sets|team|enclavis|presentation)\./;
-const LINK_OPEN_IN_FAMILIES = new Set(["devices.read", "enclavis.room_wake"]);
+// The link signs this Connect in to the member's own Enclavis account: the team cloud consents and the link hands back the code.
+const LINK_OPEN_IN_FAMILIES = new Set(["devices.read", "enclavis.room_wake", "enclavis.sign_in", "enclavis.finish_sign_in"]);
 const LINK_LOCAL = new Set(["product.network", "product.api", "product.lan", "product.command_line", "product.lifecycle", "workbench.open", "agents.start_in_terminal", "browser.open_store", "mcp_apps.open", "browser_access.change", "agents.claude_sign_in"]);
 export const linkSeatAllows = (raw: string): boolean => {
   let sent: { actionId?: unknown; input?: { op?: unknown } | null };

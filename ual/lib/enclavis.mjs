@@ -1,5 +1,6 @@
 // A loopback stand in for Enclavis, and for the Gmail and Microsoft Graph APIs. It is not Enclavis.
 // account: the native sign in Connect starts, with a fake account. Each grant is base64url claims, a dot, then random.
+//   consent: the team cloud's POST /internal/connect/native-consent consents for its member and answers the redirect.
 // socket: the remote channel at /v1/connect/remote-authority. It answers the handshake with catalogue serve and webhook
 //   delivery, makes public addresses at /hooks/<routeId>, and sends Enclavis chat's asks with serve().
 // hooks: a POST to a public address goes to Connect as webhook.deliver, and answers with Connect's webhook.result.
@@ -23,8 +24,11 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 export const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(",")}]` : value !== null && typeof value === "object" ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}` : JSON.stringify(value);
 
 export const startEnclavis = ({ projects } = {}) => new Promise((resolve) => {
-  const state = { sockets: [], kinds: [], routes: new Map(), gmail: { calls: [], historyId: 5000, added: [] }, graph: { calls: [], subscriptions: new Map() } };
+  const state = { sockets: [], kinds: [], consents: [], exchanges: [], routes: new Map(), gmail: { calls: [], historyId: 5000, added: [] }, graph: { calls: [], subscriptions: new Map() } };
   const authorizations = new Map();
+  // Each code names the attempt it was issued for; the exchange spends it.
+  const codes = new Map();
+  const back = (id, asked) => { const code = `code_${randomBytes(8).toString("hex")}`; codes.set(code, id); return `${asked.redirect_uri}?code=${code}&state=${encodeURIComponent(asked.state)}`; };
   const waiting = new Map();
   const pending = (deliveryId, authorizationId) => ({ schema_version: "pending-session-delivery.v1", status: "pending_ack", delivery_id: deliveryId, pending_value: randomBytes(24).toString("base64url"), credential_channel: "macos_companion_refresh", native_authorization_id: authorizationId });
 
@@ -35,12 +39,31 @@ export const startEnclavis = ({ projects } = {}) => new Promise((resolve) => {
       return json(response, 200, { schema_version: "native-authorization-preparation.v1", authorization_id: id, expires_at: new Date(Date.now() + 600_000).toISOString(), browser_authorization_url: `${state.origin}/connect/authorize?authorization_id=${id}&state=${encodeURIComponent(sent.state)}` });
     }
     if (url.pathname === "/connect/authorize") {
-      const asked = authorizations.get(url.searchParams.get("authorization_id"));
-      response.writeHead(302, { location: `${asked.redirect_uri}?code=code_${randomBytes(8).toString("hex")}&state=${encodeURIComponent(asked.state)}` });
+      const id = url.searchParams.get("authorization_id");
+      const asked = authorizations.get(id);
+      response.writeHead(302, { location: back(id, asked) });
       return response.end() && true;
     }
+    // The team cloud's consent for its signed in member, as the backend spec asks: the member's own Connect started this attempt.
+    if (url.pathname === "/internal/connect/native-consent" && request.method === "POST") {
+      const asked = authorizations.get(sent.authorization_id);
+      if (asked === undefined) return json(response, 404, { error: "authorization_not_found" });
+      if (sent.state !== asked.state || typeof sent.member_id !== "string" || !sent.member_id || typeof sent.name !== "string" || !sent.name || typeof sent.assurance !== "string" || !sent.assurance) return json(response, 400, { error: "consent_refused" });
+      state.consents.push({ member_id: sent.member_id, name: sent.name, assurance: sent.assurance, authorization_id: sent.authorization_id });
+      return json(response, 200, { redirect_url: back(sent.authorization_id, asked) });
+    }
     const native = /^\/v1\/auth\/native\/authorizations\/([^/]+)\/(code-ack|exchange)$/.exec(url.pathname);
-    if (native) return json(response, 200, native[2] === "code-ack" ? { acknowledged: true } : pending(`dlv_${randomBytes(8).toString("hex")}`, native[1]));
+    if (native) {
+      // Only the code issued for this attempt, with the verifier, redirect and state Connect began it with, is exchanged.
+      const id = decodeURIComponent(native[1]); const asked = authorizations.get(id);
+      if (asked === undefined || codes.get(sent.authorization_code) !== id) return json(response, 400, { error: "invalid_grant" });
+      if (native[2] === "code-ack") return json(response, 200, { acknowledged: true });
+      const verified = createHash("sha256").update(String(sent.code_verifier)).digest("base64url") === asked.code_challenge && sent.redirect_uri === asked.redirect_uri && sent.state === asked.state;
+      codes.delete(sent.authorization_code);
+      if (!verified) return json(response, 400, { error: "invalid_grant" });
+      state.exchanges.push(id);
+      return json(response, 200, pending(`dlv_${randomBytes(8).toString("hex")}`, id));
+    }
     if (url.pathname === "/v1/auth/refresh") return json(response, 200, pending(`dlv_${randomBytes(8).toString("hex")}`, null));
     const ack = /^\/v1\/auth\/session-deliveries\/([^/]+)\/ack$/.exec(url.pathname);
     if (ack) return json(response, 200, { schema_version: "acknowledged-session-delivery.v1", status: "acknowledged", delivery_id: decodeURIComponent(ack[1]), credential_channel: "macos_companion_refresh", access_token: `${Buffer.from(JSON.stringify(account)).toString("base64url")}.${randomBytes(24).toString("base64url")}`, expires_in: 3600 });
@@ -127,6 +150,9 @@ export const startEnclavis = ({ projects } = {}) => new Promise((resolve) => {
         return reply(requestId, "response", { schema: "RemoteAuthorityHandshakeResultV1", protocolVersion, principal: account.account_id, accountSessionGeneration: account.security_generation, capabilities: projects ? [...capabilities, "room-wake.v1", "room-wake.project.v1"] : capabilities, maximumInflight: 16, heartbeatMs: 15_000, maximumFrameBytes: 1_048_576 });
       }
       if (kind === "projects.list" && projects) return reply(requestId, "response", { schema: "RoomWakeProjectsV1", projects });
+      // Connect's own reads of the hosted side: an account with no hosted connections yet.
+      if (kind === "connections.snapshot") return reply(requestId, "response", { schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "empty", generation: 0, models: [], toolSources: [] });
+      if (kind === "catalogue.search") return reply(requestId, "response", { schema: "SearchPageV1", status: "empty", total: 0, authorityRevision: 0, nextCursor: null, items: [] });
       if (kind === "ping") return reply(requestId, "pong", { schema: "RemoteAuthorityPongV1", sentAt: payload.sentAt });
       if (kind === "registration.declare") return reply(requestId, "response", { schema: "RemoteAuthorityRegistrationResultV1", attachmentId: payload.attachmentId, referenceCount: 1 });
       if (kind === "webhook.route") {

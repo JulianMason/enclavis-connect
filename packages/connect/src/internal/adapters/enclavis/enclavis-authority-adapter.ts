@@ -5,7 +5,7 @@ import type { Catalogue } from "../../../catalogue/index.js";
 import type { Connections } from "../../../connections/index.js";
 import type { ConnectionCommandV1, ConnectionPlanV1, ConnectionResultV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, EnclavisHostedStopV1, EnclavisSignInChallengeV1, InvocationInspectRequestV1, InvocationInspectionV1, InvocationOutcomeV1, InvocationRequestV1, OwnerConfirmationV1, ResourceAddressV1, ResourceDescriptionV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../../../contracts/types.js";
 import { sendOutbound } from "../../upstream/http-request.js";
-import type { EnclavisAccountSession } from "./account-session.js";
+import type { EnclavisAccountSession, EnclavisSignInOutcomeV1 } from "./account-session.js";
 import { createRemoteChannel, RemoteRefusalError, type CatalogueServeHandlerV1, type RemoteChannel } from "./remote-channel.js";
 import { createRemoteInput } from "./remote-input.js";
 import { catalogueServeBusy, startCatalogueServe, type CatalogueServeOptions } from "./catalogue-serve.js";
@@ -64,6 +64,7 @@ export interface EnclavisAuthorityAdapter {
   /** The Enclavis access token while signed in, refreshed first when asked. */
   accessToken(forceRefresh?: boolean): Promise<string | undefined>;
   beginSignIn(): Promise<EnclavisSignInChallengeV1>;
+  finishSignIn(code: string, state: string): Promise<EnclavisSignInOutcomeV1>;
   signOut(): Promise<void>;
   cancelSignIn(): void;
   retryRefused(): Promise<void>;
@@ -238,6 +239,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     catalogue,
     accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, ...(snapshot.state === "ready" && unanswered.size > 0 ? { state: "unavailable", reason: "enclavis_not_answering" } as const : {}), channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }), ...(snapshot.state === "ready" && hostedStop !== undefined ? { hostedStop } : {}) }; },
     beginSignIn: () => account.beginSignIn(),
+    finishSignIn: (code, state) => account.finishSignIn(code, state),
     signOut: () => { lastGood.clear(); hostedStop = undefined; return channel.signOut(); },
     cancelSignIn: () => account.cancelSignIn(),
     retryRefused: () => channel.retryRefused(),
