@@ -1,6 +1,6 @@
 {
   "name": "@enclavis/desktop",
-  "version": "0.1.0-c4.5",
+  "version": "0.1.0-c4.6",
   "private": true,
   "scripts": {
     "build": "pnpm --filter @enclavis/web build && node ../../scripts/build-desktop.mjs"

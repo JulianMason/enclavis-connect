@@ -1,6 +1,6 @@
 {
   "name": "@enclavis/connect-sdk",
-  "version": "0.1.0-c4.5",
+  "version": "0.1.0-c4.6",
   "description": "Portable Enclavis Connect Product Control and executable-integration SDK",
   "license": "MIT",
   "type": "module",
