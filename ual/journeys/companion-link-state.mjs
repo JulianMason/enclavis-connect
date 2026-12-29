@@ -1,13 +1,16 @@
 // The companion keeps true link state. Linked to the Enclavis web over the real relay (the check page from
-// link-enclavis), the companion shows the Updates row from Settings, Check for updates included. This browser
-// window cannot replace the Connect app, so there the press says to open the Connect app, in both places.
-// "Last reached" moves on its own while the window stays open. Full Settings says Linked to Enclavis, not the
-// link offer, and keeps Link Enclavis for another browser. Last, Connect stops hard, as an update stops it,
-// while the web holds its link: what Connect keeps of the last contact is at most 90 seconds old.
+// link-enclavis), the companion shows the Updates row from Settings, Check for updates included, and with an
+// older version kept, Go back to it. Every press in that row sits inside the narrow companion card at each window
+// size Connect uses. This browser window cannot replace the Connect app, so there the press says to open the
+// Connect app, in both places. "Last reached" moves on its own while the window stays open. Full Settings says
+// Linked to Enclavis and offers Open Enclavis and Unlink, never the link again. Connect stops hard, as an update
+// stops it, while the web holds its link: what Connect keeps of the last contact is at most 90 seconds old.
+// Last, Connect starts again, Unlink in full Settings drops the link, and the row offers Link Enclavis again.
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { openBrowser } from "../lib/browser.mjs";
+import { openBrowser, openWindow } from "../lib/browser.mjs";
 import { csp, pause, relay } from "../lib/phone.mjs";
 import { fail, repo } from "../lib/scratch.mjs";
 import { both, pageScript, tabOf, waitFor } from "./link-enclavis.mjs";
@@ -20,6 +23,20 @@ const reachedOf = (text) => text.match(/Last reached ([^.]+)\./)?.[1];
 const enclavisRow = (browser) => browser.evaluate(`(() => { const row = document.querySelector("[data-find=set-enclavis]"); row?.scrollIntoView({ block: "center" }); return { text: row?.innerText ?? "", presses: [...(row?.querySelectorAll("button") ?? [])].map((each) => each.innerText) }; })()`);
 /** The Updates row as the person meets it: its words, and whether Check for updates can be pressed and why not. */
 const updatesRow = (browser) => browser.evaluate(`(() => { const row = document.querySelector("[data-find=set-updates]"); row?.scrollIntoView({ block: "center" }); const press = [...(row?.querySelectorAll("button") ?? [])].find((each) => each.innerText === "Check for updates"); return { text: row?.innerText ?? "", press: press ? { off: press.getAttribute("aria-disabled") === "true", why: press.title } : null }; })()`);
+
+/** Each press in the Updates row, and whether its whole box sits inside the card that holds the row. */
+const updatesFit = (browser) => browser.evaluate(`(() => {
+  const row = document.querySelector("[data-find=set-updates]"); row?.scrollIntoView({ block: "center" });
+  const card = row?.closest(".list")?.getBoundingClientRect();
+  return [...(row?.querySelectorAll("button") ?? [])].map((each) => {
+    const box = each.getBoundingClientRect();
+    const inside = !!card && box.left >= card.left - 0.5 && box.right <= card.right + 0.5 && box.top >= card.top - 0.5 && box.bottom <= card.bottom + 0.5;
+    return { press: each.innerText, inside, box: [box.left, box.top, box.right, box.bottom].map(Math.round), card: card && [card.left, card.top, card.right, card.bottom].map(Math.round) };
+  });
+})()`);
+/** The Connect window's first size and its smallest (tauri.conf.json), and this browser's own. */
+const windowSizes = [[980, 760], [800, 651], [1280, 860]];
+const KEPT = ["0.1.0-c4.3", "0.1.0-c4.2"];
 
 export const steps = [
   {
@@ -38,6 +55,16 @@ export const steps = [
         browser.root.send("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: js ? "text/javascript" : "text/html" }, { name: "content-security-policy", value: csp }], body: Buffer.from(body).toString("base64") }).catch(() => {});
       });
       await browser.root.send("Fetch.enable", { patterns: [{ urlPattern: `${site}*`, requestStage: "Request" }] });
+      // Two service versions kept on this Mac, as an update leaves them: the running one in its version folder behind
+      // the connectd link, and an older one. Updates then offers Go back to the older one.
+      const runtime = join(ctx.data, "runtime");
+      for (const version of KEPT) {
+        mkdirSync(join(runtime, version), { recursive: true, mode: 0o700 });
+        writeFileSync(join(runtime, version, "runtime-manifest.json"), JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version, schema_version: 1_000_000 }));
+      }
+      renameSync(join(runtime, "connectd"), join(runtime, KEPT[0], "Enclavis Connect"));
+      writeFileSync(join(runtime, KEPT[1], "Enclavis Connect"), "");
+      symlinkSync(`${KEPT[0]}/Enclavis Connect`, join(runtime, "connectd"));
       return [relayed.path, link.path];
     },
   },
@@ -69,13 +96,26 @@ export const steps = [
     },
   },
   {
-    user: "Looks at Updates in the companion.",
-    see: "The Updates row from Settings with Check for updates. This browser window cannot replace the Connect app, so the press says to open the Connect app, as it does in Settings.",
+    user: "Looks at Updates in the companion, in the Connect window's first size, its smallest, and a wide one.",
+    see: "The Updates row from Settings with Go back to the kept version and Check for updates, both whole inside the card at every size. This browser window cannot replace the Connect app, so the press says to open the Connect app, as it does in Settings.",
     run: async (ctx, state) => {
-      state.companionUpdates = await updatesRow(state.browser);
-      const saved = ctx.save("companion-updates.json", JSON.stringify(state.companionUpdates, null, 2));
-      if (!state.companionUpdates.press) fail("The companion has no Check for updates press.", saved, await state.browser.shot("companion-no-update-press"));
-      return [saved, await state.browser.shot("companion-updates")];
+      const { browser } = state;
+      state.companionUpdates = await updatesRow(browser);
+      const fit = [];
+      const shots = [];
+      for (const [width, height] of windowSizes) {
+        await browser.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await pause(400);
+        fit.push({ width, height, presses: await updatesFit(browser) });
+        shots.push(await browser.shot(`companion-updates-${width}x${height}`));
+      }
+      await browser.send("Emulation.clearDeviceMetricsOverride");
+      const saved = ctx.save("companion-updates.json", JSON.stringify({ row: state.companionUpdates, fit }, null, 2));
+      if (!state.companionUpdates.press) fail("The companion has no Check for updates press.", saved, shots);
+      if (!fit.every((each) => each.presses.some((press) => press.press === `Go back to ${KEPT[1]}`))) fail("The companion offers no Go back to the kept version.", saved, shots);
+      const out = fit.filter((each) => !each.presses.every((press) => press.inside));
+      if (out.length) fail(`A press in the companion's Updates row runs out of its card at ${out.map((each) => `${each.width}x${each.height}`).join(", ")}.`, saved, shots);
+      return [saved, ...shots];
     },
   },
   {
@@ -100,7 +140,7 @@ export const steps = [
   },
   {
     user: "Clicks Show full Connect, Skip for now, then Settings.",
-    see: "The Enclavis web row says Linked to Enclavis and when it last reached this computer, not the link offer. Link Enclavis stays, for another browser. The Updates row reads as it does in the companion. Light and dark.",
+    see: "The Enclavis web row says Linked to Enclavis and when it last reached this computer, with Open Enclavis and Unlink as the companion has them. It does not offer Link Enclavis. The Updates row reads as it does in the companion. Light and dark.",
     run: async (ctx, state) => {
       const { browser } = state;
       await browser.click("Show full Connect");
@@ -114,6 +154,8 @@ export const steps = [
       const shot = await browser.shot("settings-updates");
       const saved = ctx.save("settings.json", JSON.stringify({ enclavis: row, updates, companionUpdates: state.companionUpdates }, null, 2));
       if (!row.text.includes("Linked to Enclavis") || row.text.includes("Opens Enclavis in your browser")) fail("Settings does not say the link is live.", saved, shots[0]);
+      if (row.presses.includes("Link Enclavis")) fail("Settings offers Link Enclavis while linked.", saved, shots[0]);
+      if (!row.presses.includes("Open Enclavis") || !row.presses.includes("Unlink")) fail("Settings does not offer Open Enclavis and Unlink while linked.", saved, shots[0]);
       if (JSON.stringify(updates) !== JSON.stringify(state.companionUpdates)) fail("Settings and the companion show different Updates rows.", saved, shot);
       return [saved, shot, ...shots];
     },
@@ -135,6 +177,28 @@ export const steps = [
       if (before?.status !== 200) fail("The web lost its link before the stop.", saved);
       if (stoppedAt - kept > 90_000) fail("Connect kept a last contact older than 90 seconds after a hard stop.", saved);
       return [saved];
+    },
+  },
+  {
+    user: "Opens Connect again, goes to Settings, clicks Unlink in the Enclavis web row and confirms.",
+    see: "The row stops saying Linked to Enclavis and offers Link Enclavis again. Light and dark.",
+    run: async (ctx, state) => {
+      const { browser } = state;
+      await ctx.start();
+      const link = await openWindow(ctx, state);
+      await browser.click("Settings");
+      await browser.see("Phone remote", { name: "no-settings-again" });
+      const before = await enclavisRow(browser);
+      await browser.click("Unlink");
+      await browser.see("Unlink Enclavis?", { name: "no-unlink-ask" });
+      await browser.click("Unlink");
+      let after = await enclavisRow(browser);
+      for (const deadline = Date.now() + 20_000; !after.presses.includes("Link Enclavis") && Date.now() < deadline; after = await enclavisRow(browser)) await pause(300);
+      const shots = await both(browser, "settings-unlinked");
+      const saved = ctx.save("settings-unlinked.json", JSON.stringify({ before, after }, null, 2));
+      if (!before.presses.includes("Unlink")) fail("Settings did not offer Unlink after Connect started again.", saved, shots[0]);
+      if (!after.presses.includes("Link Enclavis") || after.text.includes("Linked to Enclavis")) fail("After Unlink, Settings does not offer Link Enclavis.", saved, shots[0]);
+      return [link, saved, ...shots];
     },
   },
 ];

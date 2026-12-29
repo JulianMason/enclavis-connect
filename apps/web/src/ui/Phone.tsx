@@ -139,8 +139,9 @@ export function PhoneSettings() {
   const holds = useHolds();
   const [status, reread] = usePhones();
   const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState<"off" | "trust" | "untrust" | PhoneStatus["devices"][number]>();
+  const [asking, setAsking] = useState<"off" | "trust" | "untrust" | "unlink" | PhoneStatus["devices"][number]>();
   const [refused, setRefused] = useState<string>();
+  const [webRefused, setWebRefused] = useState<string>();
   const linking = useLinkEnclavis(reread);
   if (!holds || status === undefined) return null;
   const change = async (input: Parameters<typeof holds.changePhone>[0]) => {
@@ -151,6 +152,7 @@ export function PhoneSettings() {
   const seen = (at: string) => when(Date.parse(at));
   /* The companion's own test of the link, so Settings and the companion never disagree. */
   const linked = linkedToEnclavis(status);
+  const openWeb = () => { setWebRefused(undefined); void holds.openPage(ENCLAVIS).catch((error: unknown) => setWebRefused(error instanceof Error ? error.message : "Your browser did not open.")); };
   return (
     <section className="act-col">
       <h2>Phone</h2>
@@ -167,19 +169,31 @@ export function PhoneSettings() {
           ))}
         </div>
         <div className="set wrap" data-find="set-enclavis">{ICONS.enclavis}<span>{WEB}<small>{linked ? `Linked to Enclavis. Last reached ${when(Math.max(...webLinks(status).map(lastReached)))}.` : LINK_SAY}</small></span>
-          <span className="act-row"><button type="button" className="btn" disabled={linking.working} onClick={linking.press}>Link Enclavis</button></span>
-          {linking.refused ? <span className="changed quiet"><span className="grow">{linking.refused}</span></span> : null}
+          <span className="act-row">{linked ? <><button type="button" className="btn" onClick={openWeb}>Open Enclavis</button><button type="button" className="btn" onClick={() => setAsking("unlink")}>Unlink</button></>
+            : <button type="button" className="btn" disabled={linking.working} onClick={linking.press}>Link Enclavis</button>}</span>
+          {linking.refused ?? webRefused ? <span className="changed quiet"><span className="grow">{linking.refused ?? webRefused}</span></span> : null}
         </div>
         {status.team ? <TeamRow team={status.team} seen={seen} ask={setAsking} allow={(keyId) => void change({ op: "team", team: "allow", keyId })} /> : null}
       </div>
       {open ? <PairPhone onClose={() => { setOpen(false); reread(); }} onPaired={reread} /> : null}
       {linking.sheet}
+      {asking === "unlink" ? <ConfirmUnlink status={status} onClose={() => setAsking(undefined)} onDone={(why) => { setWebRefused(why); setAsking(undefined); reread(); }} /> : null}
       {asking === "off" ? <Confirm title="Turn off the phone remote?" say="Paired phones lose the remote at once. They stay paired for next time." act="Turn off" onConfirm={() => change({ op: "off" })} onClose={() => setAsking(undefined)} /> : null}
       {typeof asking === "object" ? <Confirm title={`Remove ${shown(asking)}?`} say={asking.kind === "cloud" ? "Brain stops syncing to it at once. To sync again, pair it again from Enclavis." : "It loses the phone remote at once. To use it again, pair it again."} act="Remove" onConfirm={() => change({ op: "remove", deviceId: asking.deviceId })} onClose={() => setAsking(undefined)} /> : null}
       {asking === "trust" && status.team ? <Confirm title={`Trust ${status.team.teamName}?`} say={`Members of ${status.team.teamName} can then link their browsers to ${THIS_MAC}. Trust it only if Settings, Team in your browser shows ${status.team.fingerprint}.`} act="Trust" onConfirm={() => change({ op: "team", team: "trust" })} onClose={() => setAsking(undefined)} /> : null}
       {asking === "untrust" && status.team ? <Confirm title={`Untrust ${status.team.teamName}?`} say="Every member key this Mac took from the team loses its link at once. Phones you paired here stay paired." act="Untrust" onConfirm={() => change({ op: "team", team: "untrust" })} onClose={() => setAsking(undefined)} /> : null}
     </section>
   );
+}
+
+/** Unlink Enclavis, asked first: every Enclavis web link goes. The companion and Settings both ask it. */
+export function ConfirmUnlink({ status, onClose, onDone }: { status: PhoneStatus; onClose: () => void; onDone: (refused?: string) => void }) {
+  const holds = useHolds();
+  const unlink = async () => {
+    try { for (const device of webLinks(status)) await holds?.changePhone({ op: "remove", deviceId: device.deviceId }); onDone(); }
+    catch (error) { onDone(said(error)); }
+  };
+  return <Confirm title="Unlink Enclavis?" say="Enclavis can no longer reach this computer. To use it again, link again." act="Unlink" onConfirm={unlink} onClose={onClose} />;
 }
 
 /** The team cloud a browser offered or this Mac trusts: its name and fingerprint, Trust or Untrust, and each member key that waits for Allow. */

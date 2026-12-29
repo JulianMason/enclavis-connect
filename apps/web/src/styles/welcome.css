@@ -66,6 +66,12 @@
 .welcome .fixes .banner > span { min-width: 0; text-wrap: pretty; }
 .welcome .fixes .banner > .btn { justify-content: center; }
 
+/* The companion card is narrow, so a row's buttons take a line of their own under its words,
+   one column as wide as its widest label. */
+.welcome .set:has(> .act-row) { flex-wrap: wrap; }
+.welcome .set:has(> .act-row) > span:not(.act-row) { flex-basis: calc(100% - var(--space-16) - var(--space-12)); }
+.welcome .set > .act-row { flex: none; grid-auto-flow: row; margin-left: calc(var(--space-16) + var(--space-12)); }
+
 /* One column of buttons, as wide as its widest label. */
 .welcome-foot { margin: var(--gap-section) 0 auto; display: grid; gap: var(--gap-inline); flex: none; }
 .welcome-foot .btn.main { height: var(--h-control-lg); padding: 0 var(--space-24); }

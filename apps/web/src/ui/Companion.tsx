@@ -4,11 +4,10 @@ import { THIS_MAC_UP } from "../data/platform";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { useHolds, type PhoneStatus } from "../product-control/Holds";
 import { fact } from "./Account";
-import { Confirm } from "./AccountSheets";
 import { ICONS } from "./icons";
 import { Mark } from "./Mark";
 import { WarnNote } from "./Note";
-import { ENCLAVIS, LINK_SAY, lastReached, useLinkEnclavis, webLinks, when } from "./Phone";
+import { ConfirmUnlink, ENCLAVIS, LINK_SAY, lastReached, useLinkEnclavis, webLinks, when } from "./Phone";
 
 /* Without a link, Connect first offers the link, and Connect on its own as the quiet way out. Linked, Connect
    is the companion that keeps the link: Enclavis web does the rest. Both take the whole window, as the first run does. */
@@ -58,11 +57,6 @@ export function Linked({ status, account, problem, still, updates, onReread, onS
   const mail = signedIn ? fact(account.profile?.email) : undefined;
   const reached = when(Math.max(...web.map(lastReached)));
   const open = () => { void holds?.openPage(ENCLAVIS).catch((error: unknown) => setRefused(error instanceof Error ? error.message : "Your browser did not open.")); };
-  const unlink = async () => {
-    try { for (const device of web) await holds?.changePhone({ op: "remove", deviceId: device.deviceId }); setRefused(undefined); }
-    catch (error) { setRefused(error instanceof Error ? error.message : "Connect did not answer. Try again."); }
-    setAsking(false); onReread();
-  };
   return (
     <div className="panel welcome" key="companion">
       <header className="welcome-head">
@@ -84,7 +78,7 @@ export function Linked({ status, account, problem, still, updates, onReread, onS
         <button type="button" className="btn" onClick={() => setAsking(true)}>Unlink</button>
         <button type="button" className="btn" onClick={onFull}>Show full Connect</button>
       </footer>
-      {asking ? <Confirm title="Unlink Enclavis?" say="Enclavis can no longer reach this computer. To use it again, link again." act="Unlink" onConfirm={unlink} onClose={() => setAsking(false)} /> : null}
+      {asking ? <ConfirmUnlink status={status} onClose={() => setAsking(false)} onDone={(why) => { setRefused(why); setAsking(false); onReread(); }} /> : null}
     </div>
   );
 }
