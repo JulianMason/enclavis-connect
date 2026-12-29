@@ -49,7 +49,7 @@ export const connectProductControlCompatibilityV1: ProductControlCompatibilityV1
   schema: "ConnectProductControlCompatibilityV1",
   contract: "connect.control.v1",
   contractDigest: productControlContractDigestV1,
-  releaseId: "0.1.0-c4.4",
+  releaseId: "0.1.0-c4.5",
   capabilities: Object.freeze(["c3.local", "c3h.workbench", "c4.remote-authority"]),
 });
 

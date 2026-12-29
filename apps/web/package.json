@@ -1,6 +1,6 @@
 {
   "name": "@enclavis/web",
-  "version": "0.1.0-c4.4",
+  "version": "0.1.0-c4.5",
   "private": true,
   "type": "module",
   "scripts": {
