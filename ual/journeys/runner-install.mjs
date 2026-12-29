@@ -4,7 +4,8 @@
 // has the runner's layout: enclavis-runner/bin/enclavis is a sh launcher that finds its own folder and runs
 // dist/bin.mjs. Its service install starts a loopback server that answers as a runner does. It never runs
 // launchctl, and no real runner runs. A later step moves the pin, as a Connect update does, and Connect moves its
-// own runner with no press. The last step runs the presence-stub desktop build's menu, if built.
+// own runner with no press; the next moves it back, as on macOS 15. The last step runs the presence-stub desktop
+// build's menu, if built.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -32,11 +33,14 @@ export const linkFacts = (path) => { try { const facts = lstatSync(path); return
 // does, in <home>/runtime/versions/<version>/t3, but keeps a t3 that is already there. As the runner's LaunchAgent
 // does, the service file names that t3, the serve that runs is stopped and serve starts again from the t3.
 // With <home>/standin-install-fails there, service install fails as launchctl did on macOS 15: two stderr lines,
-// the last naming a path under HOME, then a blank line, and exit 5.
-const program = (log, version) => `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// the last naming a path under HOME, then a blank line, and exit 5. It plays macOS 15 too, where launchctl bootout
+// --wait exits 64: a stand in older than the loaded service cannot stop it, so its service install fails the same
+// way and its service uninstall leaves it running. A same or newer stand in's uninstall stops it. calls.log names
+// the stand in version of each call.
+const program = (state, version) => `import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const self = fileURLToPath(import.meta.url);
 const args = process.argv.slice(2);
@@ -51,8 +55,15 @@ if (args[0] === "serve") {
     writeFileSync(join(base, "userdata", "server-runtime.json"), JSON.stringify({ pid: process.pid, port: this.address().port }));
   });
 } else {
-  appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n");
-  if (args[0] === "service" && args[1] === "install" && existsSync(join(base, "standin-install-fails"))) {
+  appendFileSync(${JSON.stringify(state.argv)}, args.join(" ") + "\\n");
+  appendFileSync(${JSON.stringify(state.calls)}, ${JSON.stringify(version)} + " " + args.join(" ") + "\\n");
+  const loaded = existsSync(join(base, "standin-service")) ? basename(dirname(readFileSync(join(base, "standin-service"), "utf8"))) : undefined;
+  const older = loaded !== undefined && ${JSON.stringify(version)}.localeCompare(loaded, undefined, { numeric: true }) < 0;
+  if (args[0] === "service" && args[1] === "uninstall" && !older) {
+    try { process.kill(JSON.parse(readFileSync(join(base, "userdata", "server-runtime.json"), "utf8")).pid); } catch {}
+    rmSync(join(base, "standin-service"), { force: true });
+  }
+  if (args[0] === "service" && args[1] === "install" && (older || existsSync(join(base, "standin-install-fails")))) {
     process.stderr.write("launchctl bootout --wait exited 64\\nlaunchctl bootstrap gui/501 " + join(process.env.HOME, "Library", "LaunchAgents", "com.enclavis.runner.plist") + " exited 5\\n\\n");
     process.exit(5);
   }
@@ -73,7 +84,7 @@ export const tarball = (state, name, version, extra) => {
   const top = join(stage, "enclavis-runner");
   for (const folder of ["bin", "dist", "node/bin", "node_modules/standin/bin", "node_modules/.bin"]) mkdirSync(join(top, folder), { recursive: true });
   writeFileSync(join(top, "bin", "enclavis"), `#!/bin/sh\n# Stand in launcher with the runner's layout: it finds its own folder and runs dist/bin.mjs.\nhere=$(dirname "$(readlink -f "$0")")\nexec '${process.execPath}' "$here/../dist/bin.mjs" "$@"\n`, { mode: 0o755 });
-  writeFileSync(join(top, "dist", "bin.mjs"), program(state.argv, version));
+  writeFileSync(join(top, "dist", "bin.mjs"), program(state, version));
   writeFileSync(join(top, "node", "bin", "README"), "The real runner bundles Node here. The stand in uses the journey's Node.\n");
   writeFileSync(join(top, "node_modules", "standin", "bin", "standin.js"), "export {};\n");
   symlinkSync("../standin/bin/standin.js", join(top, "node_modules", ".bin", "standin"));
@@ -99,6 +110,8 @@ const runnerState = async (ctx, state, name) => {
 const served = async (state) => { try { return await (await fetch(`http://127.0.0.1:${JSON.parse(read(state.runtime)).port}/.well-known/t3/environment`)).text(); } catch (error) { return `no answer: ${error.message}`; } };
 /** The service commands the stand in got since a point in its argv log; Connect's stop also lists its sessions. */
 const serviceLines = (state, from) => read(state.argv).slice(from).split("\n").filter((line) => line.startsWith("service ")).join("\n");
+/** The same, each with the version of the stand in that ran it. */
+const serviceCalls = (state, from) => read(state.calls).slice(from).split("\n").filter((line) => line.includes(" service ")).join("\n");
 const setupLines = (ctx, from = 0) => read(join(ctx.dir, "daemon.log")).slice(from).split("\n").filter((line) => line.includes("\"runner_setup\"") || line.includes("\"runner_install\""));
 const seat = async (ctx, state) => {
   state.seat = await takeSeat(ctx);
@@ -129,7 +142,7 @@ export const beforeStart = async (ctx, state) => {
   const folder = join(homedir(), ".cache", "enclavis-work", "runner-install", basename(join(ctx.dir, "..")));
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  Object.assign(state, { folder, stage: join(folder, "stage"), served: join(folder, "served"), argv: join(folder, "argv.log"), pin: join(folder, "pin.json"), link: join(ctx.home, ".local", "bin", "enclavis"), runtime: join(ctx.home, ".enclavis", "userdata", "server-runtime.json"), requests: [] });
+  Object.assign(state, { folder, stage: join(folder, "stage"), served: join(folder, "served"), argv: join(folder, "argv.log"), calls: join(folder, "calls.log"), pin: join(folder, "pin.json"), link: join(ctx.home, ".local", "bin", "enclavis"), runtime: join(ctx.home, ".enclavis", "userdata", "server-runtime.json"), requests: [] });
   mkdirSync(state.served, { recursive: true });
   state.good = tarball(state, "good", "0.1.0-standin");
   state.dotdot = tarball(state, "dotdot", "0.1.0-dotdot", (stage) => { writeFileSync(join(stage, "evil.txt"), "outside\n"); return ["-s", ",^evil.txt,enclavis-runner/../escape.txt,"]; });
@@ -294,7 +307,7 @@ export const steps = [
   },
   {
     user: "A Connect update moves the pin. The runner Connect put here, 0.1.0-standin, runs and answers, and the runner's home holds the member's data. The pin file now names 0.1.1-standin, as a new Connect build does, and Connect restarts. Nobody presses anything: the window sends no repair.",
-    see: "With no press, Connect downloads once, links ~/.local/bin/enclavis to <data>/runner/0.1.1-standin and runs service install --allow-downgrade from it, with no uninstall. The service file names versions/0.1.1-standin/t3, that t3 names the new folder, and serve answers 0.1.1-standin. The 0.1.0-standin folder, its t3 and the member's data stay.",
+    see: "With no press, Connect downloads once, links ~/.local/bin/enclavis to <data>/runner/0.1.1-standin and runs service install --allow-downgrade with the 0.1.1-standin command, with no uninstall and no stopped_newer line, while 0.1.0-standin's service is loaded. The service file names versions/0.1.1-standin/t3, that t3 names the new folder, and serve answers 0.1.1-standin. The 0.1.0-standin folder, its t3 and the member's data stay.",
     run: async (ctx, state) => {
       const home = join(ctx.home, ".enclavis");
       const versions = join(home, "runtime", "versions");
@@ -304,6 +317,7 @@ export const steps = [
       const data = join(home, "userdata", "member-threads.txt");
       writeFileSync(data, "the member's threads\n");
       const argvFrom = read(state.argv).length;
+      const callsFrom = read(state.calls).length;
       const logFrom = read(join(ctx.dir, "daemon.log")).length;
       const asked = state.requests.length;
       const facts = writePin(state, state.next);
@@ -316,23 +330,56 @@ export const steps = [
       const newT3 = read(join(versions, to, "t3"));
       const oldT3 = read(join(versions, from, "t3"));
       const argv = read(state.argv).slice(argvFrom);
-      const saved = ctx.save("pin-move.txt", `${facts}presses sent by the journey: 0\nrequests to the test server: ${asked} before, ${state.requests.length} after: ${state.requests.slice(asked).join(", ")}\n--- before the restart\n~/.local/bin/enclavis: ${was.link}\nservice file: ${was.service}\nserve: ${was.serve}\n--- after\n~/.local/bin/enclavis: ${now.link}\nservice file: ${now.service}\nserve: ${now.serve}\nrunner state: ${after.body.state}\nnew stand in argv lines:\n${argv || "(none)"}\nversions/${to}/t3:\n${newT3}versions/${from}/t3:\n${oldT3}member data: ${read(data).trim() || "(gone)"}\nold folder kept: ${existsSync(join(ctx.data, "runner", from, "enclavis-runner", "bin", "enclavis"))}\nConnect log lines:\n${setupLines(ctx, logFrom).join("\n")}\n--- runner folder\n${tree(join(ctx.data, "runner"))}\n`);
+      const saved = ctx.save("pin-move.txt", `${facts}presses sent by the journey: 0\nrequests to the test server: ${asked} before, ${state.requests.length} after: ${state.requests.slice(asked).join(", ")}\n--- before the restart\n~/.local/bin/enclavis: ${was.link}\nservice file: ${was.service}\nserve: ${was.serve}\n--- after\n~/.local/bin/enclavis: ${now.link}\nservice file: ${now.service}\nserve: ${now.serve}\nrunner state: ${after.body.state}\nnew stand in argv lines:\n${argv || "(none)"}\nservice calls by stand in version:\n${serviceCalls(state, callsFrom) || "(none)"}\nversions/${to}/t3:\n${newT3}versions/${from}/t3:\n${oldT3}member data: ${read(data).trim() || "(gone)"}\nold folder kept: ${existsSync(join(ctx.data, "runner", from, "enclavis-runner", "bin", "enclavis"))}\nConnect log lines:\n${setupLines(ctx, logFrom).join("\n")}\n--- runner folder\n${tree(join(ctx.data, "runner"))}\n`);
       const evidence = [after.path, saved];
       if (!was.link.includes(join(ctx.data, "runner", from)) || !was.serve.includes(`"${from}"`)) fail(`Before the pin moved, the runner was not Connect's own ${from}.`, evidence);
       if (moved === undefined || after.body.state !== "ready") fail("With no press, the link and serve did not move to the new pin.", evidence);
       if (state.requests.length !== asked + 1) fail("Connect did not download the new runner exactly once.", evidence);
       if (now.service !== join(versions, to, "t3") || !newT3.includes(join(ctx.data, "runner", to, "enclavis-runner", "dist"))) fail("The service does not run the new version's t3 from Connect's new folder.", evidence);
-      if (serviceLines(state, argvFrom) !== `service install --allow-downgrade --base-dir ${home}`) fail("The runner did not get one service install and no other service command.", evidence);
+      if (serviceLines(state, argvFrom) !== `service install --allow-downgrade --base-dir ${home}` || serviceCalls(state, callsFrom) !== `${to} service install --allow-downgrade --base-dir ${home}`) fail("The runner did not get one service install from the new command and no other service command.", evidence);
+      if (setupLines(ctx, logFrom).some((line) => line.includes("_newer"))) fail("A move up stopped the older runner with an extra command.", evidence);
       if (!oldT3.includes(join(ctx.data, "runner", from)) || !existsSync(join(ctx.data, "runner", from, "enclavis-runner", "bin", "enclavis")) || read(data) !== "the member's threads\n") fail("The old version folder, its t3 or the member's data did not stay.", evidence);
       return evidence;
     },
   },
   {
+    user: "A rollback release moves the pin back. The runner Connect put here, 0.1.1-standin, runs and answers. The stand in plays macOS 15: an older runner's service install exits 5 while a newer runner's service is loaded, and only the newer runner's service uninstall stops it. The pin file names 0.1.0-standin again and Connect restarts. Nobody presses anything.",
+    see: "With no press and no download (the 0.1.0-standin folder is kept), Connect links ~/.local/bin/enclavis back to <data>/runner/0.1.0-standin, runs service uninstall with the 0.1.1-standin command it linked before and logs runner_setup stopped_newer 0.1.1-standin, then runs service install --allow-downgrade with the 0.1.0-standin command and logs runner_install ok. serve answers 0.1.0-standin and the member's data stays.",
+    run: async (ctx, state) => {
+      const home = join(ctx.home, ".enclavis");
+      const from = state.next.version;
+      const to = state.good.version;
+      const was = { link: linkFacts(state.link), serve: await served(state), service: read(join(home, "standin-service")) };
+      const data = join(home, "userdata", "member-threads.txt");
+      const callsFrom = read(state.calls).length;
+      const logFrom = read(join(ctx.dir, "daemon.log")).length;
+      const asked = state.requests.length;
+      const facts = writePin(state, state.good);
+      await restart(ctx, state);
+      const target = join(ctx.data, "runner", to, "enclavis-runner", "bin", "enclavis");
+      const installed = await until(() => setupLines(ctx, logFrom).find((line) => line.includes("\"runner_install\"")), 30_000);
+      const after = installed?.includes("\"ok\"") ? await until(async () => { const said = await runnerState(ctx, state, "pin-back-after"); return said.body.state === "ready" && (await served(state)).includes(`"${to}"`) ? said : undefined; }, 20_000) : undefined;
+      const now = { link: linkFacts(state.link), serve: await served(state), service: read(join(home, "standin-service")) };
+      const lines = setupLines(ctx, logFrom).map((line) => line.slice(line.indexOf("{")));
+      const calls = serviceCalls(state, callsFrom);
+      const saved = ctx.save("pin-back.txt", `${facts}presses sent by the journey: 0\nrequests to the test server: ${asked} before, ${state.requests.length} after\n--- before the restart\n~/.local/bin/enclavis: ${was.link}\nservice file: ${was.service}\nserve: ${was.serve}\n--- after\n~/.local/bin/enclavis: ${now.link}\nservice file: ${now.service}\nserve: ${now.serve}\nrunner state: ${after?.body.state ?? "not ready"}\nservice calls by stand in version:\n${calls || "(none)"}\nmember data: ${read(data).trim() || "(gone)"}\nConnect log lines:\n${lines.join("\n") || "(none)"}\n`);
+      const evidence = [...(after ? [after.path] : []), saved];
+      const stop = lines.indexOf(JSON.stringify({ event: "runner_setup", outcome: "stopped_newer", version: from }));
+      const ok = lines.indexOf(JSON.stringify({ event: "runner_install", outcome: "ok" }));
+      if (!was.link.includes(join(ctx.data, "runner", from)) || !was.serve.includes(`"${from}"`)) fail(`Before the pin moved back, the runner was not Connect's own ${from}.`, evidence);
+      if (calls !== `${from} service uninstall --base-dir ${home}\n${to} service install --allow-downgrade --base-dir ${home}`) fail("The newer command did not run service uninstall before the older command's service install.", evidence);
+      if (stop < 0 || ok < stop) fail("Connect's log has no stopped_newer line before runner_install ok.", evidence);
+      if (after === undefined || now.link !== `link to ${target}` || now.service !== join(home, "runtime", "versions", to, "t3")) fail("The runner is not ready on the older pin's service and link.", evidence);
+      if (state.requests.length !== asked || read(data) !== "the member's threads\n") fail("Connect downloaded a kept version again, or the member's data did not stay.", evidence);
+      return evidence;
+    },
+  },
+  {
     user: "Control: ~/.local/bin/enclavis is now the member's own link, to a copy of the runner outside Connect's folder, and the pin names 0.1.2-standin. Connect restarts with no press, then the window presses repair.",
-    see: "No download at the start or on the press. The link stays exactly as it was, the press answers ready, the stand in gets no service command, and serve still answers 0.1.1-standin.",
+    see: "No download at the start or on the press. The link stays exactly as it was, the press answers ready, the stand in gets no service command, and serve still answers 0.1.0-standin.",
     run: async (ctx, state) => {
       const own = join(ctx.home, "own-runner");
-      execFileSync("/bin/cp", ["-R", join(ctx.data, "runner", state.next.version, "enclavis-runner"), own]);
+      execFileSync("/bin/cp", ["-R", join(ctx.data, "runner", state.good.version, "enclavis-runner"), own]);
       rmSync(state.link);
       symlinkSync(join(own, "bin", "enclavis"), state.link);
       const was = linkFacts(state.link);
@@ -348,7 +395,7 @@ export const steps = [
       const evidence = [pressed.path, saved];
       if (pressed.status !== 200 || pressed.body.state !== "ready") fail("The press did not answer ready.", evidence);
       if (linkFacts(state.link) !== was || state.requests.length !== asked || existsSync(join(ctx.data, "runner", state.third.version)) || serviceLines(state, argvFrom) !== "") fail("Connect moved, downloaded or ran a runner it does not own.", evidence);
-      if (!serve.includes(`"${state.next.version}"`)) fail("Serve no longer answers the version that ran.", evidence);
+      if (!serve.includes(`"${state.good.version}"`)) fail("Serve no longer answers the version that ran.", evidence);
       return evidence;
     },
   },

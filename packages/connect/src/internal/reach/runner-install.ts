@@ -12,11 +12,12 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import pins from "../../../../../sources/runtime-pins.json" with { type: "json" };
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { dataDirectory } from "../persistence/owner-database.js";
+import { compareVersions } from "../update/update-verify.js";
 import { downloadPinned } from "../upstream/pinned-program.js";
 
 export const notAvailable = "The Enclavis runner is not available for this Mac yet.";
@@ -26,7 +27,8 @@ const downloadCap = 256 * 1024 ** 2;
 const run = promisify(execFile);
 
 interface RunnerPin { readonly url: string; readonly sha256: string; readonly version: string }
-export interface PutRunner { readonly version: string; readonly folder: string }
+/** newer: the command Connect's link named before, when the pin moved down from its version. */
+export interface PutRunner { readonly version: string; readonly folder: string; readonly newer?: { readonly version: string; readonly command: string } }
 
 /** A pin Connect may use: https, or http on 127.0.0.1 for a scratch Connect's own pin, a sha256 and a version that is one folder name. */
 const usable = (pin: unknown, scratch: boolean): RunnerPin | undefined => {
@@ -98,7 +100,8 @@ const unpack = async (pin: RunnerPin, folder: string): Promise<void> => {
 
 /**
  * One try to put the pinned runner on this Mac: unpacked once per version, then ~/.local/bin/enclavis made
- * or moved to it. Only Connect's own link is ever replaced. Each outcome is one log line. Returns what it put.
+ * or moved to it. Only Connect's own link is ever replaced. Each outcome is one log line. Returns what it put,
+ * with the newer runner the link named before when the pin moved down.
  */
 export const installRunner = async (log: (line: Record<string, string>) => void): Promise<PutRunner | undefined> => {
   const pin = await pinned();
@@ -108,6 +111,8 @@ export const installRunner = async (log: (line: Record<string, string>) => void)
     if (await lstat(folder).catch(() => undefined) === undefined) await unpack(pin, folder);
     const link = linkPath();
     const command = join(folder, "bin", "enclavis");
+    const before = await readlink(link).catch(() => undefined);
+    const was = before?.startsWith(join(runnerRoot(), sep)) ? relative(runnerRoot(), before).split(sep)[0] : undefined;
     await mkdir(resolve(link, ".."), { recursive: true });
     // A new link fails if anything took the name meanwhile; Connect's own is replaced in one step.
     if (await ownLink() === undefined) await symlink(command, link);
@@ -117,7 +122,7 @@ export const installRunner = async (log: (line: Record<string, string>) => void)
       await rename(next, link).catch(async (error: unknown) => { await rm(next, { force: true }); throw error; });
     }
     log({ event: "runner_setup", outcome: "installed", version: pin.version });
-    return { version: pin.version, folder: await realpath(folder) };
+    return { version: pin.version, folder: await realpath(folder), ...(was !== undefined && compareVersions(pin.version, was) < 0 ? { newer: { version: was, command: before! } } : {}) };
   } catch (error) {
     const said = (error as Error).message;
     log({ event: "runner_setup", outcome: "refused", reason: /^[a-z_]+$/.test(said) ? said : (error as NodeJS.ErrnoException).code ?? "failed" });

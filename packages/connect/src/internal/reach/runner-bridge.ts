@@ -391,6 +391,11 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       trying = (async () => {
         const put = puts ? await installRunner(log) : undefined;
         const place = await findRunner();
+        // An older runner's service install cannot stop a newer one's service on macOS 15, so the newer command stops it first.
+        if (place !== undefined && put?.newer !== undefined) {
+          const stopped = await runner({ ...place, command: put.newer.command }, ["service", "uninstall"]) !== undefined;
+          log({ event: "runner_setup", outcome: stopped ? "stopped_newer" : "stop_newer_failed", version: put.newer.version });
+        }
         if (place !== undefined && put !== undefined) await setAsideOther(place.baseDir, put, () => runner(place, ["service", "uninstall"]), log).catch(() => log({ event: "runner_setup", outcome: "set_aside_failed" }));
         // The pin is the authority over a runner Connect put, so a pin moved back replaces the newer service.
         let why: Record<string, string> = {};
