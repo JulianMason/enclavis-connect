@@ -394,7 +394,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lifetime.own("reach", () => macLink.close());
     team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
     sso = createTeamSso({ database: database.database, credentials, link: macLink });
-    const reach = { link: macLink, team, sso, runner, members, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }), guest: createGuestHandover({ database: database.database, credentials, toolkits, agentAccess, dataDirectory: dataDirectory() }) };
+    const reach = { link: macLink, team, sso, runner, members, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }), guest: createGuestHandover({ database: database.database, credentials, connections, toolkits, agentAccess, dataDirectory: dataDirectory() }) };
     // A Connect update can move the runner pin: Connect's own older runner moves to it with no press.
     // A Mac already linked to Enclavis sets up a missing runner at start, as it does when the link is made.
     void runnerBehind().then(async (behind) => { if (behind) await runner.installOnce(); else if (enclavisWebLinks(database.database).length > 0) await setUpMissingRunner(runner); }).catch((error: unknown) => console.error(JSON.stringify({ event: "runner_setup", outcome: "move_failed", message: error instanceof Error ? error.message : String(error) })));

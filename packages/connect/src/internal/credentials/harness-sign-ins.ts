@@ -107,6 +107,8 @@ export const findHarnessSignIns = (): readonly HarnessSignInV1[] => {
   if (memo === undefined || Date.now() - memo.at > 10_000) memo = { at: Date.now(), list: Object.entries(SOURCES).flatMap(([key, source]) => found(key, source) ?? []) };
   return memo.list;
 };
+/** The next look reads the files again, as after a handover wrote them. */
+export const forgetHarnessSignIns = (): void => { memo = undefined; };
 export const harnessSignIn = (key: string): HarnessSignInV1 | undefined => Object.hasOwn(SOURCES, key) ? found(key, SOURCES[key]!) : undefined;
 /** A sign in a harness keeps in a file that has run out. Reads the file only, never the Keychain. */
 export const harnessSignInExpired = (key: string): boolean => {

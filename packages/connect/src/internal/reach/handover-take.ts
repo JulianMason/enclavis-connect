@@ -9,12 +9,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
-import type { AgentCommandV1, ToolkitSummaryV1 } from "../../contracts/types.js";
+import type { Connections } from "../../connections/index.js";
+import type { AgentCommandV1, ConnectionPlanV1, ConnectionResultV1, ToolkitSummaryV1 } from "../../contracts/types.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import { onPath } from "../agents/adapters/agent-binary.js";
 import { canonicalJson } from "../canonical-json.js";
-import { harnessReference, type BorrowingCredentialStore } from "../credentials/harness-sign-ins.js";
+import { forgetHarnessSignIns, harnessReference, harnessSignIn, type BorrowingCredentialStore } from "../credentials/harness-sign-ins.js";
 import { credentialLocator, type CredentialLocator } from "../credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../persistence/authority-revision.js";
 import { rebuildCanaryCandidateProjection } from "../persistence/tool-connection-store.js";
@@ -34,8 +35,11 @@ interface Kept {
   connections: Record<string, { readonly kind: "tool" | "model"; readonly label: string; readonly sha: string; readonly locator?: string; readonly secretKind?: CredentialLocator["kind"]; readonly secret?: string }>;
   memory: { readonly sha: string; readonly ids: readonly number[] };
   harnesses: string[];
+  /** Each model source the handover added from a harness sign in here, by connection id, with the sign in's source. */
+  signIns: Record<string, string>;
 }
-const empty = (): Kept => ({ toolkits: {}, settings: {}, connections: {}, memory: { sha: "", ids: [] }, harnesses: [] });
+const empty = (): Kept => ({ toolkits: {}, settings: {}, connections: {}, memory: { sha: "", ids: [] }, harnesses: [], signIns: {} });
+const whyNot = (ready: ConnectionPlanV1, done: ConnectionResultV1 | undefined): string => ready.status === "rejected" ? ready.cause ?? ready.reason : ready.status === "expired" ? ready.reason : done?.status === "rejected" ? done.detail ?? done.reason : done?.status ?? "";
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const bodyOf = (kit: Pick<ToolkitSummaryV1, "slug" | "label" | "defaultAction" | "capabilities" | "rules">): HandedToolkit => ({ slug: kit.slug, label: kit.label, defaultAction: kit.defaultAction, capabilities: kit.capabilities, rules: kit.rules });
 const canon = (value: unknown): string => canonicalJson(value) ?? JSON.stringify(value);
@@ -59,9 +63,9 @@ const valid = (given: HandoverTake): boolean => isRow(given) && isRow(given.part
   && given.parts.connections.every((item) => isRow(item) && (item.kind === "tool" || item.kind === "model") && isRow(item.row) && typeof item.row.connection_id === "string" && Number.isSafeInteger(item.row.generation) && Array.isArray(item.catalogue) && item.catalogue.every(isRow) && (item.secret === undefined || typeof item.secret === "string"))
   && Object.keys(SETTINGS).every((table) => Array.isArray(given.parts.settings[table as SettingsTable]) && given.parts.settings[table as SettingsTable].every(isRow)) && given.parts.memory.every(isRow);
 
-export interface GuestHandoverOptions { readonly database: DatabaseSync; readonly credentials: BorrowingCredentialStore; readonly toolkits: Toolkits; readonly agentAccess: AgentAccess; readonly dataDirectory: string }
+export interface GuestHandoverOptions { readonly database: DatabaseSync; readonly credentials: BorrowingCredentialStore; readonly connections: Connections; readonly toolkits: Toolkits; readonly agentAccess: AgentAccess; readonly dataDirectory: string }
 
-export const createGuestHandover = ({ database, credentials, toolkits, agentAccess, dataDirectory }: GuestHandoverOptions): GuestHandover => {
+export const createGuestHandover = ({ database, credentials, connections, toolkits, agentAccess, dataDirectory }: GuestHandoverOptions): GuestHandover => {
   const file = join(dataDirectory, "handed-over.json");
   const read = (): Kept => { try { return { ...empty(), ...JSON.parse(readFileSync(file, "utf8")) as Partial<Kept> }; } catch { return empty(); } };
   const save = (kept: Kept): void => { mkdirSync(dataDirectory, { recursive: true, mode: 0o700 }); writeFileSync(file, `${JSON.stringify(kept)}\n`, { mode: 0o600 }); };
@@ -189,6 +193,46 @@ export const createGuestHandover = ({ database, credentials, toolkits, agentAcce
     });
   };
 
+  /* Each plan sign in a harness here now holds becomes a model source, as Set up adds it: one per provider, a source already in Connect wins. */
+  const takeSignIns = async (kept: Kept, confirm: ReturnType<typeof confirmed>, lines: string[]): Promise<void> => {
+    forgetHarnessSignIns();
+    const snapshot = await connections.snapshot({ authorityId: "local" });
+    const providers = new Set(snapshot.models.map((model) => model.provider));
+    for (const item of snapshot.harnessSignIns ?? []) {
+      if (!item.ticked || item.expired || providers.has(item.provider)) continue;
+      const ready = await connections.prepare({ kind: "add_model", authorityId: "local", provider: item.provider, endpoint: item.endpoint, credential: { kind: "harness_sign_in", source: item.source } }, undefined);
+      const done = ready.status === "ready" ? await connections.apply(ready.planId, confirm(ready)) : undefined;
+      if (done?.status !== "applied") { lines.push(`The ${item.plan} sign-in from ${item.harness} was not added as a model source: ${whyNot(ready, done)}`); continue; }
+      providers.add(item.provider);
+      const connectionId = await borrowing(item.source);
+      if (connectionId !== undefined) kept.signIns[connectionId] = item.source;
+      lines.push(`Added the ${item.plan} sign-in from ${item.harness} as a model source.`);
+    }
+  };
+  /* The model source that borrows this sign in now. A plan is offered once, so there is at most one. */
+  const borrowing = async (source: string): Promise<string | undefined> => {
+    for (const model of (await connections.snapshot({ authorityId: "local" })).models) {
+      if (model.detail?.credentialMethod !== "oauth") continue;
+      if ((await credentials.borrowed(credentialLocator(model.connectionId, "oauth_grant", model.generation)).catch(() => undefined))?.source === source) return model.connectionId;
+    }
+    return undefined;
+  };
+  /* A model source the handover added goes once its sign in file is gone. One the member added is never in the record. */
+  const dropSignIns = async (kept: Kept, confirm: ReturnType<typeof confirmed>, lines: string[]): Promise<void> => {
+    const models = (await connections.snapshot({ authorityId: "local" })).models;
+    for (const [connectionId, source] of Object.entries(kept.signIns)) {
+      const model = models.find((each) => each.connectionId === connectionId);
+      if (model !== undefined && harnessSignIn(source) !== undefined) continue;
+      if (model !== undefined) {
+        const ready = await connections.prepare({ kind: "disconnect", authorityId: "local", connectionId }, undefined);
+        const done = ready.status === "ready" ? await connections.apply(ready.planId, confirm(ready)) : undefined;
+        if (done?.status !== "applied") { lines.push(`The ${model.label} model source was not removed: ${whyNot(ready, done)}`); continue; }
+        lines.push(`Removed the ${model.label} model source, as its sign-in is no longer on this computer.`);
+      }
+      delete kept.signIns[connectionId];
+    }
+  };
+
   const takeHarnesses = async (given: HandoverTake, kept: Kept, confirm: ReturnType<typeof confirmed>, lines: string[]): Promise<string[]> => {
     const missing: string[] = [];
     const kits = await liveKits();
@@ -225,6 +269,9 @@ export const createGuestHandover = ({ database, credentials, toolkits, agentAcce
         takeSettings(given.parts, kept);
         takeMemory(given.parts, kept);
       } finally { save(kept); projectionChanged(database); }
+      await dropSignIns(kept, confirm, lines);
+      await takeSignIns(kept, confirm, lines);
+      save(kept);
       const missing = await takeHarnesses(given, kept, confirm, lines);
       save(kept);
       lines.push(`Took from your Mac: ${Object.keys(kept.connections).length} connections, ${Object.keys(kept.toolkits).length} Toolkits, ${kept.memory.ids.length} memory items.`);
@@ -240,10 +287,12 @@ export const createGuestHandover = ({ database, credentials, toolkits, agentAcce
         for (const [table, rows] of Object.entries(kept.settings) as [SettingsTable, readonly Row[]][]) for (const row of rows) deleteMatching(database, table, row);
         for (const id of kept.memory.ids) database.prepare("DELETE FROM memory_items WHERE id = ?").run(id);
       });
+      const lines: string[] = [];
+      await dropSignIns(kept, confirm, lines);
       for (const [id, held] of Object.entries(kept.connections)) if (!await dropConnection(id, held, false)) keptHere += 1;
       rmSync(file, { force: true });
       projectionChanged(database);
-      return { lines: [`Removed ${Object.keys(kept.connections).length - keptHere} connections, ${Object.keys(kept.toolkits).length} Toolkits, the rules and ${kept.memory.ids.length} memory items your Mac handed over, and turned its harnesses off.${keptHere === 0 ? "" : ` Kept ${keptHere} sign-ins renewed on this computer.`}`] };
+      return { lines: [...lines, `Removed ${Object.keys(kept.connections).length - keptHere} connections, ${Object.keys(kept.toolkits).length} Toolkits, the rules and ${kept.memory.ids.length} memory items your Mac handed over, and turned its harnesses off.${keptHere === 0 ? "" : ` Kept ${keptHere} sign-ins renewed on this computer.`}`] };
     },
   };
 };
