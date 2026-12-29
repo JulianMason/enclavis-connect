@@ -271,4 +271,36 @@ export const steps = [
       return report;
     },
   },
+  {
+    user: 'From the terminal: enclavis-connect report "The runner model door check", then enclavis-connect report show with its id.',
+    see: "The report shows the typed words and holds no pass.",
+    run: async (ctx) => {
+      const typed = "The runner model door check";
+      const made = await ctx.type(`enclavis-connect report "${typed}"`);
+      const id = made.out.match(/"reportId":\s*"([0-9a-f]+)"/)?.[1];
+      const shown = id ? await ctx.type(`enclavis-connect report show ${id}`) : { code: -1, out: "", err: "no report id" };
+      const leaked = passes.some((pass) => `${made.out}${made.err}${shown.out}${shown.err}`.includes(pass));
+      const saved = ctx.save("report-shown.txt", hide(`$ ${made.line}\nexit ${made.code}\n${made.out}${made.err}\n$ ${shown.line ?? "(not run)"}\nexit ${shown.code}\n${shown.out}${shown.err}\nshows the typed words: ${shown.out.includes(typed)}\nholds a pass: ${leaked}\n`));
+      if (made.code !== 0 || shown.code !== 0 || !shown.out.includes(typed)) fail("The report was not made and shown with the typed words.", saved);
+      if (leaked) fail("The problem report holds a pass.", saved);
+      return saved;
+    },
+  },
+  {
+    user: "Stops Connect, then wipes it from the terminal: enclavis-connect uninstall --remove.",
+    see: "Just before, model-door holds pass and origin. After, the command says state removed and model-door is gone.",
+    run: async (ctx, state) => {
+      state.seat?.release?.();
+      await ctx.stopConnect({ graceful: true });
+      const pass = read(passFile(ctx));
+      const before = `model-door: mode ${mode(folderOf(ctx))}, holds ${existsSync(folderOf(ctx)) ? readdirSync(folderOf(ctx)).sort().join(", ") : "(none)"}\npass: ${pass.length} bytes, ecd_ shape ${shape.test(pass)}\n`;
+      const wiped = await ctx.type("enclavis-connect uninstall --remove", { env: { ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.door-${process.pid}` } });
+      const left = existsSync(ctx.data) ? readdirSync(ctx.data).sort().join(", ") || "(empty)" : "(data folder gone)";
+      const saved = ctx.save("wipe.txt", hide(`before the wipe:\n${before}\n$ ${wiped.line}\nexit ${wiped.code}\n${wiped.out}${wiped.err}\nafter the wipe:\nmodel-door: ${existsSync(folderOf(ctx)) ? "still there" : "gone"}\ndata folder holds: ${left}\n`));
+      if (!before.includes("holds origin, pass") || !shape.test(pass)) fail("model-door did not hold the pass and origin just before the wipe, so the check proves nothing.", saved);
+      if (wiped.code !== 0 || !wiped.out.includes("state removed")) fail("The wipe did not finish.", saved);
+      if (existsSync(folderOf(ctx))) fail("model-door is still on disk after the wipe.", saved);
+      return saved;
+    },
+  },
 ];
