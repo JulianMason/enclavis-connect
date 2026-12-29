@@ -251,8 +251,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     if (outcome.url !== undefined) await opened(outcome.url);
   };
   /* A Claude plan signs in only through Claude Code's own sign in, never through Connect. */
-  const viaClaudeCode = intent.kind === "add_model" && intent.signIn?.profile === "claude_subscription" && way === "plan";
-  const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" && !viaClaudeCode ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
+  const viaClaudeCode = intent.kind === "add_model" && intent.signIn?.profile === "claude_code" && way === "plan";
+  const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" && intent.signIn.profile !== "claude_code" ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
   /* A tool source over http may sign in machine to machine with a client ID and secret instead of a key. */
   const signsIn = intent.kind === "add_tool_source" && ["mcp", "openapi", "graphql"].includes(protocol);
   /* A Google Discovery source sends only a sign in, never an API key, so it asks for none. */
@@ -584,7 +584,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       </section> : <form className="scroll" onSubmit={submit}>
         {keychainSay ? <WarnNote role="status" fix={keychainSay.open && transport.openApp ? fixButton(keychainSay.open, () => transport.openApp?.("Keychain Access")) : undefined}><strong>{keychainSay.what}</strong> {keychainSay.todo}</WarnNote> : null}
         {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
-          {intent.signIn || intent.serviceAccount ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{(intent.signIn ? [["plan", intent.signIn.profile === "claude_subscription" ? "Sign in with Claude" : `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const : [["key", "API key"], ["account", "Service account key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
+          {intent.signIn || intent.serviceAccount ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{(intent.signIn ? [["plan", intent.signIn.profile === "claude_code" ? "Sign in with Claude" : `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const : [["key", "API key"], ["account", "Service account key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
           {way === "account" ? <ServiceAccountFields draft={keyFile} onDraft={setKeyFile} /> : viaClaudeCode ? <ClaudeSignIn transport={transport} refresh={refresh} onDone={leave} /> : signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on ${THIS_MAC}.`) : <>
             {keyFirst}
             {unfolded ? <>

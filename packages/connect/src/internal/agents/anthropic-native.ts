@@ -5,8 +5,7 @@ import { chatCitation, eventRewriter, type ModelConversionFailure, type ModelStr
 import { chatImage, isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 /** A connection that only speaks the Messages API takes Chat Completions and Responses through this adapter. */
-export const speaksMessagesOnly = (connection: Pick<ModelConnectionRow, "wireProfile" | "subscriptionProfile">): boolean =>
-  connection.wireProfile === "anthropic_api" || connection.subscriptionProfile === "claude_subscription";
+export const speaksMessagesOnly = (connection: Pick<ModelConnectionRow, "wireProfile">): boolean => connection.wireProfile === "anthropic_api";
 export const translatedToMessages = (path: string): boolean => path === "/v1/chat/completions" || path === "/v1/responses";
 
 /** Claude on Vertex AI, as Google's and Anthropic's pages give it: the model named in the path, rawPredict or streamRawPredict, and the version in the body. Token counting keeps the model in the body. */
@@ -76,26 +75,24 @@ const cacheBreakpoints = 4;
  * Marks where Anthropic may cache the prompt: the last tool, the last system block and the
  * last message block, the prefix that every later turn of the conversation repeats. Markers
  * the client placed stay, the earliest are dropped past the limit, and Connect adds its own
- * only while the limit allows. The static part is kept an hour when the upstream takes that
- * and the client placed no marker of its own.
+ * only while the limit allows.
  */
-const keepCacheWarm = (tools: readonly WireObject[], system: readonly WireObject[], messages: readonly WireObject[], longCache: boolean): void => {
+const keepCacheWarm = (tools: readonly WireObject[], system: readonly WireObject[], messages: readonly WireObject[]): void => {
   const blocks = [...tools, ...system, ...messages.flatMap((message) => isWireArray(message.content) ? message.content.filter(isWireObject) : [])];
   const marked = blocks.filter((block) => block.cache_control !== undefined);
   for (const block of marked.splice(0, Math.max(0, marked.length - cacheBreakpoints))) delete block.cache_control;
   // A shorter-lived marker may not come before a longer-lived one, so a client that chose lifetimes places every marker itself.
   if (marked.some((block) => isWireObject(block.cache_control) && block.cache_control.ttl !== undefined)) return;
-  const lasting = longCache && marked.length === 0 ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
   const lastMessage = messages.at(-1)?.content;
-  for (const [block, marker] of [[tools.at(-1), lasting], [system.at(-1), lasting], [isWireArray(lastMessage) ? lastMessage.at(-1) : undefined, { type: "ephemeral" }]] as const) {
+  for (const block of [tools.at(-1), system.at(-1), isWireArray(lastMessage) ? lastMessage.at(-1) : undefined]) {
     if (marked.length >= cacheBreakpoints || !isWireObject(block) || block.cache_control !== undefined) continue;
-    block.cache_control = marker;
+    block.cache_control = { type: "ephemeral" };
     marked.push(block);
   }
 };
 
 /** Converts an OpenAI Chat Completions request into an Anthropic Messages request. */
-export const chatToAnthropic = (asked: WireObject, longCache = false): WireObject | undefined => {
+export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
   if (!isWireArray(asked.messages) || !isWireText(asked.model)) return undefined;
   const system: WireObject[] = [];
   const messages: WireObject[] = [];
@@ -159,7 +156,7 @@ export const chatToAnthropic = (asked: WireObject, longCache = false): WireObjec
   if (asked.n !== undefined && asked.n !== null && asked.n !== 1 || asked.logprobs === true || isWireNumber(asked.top_logprobs) && asked.top_logprobs > 0) return undefined;
   if (isWireObject(asked.logit_bias) && Object.keys(asked.logit_bias).length > 0 || isWireObject(asked.audio) || isWireArray(asked.modalities) && asked.modalities.some((kind) => kind !== "text")) return undefined;
   if (isWireArray(asked.functions) && asked.functions.length > 0) return undefined;
-  keepCacheWarm(isWireArray(request.tools) ? request.tools.filter(isWireObject) : [], system, messages, longCache);
+  keepCacheWarm(isWireArray(request.tools) ? request.tools.filter(isWireObject) : [], system, messages);
   // Chat's web search is Anthropic's basic web search tool, which Anthropic runs and answers in text.
   // It goes after the cache marks, so the marked prefix stays the client's own tools.
   const search = asked.web_search_options;

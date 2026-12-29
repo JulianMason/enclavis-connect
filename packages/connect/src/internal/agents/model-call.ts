@@ -401,7 +401,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           else {
             let translated: ReturnType<typeof translateRequest>;
             try {
-              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, longCache: targetConnection.subscriptionProfile === "claude_subscription", cacheMarks: takesCacheMarks(targetConnection.endpoint), endpoint: targetConnection.endpoint });
+              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, cacheMarks: takesCacheMarks(targetConnection.endpoint), endpoint: targetConnection.endpoint });
             } catch (error) {
               if (error instanceof DialectRefusal) refusedDialect = `The connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
               else if (!plan.upstream.native) throw error;

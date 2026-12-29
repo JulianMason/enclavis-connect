@@ -23,8 +23,8 @@ export interface Place {
   open?: boolean;
   /** How Connect talks to it when that is not the OpenAI shape. */
   wire?: "anthropic_api" | "gemini_api";
-  /** The plan sign in Connect can run for it. */
-  signIn?: PlanId;
+  /** The plan sign in Connect can run for it, or Sign in with Claude, which runs Claude Code's own. */
+  signIn?: SignInWay;
   /** It also takes a Google Cloud service account key. */
   serviceAccount?: true;
   /** Why Connect cannot add it from here, in the owner's words. */
@@ -33,6 +33,9 @@ export interface Place {
   aisle?: string;
   kit?: Array<[name: string, context: string]>;
 }
+
+/** A plan Connect signs in to, or claude_code: Sign in with Claude, which runs Claude Code's own sign in. */
+export type SignInWay = PlanId | "claude_code";
 
 /** What Connect itself knows of a place: its name, address and ways in, read from Connect's own provider list. */
 type Facts = "name" | "address" | "local" | "noKey" | "open" | "wire" | "signIn" | "serviceAccount";
@@ -48,7 +51,7 @@ const factsOf = (id: string): Pick<Place, Facts> => {
     ...(kinds.includes("local_app") ? { local: true } : {}),
     ...(kinds.length > 0 && !kinds.includes("api_key") && !kinds.includes("local_app") ? { noKey: true } : {}),
     ...(kinds.includes("vertex") ? { serviceAccount: true as const } : {}),
-    ...(plan?.kind === "plan" ? { signIn: plan.profile } : plan?.kind === "agent" ? { signIn: AGENT_PLANS[plan.harness] } : {}),
+    ...(plan?.kind === "plan" ? { signIn: plan.profile } : plan?.kind === "agent" ? { signIn: AGENT_PLANS[plan.harness] ?? "claude_code" } : {}),
   };
 };
 

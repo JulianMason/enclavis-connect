@@ -22,7 +22,7 @@ type Without<Type, Key extends PropertyKey> = Type extends unknown ? Omit<Type, 
 type BuiltToolAdd = Fields<"built_tools_add">;
 type AddModel = Extract<ConnectionCommandV1, { readonly kind: "add_model" }>;
 /** A model added through a plan by its id: Connect fills the provider, address and sign in from its own table. */
-type AddModelByPlan = Omit<AddModel, "provider" | "endpoint" | "credential"> & Partial<Pick<AddModel, "provider" | "endpoint">> & { readonly credential: { readonly kind: "plan"; readonly profile: Exclude<PlanId, "claude_subscription"> } };
+type AddModelByPlan = Omit<AddModel, "provider" | "endpoint" | "credential"> & Partial<Pick<AddModel, "provider" | "endpoint">> & { readonly credential: { readonly kind: "plan"; readonly profile: PlanId } };
 type ConnectionInput = ConnectionCommandV1 | AddModelByPlan;
 
 /*

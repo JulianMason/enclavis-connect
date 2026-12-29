@@ -79,7 +79,7 @@ export interface ModelRouteV1 {
 export type OAuthAuthorizationParametersV1 = Readonly<Record<string, string>>;
 
 /** Closed profile for provider-native OAuth subscription transport. */
-export type OAuthSubscriptionProfile = "codex_subscription" | "claude_subscription" | "generic_oauth";
+export type OAuthSubscriptionProfile = "codex_subscription" | "generic_oauth";
 
 /** Closed profile for provider-native model API transport. */
 export type ModelWireProfile = "openai_compatible" | "anthropic_api" | "gemini_api";

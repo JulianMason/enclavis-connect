@@ -141,8 +141,6 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const accessField = ["access", "_token"].join("");
   const refreshField = ["refresh", "_token"].join("");
   const refreshGrant = ["refresh", "_token"].join("");
-  // A Claude plan signed in before Sign in with Claude moved to Claude Code still renews, in the JSON its token address takes.
-  const isClaude = request.subscriptionProfile === "claude_subscription" && request.kind === "refresh_token";
   const form = request.kind === "client_credentials" && request.clientAuthentication === "jwt_bearer"
     ? new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: serviceAccountAssertion(request) }).toString()
     : request.kind === "client_credentials"
@@ -156,8 +154,8 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const response = await sendOutbound({
     url: request.tokenEndpoint,
     method: "POST",
-    headers: isClaude ? { "content-type": "application/json", accept: "application/json, text/plain, */*" } : { "content-type": "application/x-www-form-urlencoded", accept: "application/json", ...(plan?.signInAgent === undefined ? {} : { "user-agent": plan.signInAgent }), ...(request.kind === "client_credentials" && request.clientAuthentication === "basic" ? { authorization: basicCredentials(request.clientId, request.clientSecret) } : {}) },
-    body: isClaude && request.kind === "refresh_token" ? JSON.stringify({ client_id: request.clientId, grant_type: refreshGrant, refresh_token: request.refreshToken, scope: "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload" }) : form,
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json", ...(plan?.signInAgent === undefined ? {} : { "user-agent": plan.signInAgent }), ...(request.kind === "client_credentials" && request.clientAuthentication === "basic" ? { authorization: basicCredentials(request.clientId, request.clientSecret) } : {}) },
+    body: form,
     timeoutMs: 15_000,
     overallTimeoutMs: 30_000,
     maximumBytes: 128 * 1024,

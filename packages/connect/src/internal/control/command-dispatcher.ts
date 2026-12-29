@@ -315,9 +315,9 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       // A plan behind an owner switch says whether the switch is on, so the caller can say why it cannot sign in yet.
       const switchOn = (ownerSwitch: Parameters<typeof trustOn>[1] | undefined) => ownerSwitch === undefined || database !== undefined && trustOn(database, ownerSwitch);
       // overLink: a device code sign in can finish on another device; any other needs this computer's browser.
-      // An agent way names the plan profile its found sign ins carry, so the caller can match them.
+      // An agent way names the plan profile its found sign ins carry, so the caller can match them. Claude Code's sign in stays its own.
       const providers = MODEL_PROVIDERS.map((provider) => ({ ...provider, ways: provider.ways.map((way) => {
-        if (way.kind === "agent") { const { profile, product } = OAUTH_SUBSCRIPTIONS[AGENT_PLANS[way.harness]]; return { ...way, profile, product }; }
+        if (way.kind === "agent") { const plan = AGENT_PLANS[way.harness]; if (plan === undefined) return way; const { profile, product } = OAUTH_SUBSCRIPTIONS[plan]; return { ...way, profile, product }; }
         if (way.kind !== "plan") return way;
         const { product, ownerSwitch, grant } = OAUTH_SUBSCRIPTIONS[way.profile];
         return { ...way, product, ...(ownerSwitch === undefined ? {} : { ownerSwitch }), switchOn: switchOn(ownerSwitch), overLink: grant === "device_code" };

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { readConnectionCredential } from "../credentials/connection-secret.js";
@@ -11,7 +11,7 @@ import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { antigravityCall, createAntigravityUnwrap, unwrapAntigravityWhole } from "../upstream/antigravity.js";
 import { mayCarryCredential, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import { connectionRuleHeaders, ruledBody, ruledFailure } from "../upstream/model-connection-rules.js";
-import { claudeOAuthIdentity, codexUserAgent, vertexClaudeAddress } from "../upstream/model-probe.js";
+import { codexUserAgent, vertexClaudeAddress } from "../upstream/model-probe.js";
 import { speaksMessagesOnly, translatedToMessages, vertexClaudeCall } from "./anthropic-native.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { geminiNativeCall } from "./gemini-native.js";
@@ -114,17 +114,6 @@ const supportsConnectionDialect = (connection: ModelConnectionRow, path: string)
     : connection.wireProfile === "gemini_api"
     ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
     : !speaksMessagesOnly(connection) || anthropicDialect(path) || translatedToMessages(path);
-
-type SubscriptionKind = "codex" | "claude";
-
-/** The betas a Claude subscription call needs, after any the agent asked for itself. The 1 hour cache needs none since August 2025. */
-const claudeSubscriptionBetas = (asked: string | undefined): string =>
-  [...new Set([...(asked ?? "").split(",").map((beta) => beta.trim()).filter(Boolean), "oauth-2025-04-20"])].join(",");
-
-const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined =>
-  connection.subscriptionProfile === "codex_subscription"
-    ? "codex"
-    : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 
 /** The one door every model call goes out by: the owner's key is read, carried and guarded here and nowhere else. */
 export const createUpstreamForward = ({ database, credentials, oauth, grants }: Pick<ModelEndpointOptions, "database" | "credentials" | "oauth" | "grants">) => {
@@ -252,18 +241,9 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             : connection.wireProfile === "gemini_api"
               ? { "x-goog-api-key": secret, "x-goog-api-client": "enclavis-connect/0.1" }
               : call.anthropic || connection.wireProfile === "anthropic_api"
-                ? subscriptionKind(connection) === "claude"
-                  ? {
-                    authorization: `Bearer ${secret}`,
-                    "anthropic-version": "2023-06-01",
-                    "anthropic-beta": claudeSubscriptionBetas(call.carried["anthropic-beta"]),
-                    ...claudeOAuthIdentity,
-                    "x-claude-code-session-id": call.session?.uuid ?? call.carried["x-claude-code-session-id"] ?? randomUUID(),
-                    "x-client-request-id": randomBytes(16).toString("hex"),
-                  }
-                  : { "x-api-key": secret, "anthropic-version": "2023-06-01" }
+                ? { "x-api-key": secret, "anthropic-version": "2023-06-01" }
                 : { authorization: `Bearer ${secret}` }),
-          ...(subscriptionKind(connection) === "codex"
+          ...(connection.subscriptionProfile === "codex_subscription"
             ? {
               ...(credential.accountId === undefined ? {} : { "chatgpt-account-id": credential.accountId }),
               originator: "codex-tui",

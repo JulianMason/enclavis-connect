@@ -135,9 +135,10 @@ without a passkey.
 A plan sign in over the link answers what the web needs and opens nothing on the Mac. The
 `connections.add` commit gives `authorization_pending` with `authorizationUrl`, and for a device code
 plan the `userCode` to type there. The web commits the same plan again to follow it until it is
-applied or fails. A ChatGPT or Claude plan (`codex_subscription`, `claude_subscription`) signs in
-through the agent's own login, which Connect reads, so the link gets `409` `sign_in_through_agent`
-for an `oauth` add or a reauthorize of one. A `harness_sign_in` add still runs.
+applied or fails. A ChatGPT plan (`codex_subscription`) signs in through the agent's own login,
+which Connect reads, so the link gets `409` `sign_in_through_agent` for an `oauth` add or a
+reauthorize of one. A `harness_sign_in` add still runs. Connect never signs in to a Claude plan:
+Sign in with Claude runs Claude Code's own sign in.
 
 ## The phone door
 

@@ -40,7 +40,7 @@ const providerErrorCode = (connection: ModelConnectionRow, path: string, body: s
     // a no-effect retry; compatible or custom origins remain non-retryable.
     const certified = connection.provider === "OpenAI" && connection.endpoint === "https://api.openai.com/v1" && connection.wireProfile === "openai_compatible" && connection.subscriptionProfile === "generic_oauth"
       ? "OpenAI"
-      : connection.provider === "Claude" && connection.endpoint === "https://api.anthropic.com/v1" && (connection.subscriptionProfile === "claude_subscription" || connection.wireProfile === "anthropic_api")
+      : connection.provider === "Claude" && connection.endpoint === "https://api.anthropic.com/v1" && connection.wireProfile === "anthropic_api"
         ? "Claude"
         : connection.subscriptionProfile === "codex_subscription" && connection.endpoint === "https://chatgpt.com/backend-api/codex" ? "Codex" : undefined;
     if (certified === undefined) return undefined;
@@ -102,7 +102,7 @@ const providerRefusal = (connection: ModelConnectionRow, body: string): { readon
 
 /** A connection that names a cheaper model for running out of quota holds models one at a time, so that model is tried before the connection is left. */
 const limitsAccount = (connection: ModelConnectionRow, names: readonly (string | undefined)[]): boolean =>
-  connection.rules?.quotaFallbackModel === undefined && (connection.subscriptionProfile === "codex_subscription" || connection.subscriptionProfile === "claude_subscription"
+  connection.rules?.quotaFallbackModel === undefined && (connection.subscriptionProfile === "codex_subscription"
   || names.some((name) => name !== undefined && accountLimits.has(name)));
 
 const providerRequestId = (headers: Readonly<Record<string, string>>): string | undefined => {

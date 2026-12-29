@@ -5,8 +5,8 @@ import type { OAUTH_SUBSCRIPTIONS } from "./oauth-subscriptions.js";
 export type PlanId = keyof typeof OAUTH_SUBSCRIPTIONS;
 /** The agents whose own sign in Connect reads for a plan, rather than signing in itself. */
 export type AgentHarness = "Claude Code" | "Codex";
-/** The plan each agent signs in to. Connect never starts these sign ins: the agent does. */
-export const AGENT_PLANS: Readonly<Record<AgentHarness, PlanId>> = Object.freeze({ "Claude Code": "claude_subscription", Codex: "codex_subscription" });
+/** The plan each agent signs in to, if Connect reads one. Connect never starts these sign ins: the agent does. Claude Code keeps its own. */
+export const AGENT_PLANS: Readonly<Partial<Record<AgentHarness, PlanId>>> = Object.freeze({ Codex: "codex_subscription" });
 
 /**
  * One way Connect can add a provider's models. providers.read adds to a plan way its product, ownerSwitch, switchOn and

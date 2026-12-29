@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { carriesSecret } from "../agents/egress-guard.js";
 import { isWireArray, isWireObject, isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../contracts/types.js";
@@ -53,8 +52,7 @@ const refreshCodexClientVersion = async (releaseUrl: string): Promise<string> =>
   return codexClientVersion;
 };
 export const codexUserAgent = (): string => `codex-tui/${codexClientVersion} (Mac OS 26.5.0; arm64) iTerm.app/3.6.10 (codex-tui; ${codexClientVersion})`;
-export const claudeOAuthIdentity = { "anthropic-dangerous-direct-browser-access": "true", "x-app": "cli", "x-stainless-retry-count": "0", "x-stainless-runtime": "node", "x-stainless-lang": "js", "x-stainless-package-version": "0.94.0", "x-stainless-runtime-version": "v26.3.0", "x-stainless-os": "MacOS", "x-stainless-arch": "arm64", "x-stainless-timeout": "600", "user-agent": "claude-cli/2.1.220 (external, cli)" } as const;
-const subscriptionKind = (identity: ModelProbeIdentity | undefined): "codex" | "claude" | undefined => identity?.credentialKind !== "api_key" ? undefined : identity.subscriptionProfile === "codex_subscription" ? "codex" : identity.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
+const subscriptionKind = (identity: ModelProbeIdentity | undefined): "codex" | undefined => identity?.credentialKind === "api_key" && identity.subscriptionProfile === "codex_subscription" ? "codex" : undefined;
 const vertexProjectPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const vertexLocationPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const vertexGeminiModelPattern = /^gemini-[A-Za-z0-9._-]{1,240}$/;
@@ -148,7 +146,6 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       if (secret !== undefined) {
         if (geminiApi && !antigravity) { headers.set("x-goog-api-key", secret); headers.set("x-goog-api-client", "enclavis-connect/0.1"); }
         else if (anthropicApi && vertexClaude === undefined) { headers.set("x-api-key", secret); headers.set("anthropic-version", "2023-06-01"); }
-        else if (subscription === "claude") { headers.set("authorization", `Bearer ${secret}`); headers.set("anthropic-version", "2023-06-01"); headers.set("anthropic-beta", "oauth-2025-04-20"); for (const [name, value] of Object.entries(claudeOAuthIdentity)) headers.set(name, value); headers.set("x-claude-code-session-id", randomUUID()); headers.set("x-client-request-id", randomUUID()); }
         else headers.set("authorization", `Bearer ${secret}`);
         for (const [name, value] of Object.entries(Object.values(OAUTH_SUBSCRIPTIONS).find((plan) => plan.modelEndpoint === endpoint)?.headers ?? {})) headers.set(name, value);
         if (subscription === "codex") { headers.set("originator", "codex-tui"); headers.set("user-agent", codexUserAgent()); if (identity?.accountId !== undefined) headers.set("chatgpt-account-id", identity.accountId); }

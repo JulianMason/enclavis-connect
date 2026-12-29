@@ -1,7 +1,7 @@
 /* A change the owner can ask of ProductControl, and the words the sheet uses for it. */
 import type { ApprovalCardV1, HarnessQuestionV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
-import type { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
+import type { SignInWay } from "../data/places";
 import type { AccessControl, PackageHarness, Thing } from "../data/types";
 import type { SavedClient } from "./ClientCredentials";
 import type { SignInWaiting } from "./SignInWait";
@@ -19,7 +19,7 @@ export type WorkspaceHarness = { readonly agentId: string; readonly label: strin
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
-  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api" | "gemini_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; /** The provider's own page that hands out a key. */ readonly keyUrl?: string; /** Google Vertex AI also takes a service account key. */ readonly serviceAccount?: true; readonly unavailableReason?: string }
+  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api" | "gemini_api"; readonly signIn?: { readonly profile: SignInWay; readonly plan: string }; readonly needsKey?: true; /** The provider's own page that hands out a key. */ readonly keyUrl?: string; /** Google Vertex AI also takes a service account key. */ readonly serviceAccount?: true; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; /** The service's own page that hands out a key; a service with one needs it. */ readonly keyUrl?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string; readonly inPlace?: true }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true; readonly clientCredentials?: true; readonly client?: SavedClient }
@@ -69,8 +69,8 @@ export const intentTitle = (intent: ProductIntent): string => {
 
 /* The button says the thing it does. A plan sign in is named for the service
    people know, not the provider record behind it. */
-const BRAND: Record<keyof typeof OAUTH_SUBSCRIPTIONS, string> = { claude_subscription: "Claude", codex_subscription: "ChatGPT", xai_grok: "Grok", kimi_code: "Kimi Code", github_copilot: "GitHub Copilot", muse_code: "Muse Code", antigravity: "Antigravity" };
-export const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS | undefined): string => {
+const BRAND: Record<SignInWay, string> = { claude_code: "Claude", codex_subscription: "ChatGPT", xai_grok: "Grok", kimi_code: "Kimi Code", github_copilot: "GitHub Copilot", muse_code: "Muse Code", antigravity: "Antigravity" };
+export const actLabel = (intent: ProductIntent, plan: SignInWay | undefined): string => {
   switch (intent.kind) {
     case "add_model": return plan ? `Sign in with ${BRAND[plan]}` : "Connect";
     case "add_tool_source": return "Connect";

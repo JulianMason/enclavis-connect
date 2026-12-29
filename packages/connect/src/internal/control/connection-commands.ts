@@ -40,7 +40,7 @@ const authorizationParameters = (value: unknown): OAuthAuthorizationParametersV1
 const ownApp = (value: Record<string, unknown>): { readonly clientId?: string; readonly clientSecret?: string } | undefined =>
   value.clientId === undefined && value.clientSecret === undefined ? {} : text(value.clientId) && value.clientId.trim().length > 0 && value.clientId.length <= 512 && (value.clientSecret === undefined || text(value.clientSecret) && value.clientSecret.length > 0 && value.clientSecret.length <= 512) ? { clientId: value.clientId.trim(), ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }) } : undefined;
 
-/** The plan a {kind:"plan"} credential names. Connect starts no Claude plan sign in: Sign in with Claude runs Claude Code's own. */
+/** The plan a {kind:"plan"} credential names. */
 const namedPlan = (value: Record<string, unknown>) =>
   value.kind === "plan" && text(value.profile) && Object.hasOwn(OAUTH_SUBSCRIPTIONS, value.profile) ? OAUTH_SUBSCRIPTIONS[value.profile as keyof typeof OAUTH_SUBSCRIPTIONS] : undefined;
 const signInAt = (address: string): string => { const standIn = connectEnvironment.scratchPlanSignIn(); if (standIn === undefined) return address; const at = new URL(address); return `${standIn}${at.pathname}${at.search}`; };
@@ -56,7 +56,7 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
   if (value.kind === "detect") { const app = ownApp(value); return app === undefined ? undefined : { kind: "detect", ...app }; }
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
   if (value.kind === "agentcard_user_token" && text(value.value)) return { kind: "agentcard_user_token", value: value.value };
-  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && (value.revocationEndpoint === undefined || text(value.revocationEndpoint)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile) && value.subscriptionProfile !== "claude_subscription") && (value.grant === undefined || value.grant === "device_code")) {
+  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && (value.revocationEndpoint === undefined || text(value.revocationEndpoint)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile)) && (value.grant === undefined || value.grant === "device_code")) {
     const parameters = authorizationParameters(value.authorizationParameters);
     if (parameters === undefined) return undefined;
     const credential: ConnectionCredentialInputV1 = { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, subscriptionProfile: value.subscriptionProfile === undefined ? "generic_oauth" : value.subscriptionProfile };

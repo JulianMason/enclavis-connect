@@ -1,5 +1,5 @@
 import { HARNESS_SIGN_IN_POLICY } from "../../../../packages/connect/src/contracts/harness-sign-in-policy";
-import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
+import { OAUTH_SUBSCRIPTIONS, type OAuthSubscriptionDefinition } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 import type { SetUpLineV1 } from "../../../../packages/connect/src/contracts/set-up";
 import { PROVIDERS } from "../data/places";
 import type { Option } from "../flows/types";
@@ -10,7 +10,7 @@ import { ChoiceTile, needsReconnect } from "./SetUpTile";
    plan provider is added here with a key. */
 const PLANS = PROVIDERS.flatMap((place) => {
   if (place.unavailable || !place.signIn || !place.plan) return [];
-  const subscription = OAUTH_SUBSCRIPTIONS[place.signIn];
+  const subscription: Pick<OAuthSubscriptionDefinition, "provider" | "product" | "ownerSwitch"> = place.signIn === "claude_code" ? { provider: "Claude", product: "Claude" } : OAUTH_SUBSCRIPTIONS[place.signIn];
   const plan = subscription && !subscription.ownerSwitch && HARNESS_SIGN_IN_POLICY[subscription.provider]?.offered !== false ? subscription : undefined;
   return plan || !place.noKey ? [{ place: plan ? place : { ...place, signIn: undefined }, plan, provider: subscription?.provider }] : [];
 });

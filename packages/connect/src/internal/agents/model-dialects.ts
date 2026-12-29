@@ -62,8 +62,6 @@ export interface DialectCallV1 {
 export interface RequestCallV1 extends Pick<DialectCallV1, "usageKey" | "streaming"> {
   /** The conversation's stable session value, named to upstreams that cache by it. */
   readonly session?: string;
-  /** The upstream keeps a cached prefix for an hour when asked. */
-  readonly longCache?: boolean;
   /** The Chat upstream takes Anthropic cache marks. */
   readonly cacheMarks?: boolean;
   /** The upstream's address, which says what a Chat upstream takes for the reasoning effort. */
@@ -322,7 +320,7 @@ const messages: ModelDialectV1 = {
     return withEffort(messagesToChat(request, upstream?.takesTopK, upstream === chat && call?.cacheMarks === true), effort);
   },
   fromChat: (request, call) => {
-    const anthropic = chatToAnthropic(request, call.longCache);
+    const anthropic = chatToAnthropic(request);
     if (anthropic === undefined) return undefined;
     const thinking = anthropicThinking(anthropic, request.reasoning_effort);
     return call.streaming ? { ...thinking, stream: true } : thinking;

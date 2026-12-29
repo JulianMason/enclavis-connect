@@ -79,7 +79,7 @@ const normalizedAddress = (endpoint: string): string | undefined => {
  * existing connection is how the owner changes its account.
  */
 export const holdsSubscription = (database: DatabaseSync, state: AuthorityState, profile: OAuthSubscriptionProfile | undefined): boolean =>
-  (profile === "codex_subscription" || profile === "claude_subscription") && [...state.models, ...listStagedModelConnections(database)].some((row) => row.subscriptionProfile === profile);
+  profile === "codex_subscription" && [...state.models, ...listStagedModelConnections(database)].some((row) => row.subscriptionProfile === profile);
 
 const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
 const carriesSecret = (secret: string | undefined, fields: readonly string[]): boolean =>
@@ -117,7 +117,8 @@ export const buildConnectionPlan = async ({ database, protocolRegistry, state, c
     }
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
     if (row === undefined || !isOAuthAccountLabel(row.accountLabel) || row.credentialLocator === undefined) return { reason: "conflict" };
-    if (row.subscriptionProfile === "claude_subscription") return { reason: "invalid_command", cause: "Connect no longer signs in to a Claude plan itself.", fix: "Use Sign in with Claude, which signs in through Claude Code." };
+    // Only a retired Claude plan reads as needing a fresh sign in; see model-connection-store.
+    if (row.lifecycleState === "verification_required") return { reason: "invalid_command", cause: "Connect no longer signs in to a Claude plan itself.", fix: "Use Sign in with Claude, which signs in through Claude Code." };
     const closed = closedPlan(database, planOf(row));
     if (closed !== undefined) return closed;
     return { change: { kind: "reauthorize", connectionId: row.connectionId, generation: row.generation, revision: row.revision, provider: row.provider, profile: row.subscriptionProfile, locator: row.credentialLocator }, command: redacted, changes: [`reauthorize ${row.label}`, `preserve its existing connection and model selection`, "authorize in your system browser", "replace its existing grant only after success"] };

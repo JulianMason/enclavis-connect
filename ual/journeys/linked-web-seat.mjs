@@ -96,7 +96,7 @@ export const steps = [
       const byId = Object.fromEntries((read.body?.providers ?? []).map((each) => [each.id, each]));
       const ways = (id) => JSON.stringify(byId[id]?.ways ?? null);
       const plans = (read.body?.providers ?? []).flatMap((each) => each.ways).filter((way) => way.kind === "plan");
-      if (read.status !== 200 || ways("anthropic") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Claude Code", profile: "claude_subscription", product: "Claude" }]) || ways("openai") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Codex", profile: "codex_subscription", product: "ChatGPT" }]) || ways("xai") !== JSON.stringify([{ kind: "api_key" }, { kind: "plan", profile: "xai_grok", product: "Grok", switchOn: true, overLink: true }]) || byId.google_gemini?.ways?.find((way) => way.kind === "plan")?.overLink !== false || plans.some((way) => way.profile.endsWith("_subscription"))) fail("providers.read over the link did not list the providers with their ways.", read.path);
+      if (read.status !== 200 || ways("anthropic") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Claude Code" }]) || ways("openai") !== JSON.stringify([{ kind: "api_key" }, { kind: "agent", harness: "Codex", profile: "codex_subscription", product: "ChatGPT" }]) || ways("xai") !== JSON.stringify([{ kind: "api_key" }, { kind: "plan", profile: "xai_grok", product: "Grok", switchOn: true, overLink: true }]) || byId.google_gemini?.ways?.find((way) => way.kind === "plan")?.overLink !== false || plans.some((way) => way.profile.endsWith("_subscription"))) fail("providers.read over the link did not list the providers with their ways.", read.path);
       const found = await phone(ctx, state.web.link, "link-found-sign-ins", "connections.snapshot", "query", {});
       const pi = found.body?.harnessSignIns?.find((row) => row.source === "pi_codex");
       const agent = (read.body?.providers ?? []).flatMap((each) => each.ways).find((way) => way.kind === "agent" && way.profile === pi?.profile);
@@ -169,18 +169,16 @@ export const steps = [
     },
   },
   {
-    user: "Over the link: connections.add prepare {add_model, a ChatGPT plan sign in}, then {add_model, credential {kind plan, profile codex_subscription}} and the same with claude_subscription.",
-    see: "Each answers 409 sign_in_through_agent: Sign in through the agent instead.",
+    user: "Over the link: connections.add prepare {add_model, a ChatGPT plan sign in}, then {add_model, credential {kind plan, profile codex_subscription}}, then the same with claude_subscription.",
+    see: "The ChatGPT asks answer 409 sign_in_through_agent: Sign in through the agent instead. The Claude plan answers 400 invalid_control_input, as Connect has no Claude plan sign in.",
     run: async (ctx, state) => {
       const sent = await phone(ctx, state.web.link, "link-codex-plan", "connections.add", "prepare", { kind: "add_model", provider: "OpenAI", endpoint: "https://chatgpt.com/backend-api/codex", credential: { kind: "oauth", provider: "OpenAI", subscriptionProfile: "codex_subscription", authorizationEndpoint: "https://auth.openai.com/oauth/authorize", tokenEndpoint: "https://auth.openai.com/oauth/token", clientId: "ual-client", scopes: [] } });
       if (sent.status !== 409 || sent.body?.error !== "sign_in_through_agent" || !String(sent.body?.message).startsWith("Sign in through the agent instead.")) fail("A ChatGPT plan sign in over the link was not refused with the agent's words.", sent.path);
-      const named = [];
-      for (const profile of ["codex_subscription", "claude_subscription"]) {
-        const by = await phone(ctx, state.web.link, `link-${profile}`, "connections.add", "prepare", { kind: "add_model", credential: { kind: "plan", profile } });
-        if (by.status !== 409 || by.body?.error !== "sign_in_through_agent") fail(`A ${profile} plan named by its id over the link was not refused.`, by.path);
-        named.push(by.path);
-      }
-      return [sent.path, ...named];
+      const codex = await phone(ctx, state.web.link, "link-codex_subscription", "connections.add", "prepare", { kind: "add_model", credential: { kind: "plan", profile: "codex_subscription" } });
+      if (codex.status !== 409 || codex.body?.error !== "sign_in_through_agent") fail("A codex_subscription plan named by its id over the link was not refused.", codex.path);
+      const claude = await phone(ctx, state.web.link, "link-claude_subscription", "connections.add", "prepare", { kind: "add_model", credential: { kind: "plan", profile: "claude_subscription" } });
+      if (said(claude) !== "400 invalid_control_input") fail("A claude_subscription plan named by its id over the link was not refused as invalid input.", claude.path);
+      return [sent.path, codex.path, claude.path];
     },
   },
   {

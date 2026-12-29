@@ -32,7 +32,7 @@ import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../packages/
  * matters here, that a streamed answer reaches the agent while it is still
  * being written, so the upstream below is a real server that writes slowly.
  */
-interface Seen { readonly path: string; readonly authorization: string; readonly anthropicVersion: string; readonly anthropicBeta: string; readonly accountId: string; readonly originator: string; readonly userAgent: string; readonly claudeIdentity: string; readonly xApiKey: string; readonly body: string }
+interface Seen { readonly path: string; readonly authorization: string; readonly anthropicVersion: string; readonly accountId: string; readonly originator: string; readonly userAgent: string; readonly xApiKey: string; readonly body: string }
 interface Upstream { readonly origin: string; readonly seen: Seen[]; close(): Promise<void> }
 
 const upstream = async (answer: (response: ServerResponse, seen: Seen) => void): Promise<Upstream> => {
@@ -45,11 +45,9 @@ const upstream = async (answer: (response: ServerResponse, seen: Seen) => void):
         path: request.url ?? "",
         authorization: String(request.headers.authorization ?? ""),
         anthropicVersion: String(request.headers["anthropic-version"] ?? ""),
-        anthropicBeta: String(request.headers["anthropic-beta"] ?? ""),
         accountId: String(request.headers["chatgpt-account-id"] ?? ""),
         originator: String(request.headers.originator ?? ""),
         userAgent: String(request.headers["user-agent"] ?? ""),
-        claudeIdentity: String(request.headers["anthropic-dangerous-direct-browser-access"] ?? ""),
         xApiKey: String(request.headers["x-api-key"] ?? ""),
         body: text,
       };
@@ -354,17 +352,6 @@ describe("endpoint admission and provider wire behavior", () => {
     expect(forwarded).not.toHaveProperty("service_tier");
     expect(forwarded).not.toHaveProperty("user");
     expect(forwarded).not.toHaveProperty("parallel_tool_calls");
-  });
-
-  it("maintains a Claude subscription and sends OAuth Bearer identity, not x-api-key", async () => {
-    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
-    cleanup.push(() => server.close());
-    const oauth = { maintain: async () => ({ status: "current" }) } as unknown as OAuthOperations;
-    const connect = await daemon(server.origin, Date.now, undefined, "Claude", { accountLabel: "oauth", subscriptionProfile: "claude_subscription", credentialValue: JSON.stringify({ accessToken: "claude-token" }), oauth });
-    const grant = connect.grants.issue();
-    const response = await fetch(`${connect.origin}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}`, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model: "small", max_tokens: 10, messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }] }) });
-    expect(response.status).toBe(200);
-    expect(server.seen[0]).toMatchObject({ authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20", claudeIdentity: "true", xApiKey: "" });
   });
 
   it("names only the models the owner connected", async () => {

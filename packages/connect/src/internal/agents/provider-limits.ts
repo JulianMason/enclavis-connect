@@ -2,7 +2,7 @@ import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import type { PlanReportV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
 import { isGoKey, isPlan, planOf } from "../credentials/oauth-profile.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
-import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
+import { codexUserAgent } from "../upstream/model-probe.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue, type WireValue } from "./wire-value.js";
 
 type Headers = Readonly<Record<string, string>>;
@@ -33,8 +33,6 @@ const usedOf = (limit: number | undefined, remaining: number | undefined): numbe
 const measures = [["requests", "requests"], ["tokens", "tokens"], ["input-tokens", "input_tokens"], ["output-tokens", "output_tokens"]] as const;
 
 /* One table per provider family, read only from headers the provider documents or sends today. */
-const claudePlan: Reader = (headers, readAt) => ([["5h", 300], ["7d", 10_080]] as const).flatMap(([name, minutes]) =>
-  limitWindow("plan", share(figure(headers[`anthropic-ratelimit-unified-${name}-utilization`])), resetAt(epochSeconds(headers[`anthropic-ratelimit-unified-${name}-reset`]), readAt), minutes));
 const codexPlan: Reader = (headers, readAt) => (["primary", "secondary"] as const).flatMap((slot) => {
   const percent = figure(headers[`x-codex-${slot}-used-percent`]);
   const minutes = figure(headers[`x-codex-${slot}-window-minutes`]);
@@ -51,10 +49,9 @@ const openAiKey: Reader = (headers, readAt) => (["requests", "tokens"] as const)
 
 /** Which tables a connection's answers are read with. */
 const readersFor = (connection: ModelConnectionRow): readonly Reader[] =>
-  connection.subscriptionProfile === "claude_subscription" ? [claudePlan, anthropicKey]
-    : connection.subscriptionProfile === "codex_subscription" ? [codexPlan]
-      : connection.wireProfile === "anthropic_api" ? [anthropicKey]
-        : [openAiKey];
+  connection.subscriptionProfile === "codex_subscription" ? [codexPlan]
+    : connection.wireProfile === "anthropic_api" ? [anthropicKey]
+      : [openAiKey];
 
 /**
  * The plan use and rate limits one answer reported, read from its headers.
@@ -124,22 +121,6 @@ const codexUsageRead = (body: WireValue, readAt: number): PlanUsageReading | und
   const extra = isWireArray(body.additional_rate_limits) ? body.additional_rate_limits.flatMap((item) => isWireObject(item) ? codexReadDetails(item.rate_limit, readAt, codexNamed(label(item.limit_name) ?? label(item.metered_feature))) : []) : [];
   const plan = label(body.plan_type);
   return { ...(plan === undefined || plan === "unknown" ? {} : { plan }), windows: [...codexReadDetails(body.rate_limit, readAt), ...extra] };
-};
-
-/**
- * Claude's oauth usage answer, as Claude Code's /usage reads it: five_hour and seven_day, seven_day_sonnet, and the
- * limits rows of kind weekly_scoped each named for one model. Utilization is a percent; a null one is not shown.
- */
-const claudeUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
-  if (!isWireObject(body) || !["five_hour", "seven_day", "limits"].some((key) => key in body)) return undefined;
-  const window = (value: WireValue | undefined, minutes: number, named?: Named) => isWireObject(value) ? limitWindow("plan", percentShare(value.utilization), isoReset(value.resets_at, readAt), minutes, named) : [];
-  const scoped = isWireArray(body.limits) ? body.limits.flatMap((item) => {
-    if (!isWireObject(item) || item.kind !== "weekly_scoped" || !isWireObject(item.scope) || !isWireObject(item.scope.model)) return [];
-    const name = label(item.scope.model.display_name);
-    return name === undefined ? [] : limitWindow("plan", percentShare(item.percent), isoReset(item.resets_at, readAt), week, { name });
-  }) : [];
-  const sonnet = scoped.some((item) => item.name?.toLowerCase() === "sonnet") ? [] : window(body.seven_day_sonnet, week, { name: "Sonnet" });
-  return { windows: [...window(body.five_hour, 300), ...window(body.seven_day, week), ...sonnet, ...scoped] };
 };
 
 /** Kimi Code's usages answer (MoonshotAI/kimi-code, managed-usage): limit_5h, limit_7d and limit_month_total, each a used_ratio from 0 to 1 and a reset_time. */
@@ -219,8 +200,6 @@ const antigravityUsageRead = (body: WireValue, readAt: number): PlanUsageReading
 
 /** Where Codex reads plan use: the ChatGPT backend's usage route beside its Codex route (openai/codex, backend-client). */
 const codexUsageUrl = (endpoint: string): string | undefined => /\/codex\/?$/.test(endpoint) ? endpoint.replace(/\/codex\/?$/, "/wham/usage") : undefined;
-/** Where Claude Code reads plan use for /usage, with the headers it sends there. */
-const claudeUsageUrl = new URL("/api/oauth/usage", OAUTH_SUBSCRIPTIONS.claude_subscription.modelEndpoint).href;
 /** Grok's own client reads billing through its CLI proxy, naming the account it reads first from the proxy's user route. */
 const grokProxy = "https://cli-chat-proxy.grok.com/v1";
 /** The Grok client version the read names itself as (xai-org/grok-build, xai-grok-version). */
@@ -231,7 +210,6 @@ export const planReadOf = (connection: PlanConnection): PlanRead | undefined => 
   const plan = planOf(connection);
   if (plan === undefined) return isGoKey(connection) ? { url: `${connection.endpoint.replace(/\/+$/, "")}/usage`, headers: {}, answer: goUsageRead } : undefined;
   if (plan === OAUTH_SUBSCRIPTIONS.codex_subscription) { const url = codexUsageUrl(connection.endpoint); return url === undefined ? undefined : { url, headers: { "user-agent": codexUserAgent() }, signInAccount: "chatgpt-account-id", answer: codexUsageRead }; }
-  if (plan === OAUTH_SUBSCRIPTIONS.claude_subscription) return { url: claudeUsageUrl, answer: claudeUsageRead, headers: { "anthropic-beta": "oauth-2025-04-20", "content-type": "application/json", "user-agent": claudeOAuthIdentity["user-agent"] } };
   if (plan === OAUTH_SUBSCRIPTIONS.kimi_code) return { url: `${plan.modelEndpoint}/usages`, headers: {}, answer: kimiUsageRead };
   if (plan === OAUTH_SUBSCRIPTIONS.github_copilot) return { url: "https://api.github.com/copilot_internal/user", headers: plan.signInAgent === undefined ? {} : { "user-agent": plan.signInAgent }, signedIn: true, answer: copilotUsageRead };
   if (plan === OAUTH_SUBSCRIPTIONS.antigravity) return { url: `${plan.modelEndpoint}/v1internal:retrieveUserQuotaSummary`, headers: { ...plan.headers, "content-type": "application/json" }, project: true, answer: antigravityUsageRead };

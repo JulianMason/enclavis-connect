@@ -71,7 +71,7 @@ export const linkSeatAllows = (raw: string): boolean => {
 
 const AGENT_PLANS = new Set<string>(Object.values(AGENT_PLAN_IDS));
 /**
- * Whether the link asks Connect to sign in to a ChatGPT or Claude plan. Those plans sign in through the
+ * Whether the link asks Connect to sign in to a ChatGPT plan. That plan signs in through the
  * agent's own login, which Connect reads, so the link never starts one. A harness sign in borrow still runs.
  */
 export const linkSignsInAgentPlan = (raw: string, planOf: (connectionId: string) => string | undefined): boolean => {

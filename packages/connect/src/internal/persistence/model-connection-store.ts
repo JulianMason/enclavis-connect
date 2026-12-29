@@ -78,6 +78,12 @@ interface RawRow {
   readonly connection_rules: string | null;
 }
 
+/**
+ * A Claude plan Connect signed in to itself, kept from before Sign in with Claude ran through Claude Code. Connect no
+ * longer calls it: it reads as needing a fresh sign in and its models are not offered, until the owner removes it.
+ */
+const retiredPlan = "claude_subscription";
+
 const toRow = (raw: RawRow): ModelConnectionRow => ({
   connectionId: raw.connection_id,
   provider: raw.provider,
@@ -86,7 +92,7 @@ const toRow = (raw: RawRow): ModelConnectionRow => ({
   modelKey: raw.model_key ?? undefined,
   enabled: raw.enabled === 1,
   generation: Number(raw.generation),
-  lifecycleState: raw.lifecycle_state as ModelConnectionRow["lifecycleState"],
+  lifecycleState: raw.subscription_profile === retiredPlan && raw.lifecycle_state === "connected" ? "verification_required" : raw.lifecycle_state as ModelConnectionRow["lifecycleState"],
   credentialKind: raw.credential_kind as ModelConnectionRow["credentialKind"],
   credentialLocator: raw.credential_locator ?? undefined,
   accountLabel: raw.account_label ?? undefined,
@@ -404,7 +410,7 @@ export const listCatalogueModels = (db: DatabaseSync): readonly CatalogueModelRo
     "SELECT model_catalogue.connection_id, model_catalogue.connection_generation, model_catalogue.operation_key, model_catalogue.label, model_catalogue.description"
     + " FROM model_catalogue JOIN model_connections ON model_connections.connection_id = model_catalogue.connection_id"
     + " AND model_connections.generation = model_catalogue.connection_generation"
-    + ` WHERE model_connections.${live} AND model_connections.enabled = 1 AND ${isOnSql("model_catalogue")}`
+    + ` WHERE model_connections.${live} AND model_connections.enabled = 1 AND model_connections.subscription_profile <> '${retiredPlan}' AND ${isOnSql("model_catalogue")}`
     + " ORDER BY model_catalogue.connection_id, model_catalogue.operation_key",
   ).all() as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string }>)
     .map((raw) => ({

@@ -31,7 +31,7 @@ import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../packages/
  * matters here, that a streamed answer reaches the agent while it is still
  * being written, so the upstream below is a real server that writes slowly.
  */
-interface Seen { readonly path: string; readonly authorization: string; readonly anthropicVersion: string; readonly anthropicBeta: string; readonly accountId: string; readonly originator: string; readonly userAgent: string; readonly claudeIdentity: string; readonly xApiKey: string; readonly body: string }
+interface Seen { readonly path: string; readonly authorization: string; readonly anthropicVersion: string; readonly anthropicBeta: string; readonly accountId: string; readonly originator: string; readonly userAgent: string; readonly xApiKey: string; readonly body: string }
 interface Upstream { readonly origin: string; readonly seen: Seen[]; close(): Promise<void> }
 
 const upstream = async (answer: (response: ServerResponse, seen: Seen) => void): Promise<Upstream> => {
@@ -48,7 +48,6 @@ const upstream = async (answer: (response: ServerResponse, seen: Seen) => void):
         accountId: String(request.headers["chatgpt-account-id"] ?? ""),
         originator: String(request.headers.originator ?? ""),
         userAgent: String(request.headers["user-agent"] ?? ""),
-        claudeIdentity: String(request.headers["anthropic-dangerous-direct-browser-access"] ?? ""),
         xApiKey: String(request.headers["x-api-key"] ?? ""),
         body: text,
       };

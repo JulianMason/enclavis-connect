@@ -80,8 +80,8 @@ export const spendGate = (database: DatabaseSync, ask: BrainAsk, left: () => num
   if (prices.length === 0 || prices.some((price) => price === undefined)) throw new SpendReached();
   const bytes = Buffer.byteLength(JSON.stringify(messagesOf(system, user)));
   const rates = prices.flatMap((price) => [price!, ...price!.tiers.filter((tier) => bytes > tier.above)]);
-  // Brain asks no cache write. The door marks a call to an Anthropic key for a five minute write, priced at cacheWrite;
-  // only a Claude plan gets the hour long write, and a plan is not held. Thinking is charged at its own rate when it has one.
+  // Brain asks no cache write. The door marks a call to an Anthropic key for a five minute write, priced at cacheWrite.
+  // Thinking is charged at its own rate when it has one.
   const input = Math.max(...rates.map((rate) => Math.max(rate.input, rate.cacheWrite ?? 0, rate.cacheRead ?? 0)));
   const output = Math.max(...rates.map((rate) => Math.max(rate.output, rate.reasoning ?? 0)));
   const promptCents = bytes * input / 10_000;

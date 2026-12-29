@@ -2882,7 +2882,6 @@
                       "subscriptionProfile": {
                         "enum": [
                           "codex_subscription",
-                          "claude_subscription",
                           "generic_oauth"
                         ]
                       },
@@ -3228,7 +3227,6 @@
                       "subscriptionProfile": {
                         "enum": [
                           "codex_subscription",
-                          "claude_subscription",
                           "generic_oauth"
                         ]
                       },
@@ -4654,7 +4652,6 @@
                   "subscriptionProfile": {
                     "enum": [
                       "codex_subscription",
-                      "claude_subscription",
                       "generic_oauth"
                     ]
                   },
