@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sendOutbound } from "../internal/upstream/http-request.js";
@@ -56,7 +57,7 @@ const fixedRegistryUrl = (value: string, record: Extract<ConnectManagedAgentAcqu
 const requestBytes = async (url: string): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly bytes: Buffer }> => {
   const chunks: Buffer[] = [];
   let status = 0;
-  const response = await sendOutbound({ url, method: "GET", timeoutMs: 60_000, overallTimeoutMs: 60_000, maximumBytes: maxArchiveBytes, incremental: { head: (value) => { status = value; }, chunk: (value) => { chunks.push(value); return true; } } });
+  const response = await sendOutbound({ url, method: "GET", timeoutMs: 60_000, overallTimeoutMs: 300_000, maximumBytes: maxArchiveBytes, incremental: { head: (value) => { status = value; }, chunk: (value) => { chunks.push(value); return true; } } });
   return { status, headers: response.headers, bytes: Buffer.concat(chunks) };
 };
 const download = async (url: string, expected: `sha512-${string}`): Promise<Buffer> => {
@@ -102,13 +103,15 @@ const extract = (archive: Uint8Array, destination: string): void => {
     const name = archivePath(text(header, 0, 100));
     const sizeText = text(header, 124, 12).trim();
     const size = sizeText.length === 0 ? 0 : Number.parseInt(sizeText, 8);
-    if (!Number.isSafeInteger(size) || size < 0 || offset + size > bytes.byteLength || (header[156] !== 0 && header[156] !== 48)) throw new Error("official package contains an unsupported archive entry");
+    const directoryEntry = header[156] === 53;
+    if (!Number.isSafeInteger(size) || size < 0 || offset + size > bytes.byteLength || (header[156] !== 0 && header[156] !== 48 && !(directoryEntry && size === 0))) throw new Error("official package contains an unsupported archive entry");
     extracted += size;
     if (extracted > maxExtractedBytes) throw new Error("official package contents are too large");
     const target = resolve(destination, name);
     if (relative(resolve(destination), target).startsWith(`..${sep}`)) throw new Error("official package escaped its target directory");
     const modeText = text(header, 100, 8).trim();
     const mode = modeText.length === 0 ? 0o600 : Number.parseInt(modeText, 8) & 0o777;
+    if (directoryEntry) { mkdirSync(target, { recursive: true, mode: 0o700 }); continue; }
     mkdirSync(join(target, ".."), { recursive: true, mode: 0o700 });
     writeFileSync(target, bytes.subarray(offset, offset + size), { mode: mode | 0o600 });
     if ((mode & 0o111) !== 0) chmodSync(target, mode | 0o600);
@@ -125,15 +128,18 @@ const validatePackage = (directory: string, identity: string, version: string): 
 
 const runVersion = (binary: string, expected: string): Promise<void> => new Promise((resolvePromise, reject) => {
   let output = "";
+  // A home of its own, so a harness that writes its folders when it starts never touches a shared /tmp.
+  const home = mkdtempSync(join(tmpdir(), "connect-version-"));
   // Its own process group, so a time limit stops a launcher and the program it started together.
-  const child = spawn(binary, ["--version"], { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", env: { PATH: "/usr/bin:/bin", HOME: "/tmp", TMPDIR: "/tmp" } });
+  const child = spawn(binary, ["--version"], { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: home } });
   const timer = setTimeout(() => { stopAll(child); reject(new Error("acquired harness version check timed out")); }, versionBudgetMs);
   timer.unref();
   child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
   child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
-  child.on("error", reject);
+  child.on("error", (error) => { rmSync(home, { recursive: true, force: true }); reject(error); });
   child.on("close", (code) => {
     clearTimeout(timer);
+    rmSync(home, { recursive: true, force: true });
     const version = /(?:^|\s)v?(\d+\.\d+\.\d+)(?:\s|$)/m.exec(output)?.[1];
     if (code !== 0 || version !== expected) reject(new Error("acquired harness failed its exact version check")); else resolvePromise();
   });
@@ -177,6 +183,7 @@ const targetDirectory = (root: string, record: ConnectManagedAgentAcquisition): 
 // The Rust target folder inside each official platform package.
 const vendorTriple: Readonly<Record<string, string>> = { "darwin-arm64": "aarch64-apple-darwin", "darwin-x64": "x86_64-apple-darwin", "linux-x64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl" };
 const executablePath = (target: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): string => {
+  if (record.platformExecutablePath !== undefined) return join(target, "platform", "package", record.platformExecutablePath);
   const triple = vendorTriple[`${record.platform}-${record.architecture}`];
   if (triple === undefined) throw new Error("official package has no known native folder for this platform");
   return join(target, "platform", "package", "vendor", triple, "bin", record.detectionBinary);
@@ -382,7 +389,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       const artifactSha256 = digest([...(main === undefined ? [] : [main]), ...(platform === undefined ? [] : [platform]), ...(archive === undefined ? [] : [archive])]);
       if (record.distribution === "npm") {
         receipt = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString(), ...(entry.previous === undefined ? {} : { previousInstallationId: entry.previous.installationId, updatePlanDigest: entry.planDigest }) };
-        const stagedReceipt = { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: "OpenAI", version: acquisitionVersion(record), artifactSha256, ownershipMarker, receipt };
+        const stagedReceipt = { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: record.publisher, version: acquisitionVersion(record), artifactSha256, ownershipMarker, receipt };
         if (entry.previous === undefined) stageAgentInstallation(database, stagedReceipt, now().toISOString()); else stageAgentUpdate(database, entry.previous.installationId, stagedReceipt, now().toISOString());
         staged = true;
       }

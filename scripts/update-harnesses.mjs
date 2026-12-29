@@ -1,7 +1,7 @@
 // Checks each coding harness Connect drives against its newest upstream release.
 //
 //   node scripts/update-harnesses.mjs                      report every harness; changes nothing
-//   node scripts/update-harnesses.mjs --write <codex|kimi-code> --out <file>
+//   node scripts/update-harnesses.mjs --write <codex|opencode|kimi-code> --out <file>
 //                                                          pin the newest release inside the proven range
 //   node scripts/update-harnesses.mjs --gaps --out <file>  write one issue for each harness past its range
 //
@@ -36,7 +36,7 @@ const github = (repo, prefix) => async () => {
 
 // Keyed by Connect's agent id. Cursor publishes no feed Connect can read.
 const harnesses = {
-  opencode: { title: "OpenCode", adapter: "opencode", feed: github("anomalyco/opencode", "v"), where: "GitHub releases of anomalyco/opencode" },
+  opencode: { title: "OpenCode", adapter: "opencode", feed: npm("@opencode/cli"), where: "npm @opencode/cli" },
   codex: { title: "Codex CLI", adapter: "codex", feed: npm("@openai/codex"), where: "npm @openai/codex" },
   "kimi-code": { title: "Kimi Code", adapter: "kimi", feed: github("MoonshotAI/kimi-code", "@moonshot-ai/kimi-code@"), where: "GitHub releases of MoonshotAI/kimi-code" },
   pi: { title: "Pi", adapter: "pi", feed: npm("@earendil-works/pi-coding-agent"), where: "npm @earendil-works/pi-coding-agent" },
@@ -51,9 +51,10 @@ const harnesses = {
 
 const provedRange = (adapter) => {
   const text = read(`packages/connect/src/internal/agents/adapters/${adapter}.ts`);
-  const bound = (name) => (text.match(new RegExp(`const ${name} = \\[(\\d+), (\\d+), (\\d+)\\]`)) ?? fail(`${adapter}.ts has no ${name}`)).slice(1).join(".");
-  const range = { from: bound("provedFrom"), below: bound("provedBelow") };
-  return { ...range, text: `${range.from} or later, below ${range.below}`, holds: (version) => !newer(range.from, version) && newer(range.below, version) };
+  const bound = (name) => text.match(new RegExp(`const ${name} = \\[(\\d+), (\\d+), (\\d+)\\]`))?.slice(1).join(".");
+  // An adapter with no provedBelow has no ceiling: every release from provedFrom on is in range.
+  const range = { from: bound("provedFrom") ?? fail(`${adapter}.ts has no provedFrom`), below: bound("provedBelow") };
+  return { ...range, text: `${range.from} or later${range.below === undefined ? "" : `, below ${range.below}`}`, holds: (version) => !newer(range.from, version) && (range.below === undefined || newer(range.below, version)) };
 };
 const look = async (agentId) => {
   const harness = harnesses[agentId];
@@ -80,20 +81,22 @@ const pinned = (agentId) => {
 const pinnedVersion = (agentId) => newest([...pinned(agentId).values()].map((block) => field(block, "packageVersion") ?? field(block, "archiveVersion")));
 
 const integrity = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+// An npm harness is a main package and one platform package per target. `platform` names the
+// platform package's registry path for a version and target.
+const npmRecord = (main, platform) => async (block, to, target) => {
+  const mainMeta = await getJson(`https://registry.npmjs.org/${main.replace("/", "%2f")}/${to}`);
+  const platformMeta = await getJson(`https://registry.npmjs.org/${platform(to, target)}`);
+  for (const meta of [mainMeta, platformMeta]) {
+    if (integrity(await get(meta.dist.tarball)) !== meta.dist.integrity) fail(`${meta.name}@${meta.version}: bytes do not match the registry integrity`);
+    await checkRegistrySignature(meta);
+  }
+  return [["packageVersion", to], ["packageIntegrity", mainMeta.dist.integrity], ["platformPackageVersion", platformMeta.version], ["platformPackageIntegrity", platformMeta.dist.integrity]]
+    .reduce((next, [key, value]) => setField(next, key, value), block);
+};
+const npmChecked = "The main package and each platform package match their npm integrity and an npm registry signature.";
 const managed = {
-  codex: {
-    checked: "The main package and each platform package match their npm integrity and an npm registry signature.",
-    record: async (block, to, target) => {
-      const main = await getJson(`https://registry.npmjs.org/@openai%2fcodex/${to}`);
-      const platform = await getJson(`https://registry.npmjs.org/@openai%2fcodex/${to}-${target}`);
-      for (const meta of [main, platform]) {
-        if (integrity(await get(meta.dist.tarball)) !== meta.dist.integrity) fail(`${meta.name}@${meta.version}: bytes do not match the registry integrity`);
-        await checkRegistrySignature(meta);
-      }
-      return [["packageVersion", to], ["packageIntegrity", main.dist.integrity], ["platformPackageVersion", platform.version], ["platformPackageIntegrity", platform.dist.integrity]]
-        .reduce((next, [key, value]) => setField(next, key, value), block);
-    },
-  },
+  codex: { checked: npmChecked, record: npmRecord("@openai/codex", (to, target) => `@openai%2fcodex/${to}-${target}`) },
+  opencode: { checked: npmChecked, record: npmRecord("@opencode/cli", (to, target) => `@opencode%2fcli-${target}/${to}`) },
   "kimi-code": {
     checked: "Each zip matches the sha256 GitHub publishes for the release asset and holds the kimi program. The release tag points at a commit GitHub verified.",
     record: async (block, to, target) => {

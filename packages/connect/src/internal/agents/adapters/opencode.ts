@@ -31,7 +31,7 @@ const pluginRuntimeManifestFile = "opencode-plugin-runtime-manifest.json";
 const pluginRuntimeVersion = "1.18.20";
 const pluginRuntimeRootSha256 = "69515f014bcb3423b94b906f585c6b76d60ffec54856427949247b3c52c96773";
 
-export interface OpenCodeAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
+export interface OpenCodeAdapterOptions { readonly searchPath?: string; readonly acquiredSearchPath?: () => string | undefined; readonly home?: string; readonly configPath?: string }
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const parse = (source: string | undefined): Record<string, unknown> | undefined => { try { const value = source === undefined ? {} : JSON.parse(source) as unknown; return record(value) ? value : undefined; } catch { return undefined; } };
 const pretty = (value: Record<string, unknown>, source: string | undefined): string => `${JSON.stringify(value, null, /\n([ \t]+)"/.exec(source ?? "")?.[1] ?? "  ")}${source?.endsWith("\n") === false ? "" : "\n"}`;
@@ -289,12 +289,12 @@ export const openCodeCanaryConfig = (surface: ConnectSurfaceV1): string => JSON.
 });
 
 export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): AgentAdapter => {
-  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  const searchPath = (): string => [options.acquiredSearchPath?.(), options.searchPath ?? process.env.PATH].filter((value): value is string => value !== undefined).join(":");
   const home = options.home ?? join(homedir(), ".config", "opencode");
   const configuredPath = options.configPath ?? process.env.OPENCODE_CONFIG;
   const configPath = configuredPath ?? (readOwnedFile(join(home, "opencode.jsonc")) !== undefined ? join(home, "opencode.jsonc") : readOwnedFile(join(home, "opencode.json")) !== undefined ? join(home, "opencode.json") : join(home, "opencode.jsonc"));
   const detect = async (): Promise<AgentInstallationV1 | undefined> => {
-    const binaryPath = onPath("opencode", searchPath); if (!binaryPath) return undefined;
+    const binaryPath = onPath("opencode", searchPath()); if (!binaryPath) return undefined;
     const version = (await ask(binaryPath, ["--version"], 10_000, probeEnvironment())) ?? "";
     const parsed = versionOf(version);
     return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom), provedRange: provedWindow(provedFrom) };

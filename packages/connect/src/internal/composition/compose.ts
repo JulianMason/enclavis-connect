@@ -296,7 +296,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // report. Neither of them takes an agent's word for a canary.
     const witness = createCanaryWitness();
     const acquisitionRoot = join(dataDirectory(), "agents");
-    const adapters = createAgentAdapters({ acquiredCodexBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "codex"), acquiredKimiBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "kimi-code") });
+    const adapters = createAgentAdapters({ acquiredCodexBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "codex"), acquiredKimiBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "kimi-code"), acquiredOpenCodeBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "opencode") });
     const toolkits: Toolkits = createLocalToolkits({ database: database.database });
     const productState = createProductState(database.database);
     const agentAccess = createLocalAgentAccess({

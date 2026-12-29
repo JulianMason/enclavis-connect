@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        upstream: [node, browse, deadbolt, codex, kimi-code]
+        upstream: [node, browse, deadbolt, codex, opencode, kimi-code]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -108,7 +108,7 @@ jobs:
           mkdir -p "$out"
           echo "$UPSTREAM" > "$out/upstream.txt"
           case "$UPSTREAM" in
-            codex|kimi-code) node scripts/update-harnesses.mjs --write "$UPSTREAM" --out "$out/pr.json" ;;
+            codex|opencode|kimi-code) node scripts/update-harnesses.mjs --write "$UPSTREAM" --out "$out/pr.json" ;;
             *)
               node scripts/update-pins.mjs --write "$UPSTREAM" --out "$out/pr.json"
               if [ -f "$out/pr.json" ]; then
@@ -138,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        upstream: [node, browse, deadbolt, codex, kimi-code]
+        upstream: [node, browse, deadbolt, codex, opencode, kimi-code]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

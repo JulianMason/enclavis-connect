@@ -22,10 +22,13 @@ import { sendOutbound } from "../upstream/http-request.js";
 import { agentDisplayName, type AgentAdapter, type AgentInstallationV1 } from "./agent-adapter.js";
 import { atLeast, probeEnvironment, versionOf } from "./adapters/agent-binary.js";
 
-/** The npm package each harness is published as, for an npm install and for its list of releases. */
-const NPM_PACKAGES: Readonly<Record<string, string>> = {
-  "claude-code": "@anthropic-ai/claude-code", codex: "@openai/codex", droid: "droid", "grok-build": "@xai-official/grok",
-  "kilo-code": "@kilocode/cli", openclaw: "openclaw", opencode: "opencode-ai", pi: "@earendil-works/pi-coding-agent",
+/**
+ * The npm packages each harness is published as. An npm install updates within the package it came from,
+ * so an OpenCode 1 install from opencode-ai stays there: @opencode/cli would collide with its opencode command.
+ */
+const NPM_PACKAGES: Readonly<Record<string, readonly string[]>> = {
+  "claude-code": ["@anthropic-ai/claude-code"], codex: ["@openai/codex"], droid: ["droid"], "grok-build": ["@xai-official/grok"],
+  "kilo-code": ["@kilocode/cli"], openclaw: ["openclaw"], opencode: ["@opencode/cli", "opencode-ai"], pi: ["@earendil-works/pi-coding-agent"],
 };
 const DAY_MS = 24 * 60 * 60_000;
 const COMMAND_MS = 15 * 60_000;
@@ -168,7 +171,7 @@ const vendorWay = (agentId: string, binaryPath: string, acquisitionRoot: string)
     };
   }
   const npm = /^(.+)\/lib\/node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(real);
-  if (npm !== null && npm[2] === NPM_PACKAGES[agentId] && existsSync(join(npm[1]!, "bin", "npm"))) {
+  if (npm !== null && NPM_PACKAGES[agentId]?.includes(npm[2]!) === true && existsSync(join(npm[1]!, "bin", "npm"))) {
     const prefix = npm[1]!;
     const environment = { ...probeEnvironment(), PATH: [join(prefix, "bin"), probeEnvironment().PATH].join(delimiter) };
     return {
@@ -180,7 +183,8 @@ const vendorWay = (agentId: string, binaryPath: string, acquisitionRoot: string)
   if (agentId === "opencode" && real === join(homedir(), ".opencode", "bin", "opencode")) {
     return {
       by: "OpenCode's own updater",
-      target: async (installed, range, stop) => newestInRange(await npmReleases("opencode-ai", stop), installed, range),
+      // OpenCode 2 releases as @opencode/cli. A 1.x copy keeps to opencode-ai, the releases its own updater knows.
+      target: async (installed, range, stop) => newestInRange(await npmReleases((installed[0] ?? 0) >= 2 ? "@opencode/cli" : "opencode-ai", stop), installed, range),
       update: (version) => run(real, ["upgrade", version], { ...probeEnvironment(), OPENCODE_DISABLE_AUTOUPDATE: "1" }),
     };
   }

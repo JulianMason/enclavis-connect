@@ -11,12 +11,15 @@ type AgentAcquisitionBase = {
 export type ConnectManagedAgentAcquisition = AgentAcquisitionBase & ({
   readonly distribution: "npm";
   readonly registryUrl: string;
+  readonly publisher: string;
   readonly packageIdentity: string;
   readonly packageVersion: string;
   readonly packageIntegrity: `sha512-${string}`;
   readonly platformPackageIdentity: string;
   readonly platformPackageVersion: string;
   readonly platformPackageIntegrity: `sha512-${string}`;
+  /** Where the program sits inside the platform package; unset is Codex's vendor/<target>/bin folder. */
+  readonly platformExecutablePath?: string;
   readonly installer: "official_npm_package";
 } | {
   readonly distribution: "archive";
@@ -68,6 +71,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "darwin",
   architecture: "arm64",
@@ -84,6 +88,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "darwin",
   architecture: "arm64",
@@ -100,6 +105,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "linux",
   architecture: "x64",
@@ -116,6 +122,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "linux",
   architecture: "arm64",
@@ -164,6 +171,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "darwin",
   architecture: "x64",
@@ -292,6 +300,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "darwin",
   architecture: "arm64",
@@ -308,6 +317,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "linux",
   architecture: "x64",
@@ -324,6 +334,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "linux",
   architecture: "arm64",
@@ -340,6 +351,7 @@ const records: readonly AgentAcquisition[] = ([{
   distribution: "npm",
   displayName: "Codex CLI",
   officialUrl: "https://github.com/openai/codex",
+  publisher: "OpenAI",
   registryUrl: "https://registry.npmjs.org",
   platform: "darwin",
   architecture: "x64",
@@ -352,6 +364,78 @@ const records: readonly AgentAcquisition[] = ([{
   installer: "official_npm_package",
   detectionBinary: "codex"
 }, {
+  agentId: "opencode",
+  distribution: "npm",
+  displayName: "OpenCode",
+  officialUrl: "https://opencode.ai",
+  publisher: "Anomaly",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "darwin",
+  architecture: "arm64",
+  packageIdentity: "@opencode/cli",
+  packageVersion: "2.6.7",
+  packageIntegrity: "sha512-T+EDqxKaa84+A3nfkIGPg6V6GTpHe8lCbeSGCMDELCbX3D9B+IzOW4+i9diM8sOx45HVUWwgrtdYBTQQz3cTkA==",
+  platformPackageIdentity: "@opencode/cli-darwin-arm64",
+  platformPackageVersion: "2.6.7",
+  platformPackageIntegrity: "sha512-mgAUxpX7mVpQRyMUaEFw2/bZI6GiVSr56aCCEShJGHRB+AYIG9bZhj/+v4VCITClBbUVKxu8PV1Q6F2tWAYtHw==",
+  platformExecutablePath: "bin/opencode",
+  installer: "official_npm_package",
+  detectionBinary: "opencode"
+}, {
+  agentId: "opencode",
+  distribution: "npm",
+  displayName: "OpenCode",
+  officialUrl: "https://opencode.ai",
+  publisher: "Anomaly",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "linux",
+  architecture: "x64",
+  packageIdentity: "@opencode/cli",
+  packageVersion: "2.6.7",
+  packageIntegrity: "sha512-T+EDqxKaa84+A3nfkIGPg6V6GTpHe8lCbeSGCMDELCbX3D9B+IzOW4+i9diM8sOx45HVUWwgrtdYBTQQz3cTkA==",
+  platformPackageIdentity: "@opencode/cli-linux-x64",
+  platformPackageVersion: "2.6.7",
+  platformPackageIntegrity: "sha512-4pfpm0qmYurFPWJe30ev/hw6BTub0mgdLkBgqukTsQxwOh/DIF0erJsB0mSbT6VSMJS8i/ZyHlMOQVAvSfbvRA==",
+  platformExecutablePath: "bin/opencode",
+  installer: "official_npm_package",
+  detectionBinary: "opencode"
+}, {
+  agentId: "opencode",
+  distribution: "npm",
+  displayName: "OpenCode",
+  officialUrl: "https://opencode.ai",
+  publisher: "Anomaly",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "linux",
+  architecture: "arm64",
+  packageIdentity: "@opencode/cli",
+  packageVersion: "2.6.7",
+  packageIntegrity: "sha512-T+EDqxKaa84+A3nfkIGPg6V6GTpHe8lCbeSGCMDELCbX3D9B+IzOW4+i9diM8sOx45HVUWwgrtdYBTQQz3cTkA==",
+  platformPackageIdentity: "@opencode/cli-linux-arm64",
+  platformPackageVersion: "2.6.7",
+  platformPackageIntegrity: "sha512-AorHS/AjYMOe28JI/EWBVpNLf7eQSMpU8sGf8rK8SENixtiKGtYxPRGdwPvNUVtyf+5tuVgiwmmOiZdiS4K1Ug==",
+  platformExecutablePath: "bin/opencode",
+  installer: "official_npm_package",
+  detectionBinary: "opencode"
+}, {
+  agentId: "opencode",
+  distribution: "npm",
+  displayName: "OpenCode",
+  officialUrl: "https://opencode.ai",
+  publisher: "Anomaly",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "darwin",
+  architecture: "x64",
+  packageIdentity: "@opencode/cli",
+  packageVersion: "2.6.7",
+  packageIntegrity: "sha512-T+EDqxKaa84+A3nfkIGPg6V6GTpHe8lCbeSGCMDELCbX3D9B+IzOW4+i9diM8sOx45HVUWwgrtdYBTQQz3cTkA==",
+  platformPackageIdentity: "@opencode/cli-darwin-x64",
+  platformPackageVersion: "2.6.7",
+  platformPackageIntegrity: "sha512-co0JHA+WZ+C+/0DY4kt15R5+IVCOPWLJZO/nlOef4NxoKC6w7q7Ljq9YykTpQfN2jcsNTLUaxjF1vs+i3+ZACg==",
+  platformExecutablePath: "bin/opencode",
+  installer: "official_npm_package",
+  detectionBinary: "opencode"
+}, {
   agentId: "pi", displayName: "Pi", officialUrl: "https://github.com/badlogic/pi-mono", platform: "darwin", architecture: "arm64", detectionBinary: "pi",
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://github.com/badlogic/pi-mono#installation", journey: "Pi's official installation journey", detection: "Connect re-runs Pi's version probe after the vendor journey."
 }, {
@@ -360,9 +444,6 @@ const records: readonly AgentAcquisition[] = ([{
 }, {
   agentId: "claude-code", displayName: "Claude Code", officialUrl: "https://docs.anthropic.com/en/docs/claude-code/overview", platform: "darwin", architecture: "arm64", detectionBinary: "claude",
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://docs.anthropic.com/en/docs/claude-code/overview", journey: "Anthropic's official Claude Code installation and sign-in journey", detection: "Connect re-runs Claude Code's version probe after the vendor journey."
-}, {
-  agentId: "opencode", displayName: "OpenCode", officialUrl: "https://opencode.ai", platform: "darwin", architecture: "arm64", detectionBinary: "opencode",
-  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://opencode.ai/docs", journey: "OpenCode's official installation journey", detection: "Connect re-runs OpenCode's version probe after the vendor journey."
 }, {
   agentId: "grok-build", displayName: "Grok Build", officialUrl: "https://github.com/xai-org/grok-build", platform: "darwin", architecture: "arm64", detectionBinary: "grok",
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://github.com/xai-org/grok-build", journey: "xAI's official Grok Build installation and entitlement journey", detection: "Connect re-runs Grok Build's version probe after the vendor journey."

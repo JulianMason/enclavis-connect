@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 144 covered, 56 missing, 7 pending live evidence.
+Totals: 145 covered, 56 missing, 7 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -187,7 +187,8 @@ The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.
 | A Repair whose own steps fail asks the owner's model for one fix from a short list, with keys, emails and home paths taken out. The window shows the proposal, Apply runs it and tests again. A repair that passes asks no model | Harnesses | repair-doctor | covered |
 | Setup guide: set up all | Home | none | missing |
 | Allow, always allow or deny in the Connect app | review sheet | none | missing (needs the desktop app window) |
-| Attach or install a harness | Harnesses | none | missing |
+| Install OpenCode or Codex with one press on a Mac that has neither: Connect fetches the pinned official npm packages, checks them against the pinned integrity, finds the pinned version and moves the row to this Mac as Not attached. A package npm sent changed is refused, Connect says it could not finish, and nothing is left in its folder | Harnesses | harness-install | covered |
+| Attach a harness | Harnesses | none | missing |
 | Start a harness in a terminal | Harnesses | none | missing |
 | Add a provider, enable models, pick a model, route models | Models | none | missing |
 | Add, edit, recheck, reauthorize and disconnect a connection | Connections | none | missing |

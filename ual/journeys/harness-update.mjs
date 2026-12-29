@@ -9,18 +9,20 @@ export const title = "Harness update";
 export const needs = [];
 
 const from = process.env.UAL_UPDATE_FROM ?? "1.18.30";
+// opencode-ai is OpenCode 1. OpenCode 2 is @opencode/cli: UAL_UPDATE_PACKAGE=@opencode/cli UAL_UPDATE_FROM=2.6.6.
+const pkg = process.env.UAL_UPDATE_PACKAGE ?? "opencode-ai";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const node = (ctx) => join(ctx.home, ".nvm/versions/node", process.version);
 const npmBin = (ctx) => ({ PATH: `${join(node(ctx), "bin")}:${ctx.env.PATH}` });
 
 export const steps = [
   {
-    setup: `The person installed OpenCode ${from} with npm, under their own Node in their home. Connect starts after it.`,
+    setup: `The person installed OpenCode ${from} from ${pkg} with npm, under their own Node in their home. Connect starts after it.`,
     run: async (ctx, state) => {
       // A copy of the Node this suite runs on, so npm changes only the scratch home.
       cpSync(dirname(dirname(process.execPath)), node(ctx), { recursive: true, verbatimSymlinks: true });
       if (existsSync(join(ctx.bin, "opencode"))) unlinkSync(join(ctx.bin, "opencode"));
-      const installed = await ctx.check("npm-install-old", `npm install --global opencode-ai@${from}`, [], { env: npmBin(ctx), timeoutMs: 600_000 });
+      const installed = await ctx.check("npm-install-old", `npm install --global ${pkg}@${from}`, [], { env: npmBin(ctx), timeoutMs: 600_000 });
       const version = await ctx.check("old-version", "opencode --version", from, { env: npmBin(ctx) });
       await ctx.stop();
       await ctx.start();
