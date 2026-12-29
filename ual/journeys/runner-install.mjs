@@ -31,6 +31,8 @@ export const linkFacts = (path) => { try { const facts = lstatSync(path); return
 // The stand in runner's program: each call is a line in argv.log. Service install pins the version as the runner
 // does, in <home>/runtime/versions/<version>/t3, but keeps a t3 that is already there. As the runner's LaunchAgent
 // does, the service file names that t3, the serve that runs is stopped and serve starts again from the t3.
+// With <home>/standin-install-fails there, service install fails as launchctl did on macOS 15: two stderr lines,
+// the last naming a path under HOME, then a blank line, and exit 5.
 const program = (log, version) => `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -50,6 +52,10 @@ if (args[0] === "serve") {
   });
 } else {
   appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n");
+  if (args[0] === "service" && args[1] === "install" && existsSync(join(base, "standin-install-fails"))) {
+    process.stderr.write("launchctl bootout --wait exited 64\\nlaunchctl bootstrap gui/501 " + join(process.env.HOME, "Library", "LaunchAgents", "com.enclavis.runner.plist") + " exited 5\\n\\n");
+    process.exit(5);
+  }
   if (args[0] === "service" && args[1] === "install") {
     const pin = join(base, "runtime", "versions", ${JSON.stringify(version)});
     if (existsSync(join(pin, "t3"))) console.log("already installed");
@@ -253,6 +259,36 @@ export const steps = [
       if (read(state.argv) !== `service uninstall --base-dir ${home}\nservice install --allow-downgrade --base-dir ${home}\n`) fail("The runner did not get service uninstall, then one service install, with the default home.", evidence);
       if (!newT3.includes(join(ctx.data, "runner", state.good.version, "enclavis-runner", "dist")) || keptT3 !== oldT3) fail("The new t3 does not name Connect's folder, or the old one was not kept aside.", evidence);
       if (!described.includes("ual-standin-runner") || (read(daemonLog).match(/connectd ready/g) ?? []).length !== starts) fail("The runner does not answer, or Connect restarted.", evidence);
+      return evidence;
+    },
+  },
+  {
+    user: "The runner's service install fails. The runner Connect put here stops, and its service install now exits 5 with launchctl's words on stderr, the last line naming a file under HOME. Connect restarts and the window presses repair. Then the cause is gone, Connect restarts and the window presses repair again.",
+    see: "The first press logs runner_install failed with exit 5 and the reason: the last stderr line, with HOME shown as ~ and no HOME path in the line. The second press logs runner_install ok with no other field, and the runner is ready again.",
+    run: async (ctx, state) => {
+      const home = join(ctx.home, ".enclavis");
+      const fails = join(home, "standin-install-fails");
+      // Each daemon.log line starts with its time, then the JSON.
+      const installLines = (from) => setupLines(ctx, from).filter((line) => line.includes("\"runner_install\"")).map((line) => line.slice(line.indexOf("{")));
+      process.kill(JSON.parse(read(state.runtime)).pid);
+      rmSync(state.runtime);
+      writeFileSync(fails, "");
+      await restart(ctx, state);
+      let from = read(join(ctx.dir, "daemon.log")).length;
+      const failedPress = await win(ctx, state, "install-fails-repair", "devices.runner_repair", "commit");
+      const failed = await until(() => installLines(from)[0]);
+      rmSync(fails);
+      await restart(ctx, state);
+      from = read(join(ctx.dir, "daemon.log")).length;
+      const okPress = await win(ctx, state, "install-ok-repair", "devices.runner_repair", "commit");
+      const ok = await until(() => installLines(from)[0]);
+      const after = await until(async () => { const said = await runnerState(ctx, state, "install-ok-after"); return said.body.state === "ready" ? said : undefined; }, 20_000);
+      const saved = ctx.save("install-fails.txt", `failed press answered ${JSON.stringify(failedPress.body)}\nits runner_install line: ${failed ?? "(none)"}\nok press answered ${JSON.stringify(okPress.body)}\nits runner_install line: ${ok ?? "(none)"}\nrunner state after: ${after?.body.state ?? "not ready"}\n`);
+      const evidence = [failedPress.path, okPress.path, saved];
+      const expected = { event: "runner_install", outcome: "failed", exit: "5", reason: "launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.enclavis.runner.plist exited 5" };
+      if (failed === undefined || failed.includes(ctx.home) || JSON.stringify(JSON.parse(failed)) !== JSON.stringify(expected)) fail("The failed install line does not carry exit 5 and the last stderr line with HOME as ~.", evidence);
+      if (ok === undefined || JSON.stringify(JSON.parse(ok)) !== JSON.stringify({ event: "runner_install", outcome: "ok" })) fail("The good install line is not runner_install ok with no other field.", evidence);
+      if (after === undefined) fail("The runner did not come back ready after the good install.", evidence);
       return evidence;
     },
   },

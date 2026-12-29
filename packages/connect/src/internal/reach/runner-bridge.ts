@@ -160,13 +160,18 @@ const running = async (place: RunnerPlace): Promise<{ readonly port: number; rea
 };
 
 /**
- * One runner command, with no shell. Any exit but 0 is a failure, and its output is never read.
- * A service command waits for the runner to stop (the service manager allows it up to 90 s,
- * which the runner gives 120 s), so it gets more time than that.
+ * One runner command, with no shell. Any exit but 0 is a failure, and its output is not kept. A caller
+ * that asks gets how it ended and the last stderr line, short and with the home folder shown as ~, since
+ * logs go into problem reports. A service command waits for the runner to stop (the service manager
+ * allows it up to 90 s, which the runner gives 120 s), so it gets more time than that.
  */
-const runner = (place: RunnerPlace, args: readonly string[]): Promise<string | undefined> => new Promise((resolve) => {
+const runner = (place: RunnerPlace, args: readonly string[], failed?: (why: Record<string, string>) => void): Promise<string | undefined> => new Promise((resolve) => {
   const timeout = args[0] === "service" ? 180_000 : 60_000;
-  execFile(place.command, [...args, "--base-dir", place.baseDir], { timeout, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout) => resolve(error === null ? stdout : undefined));
+  execFile(place.command, [...args, "--base-dir", place.baseDir], { timeout, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    const reason = error === null ? undefined : stderr.split("\n").map((line) => line.trim()).filter(Boolean).at(-1)?.split(homedir()).join("~").slice(0, 200);
+    if (error !== null) failed?.({ exit: error.killed ? "timeout" : error.signal ?? String(error.code), ...(reason === undefined ? {} : { reason }) });
+    resolve(error === null ? stdout : undefined);
+  });
 });
 
 const ownSessions = async (place: RunnerPlace): Promise<readonly string[] | undefined> => {
@@ -388,8 +393,9 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
         const place = await findRunner();
         if (place !== undefined && put !== undefined) await setAsideOther(place.baseDir, put, () => runner(place, ["service", "uninstall"]), log).catch(() => log({ event: "runner_setup", outcome: "set_aside_failed" }));
         // The pin is the authority over a runner Connect put, so a pin moved back replaces the newer service.
-        const started = place !== undefined && await runner(place, ["service", "install", ...(put !== undefined ? ["--allow-downgrade"] : [])]) !== undefined;
-        if (place !== undefined) log({ event: "runner_install", outcome: started ? "ok" : "failed" });
+        let why: Record<string, string> = {};
+        const started = place !== undefined && await runner(place, ["service", "install", ...(put !== undefined ? ["--allow-downgrade"] : [])], (said) => { why = said; }) !== undefined;
+        if (place !== undefined) log({ event: "runner_install", outcome: started ? "ok" : "failed", ...why });
         // The service starts the runner just after its install returns, so the setup ends when the runner answers.
         for (let wait = 0; started && wait < 60 && await state() !== "ready"; wait += 1) await sleep(250);
         return state();
