@@ -54,7 +54,7 @@ pnpm run release:preview   # needs a clean tracked tree; commit first
 To install the build:
 
 ```sh
-hdiutil attach -nobrowse -mountpoint /tmp/enclavis-connect-dmg artifacts/Enclavis-Connect-0.1.0-c4.6-macos-arm64.dmg
+hdiutil attach -nobrowse -mountpoint /tmp/enclavis-connect-dmg artifacts/Enclavis-Connect-0.1.0-c4.7-macos-arm64.dmg
 cp -R "/tmp/enclavis-connect-dmg/Enclavis Connect.app" /Applications/
 hdiutil detach /tmp/enclavis-connect-dmg
 open "/Applications/Enclavis Connect.app"
@@ -63,7 +63,7 @@ open "/Applications/Enclavis Connect.app"
 Or install the CLI tarball and open Connect in the browser:
 
 ```sh
-npm install -g ./artifacts/enclavis-connect-0.1.0-c4.6.tgz && enclavis-connect
+npm install -g ./artifacts/enclavis-connect-0.1.0-c4.7.tgz && enclavis-connect
 ```
 
 ## Use
